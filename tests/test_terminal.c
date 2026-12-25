@@ -53,8 +53,12 @@ int main(void)
 
     terminal_stop();
     CHECK(tcgetattr(STDIN_FILENO, &after) == 0);
-    CHECK(before.c_iflag == after.c_iflag && before.c_oflag == after.c_oflag
-          && before.c_lflag == after.c_lflag);
+    CHECK(before.c_iflag == after.c_iflag);
+    CHECK(before.c_oflag == after.c_oflag);
+    /* Only what terminal_start changes. macOS adds a mark of its own here (PENDIN), because
+       text may have been typed in the meantime. */
+    const tcflag_t changed = ICANON | ECHO | IEXTEN | ISIG;
+    CHECK((before.c_lflag & changed) == (after.c_lflag & changed));
 
     CHECK(terminal_start());
     close(human);
