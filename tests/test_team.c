@@ -1,0 +1,185 @@
+/* The roster file and who is meant by an @mention. */
+
+#include "check.h"
+#include "team.h"
+
+static void check_problem(const char *text, const char *expected)
+{
+    Team team;
+    Buffer problem = {0};
+    CHECK(!team_parse(&team, text, &problem));
+    CHECK_TEXT(buffer_string(&problem), expected);
+    buffer_free(&problem);
+}
+
+static void test_parse(void)
+{
+    Team team;
+    Buffer problem = {0};
+    /* With the mark that Notepad writes, Windows line ends, comments and extra spaces. */
+    CHECK(team_parse(&team,
+        "\xef\xbb\xbf# 名單\r\nme = Sam\r\nmax_turns=5\r\n\r\n"
+        "[ 小克 ]\r\nai = Claude  sonnet\r\nrole = 產品 經理\r\npersona = a = b # c\r\n"
+        "can = run\r\neffort = HIGH\r\nbackup = agy gemini-3\r\n"
+        "; 註解\r\n[小歐]\r\nai = custom\r\ncommand = ollama run gemma3:4b\r\n", &problem));
+    CHECK_TEXT(buffer_string(&problem), "");
+    CHECK_TEXT(team.me, "Sam");
+    CHECK(team.max_turns == 5 && team.timeout_minutes == 15 && team.count == 2);
+    const Member *member = &team.members[0];
+    CHECK_TEXT(member->name, "小克");
+    CHECK(member->ai == ai_find("claude") && member->backup == ai_find("agy"));
+    CHECK_TEXT(member->model, "sonnet");
+    CHECK_TEXT(member->backup_model, "gemini-3");
+    CHECK_TEXT(member->role, "產品 經理");
+    CHECK_TEXT(member->persona, "a = b # c");
+    CHECK_TEXT(member->effort, "high");
+    CHECK(member->can == CAN_RUN);
+    CHECK_TEXT(team.members[1].command, "ollama run gemma3:4b");
+    CHECK_TEXT(team.members[1].role, "隊員");
+    CHECK_TEXT(team_can(&team.members[1]), "只能聊天，看不到檔案");
+    team_free(&team);
+
+    /* Without members it is still a good file. The human makes the first one in the program. */
+    CHECK(team_parse(&team, "# 名單\nmax_turns = 5\n", &problem));
+    CHECK(team.count == 0 && team.max_turns == 5);
+    CHECK_TEXT(team.me, "使用者");
+    team_free(&team);
+
+    check_problem("me = a b\n",
+                  "第 1 行：名字裡不能有空格，也不能有 @ [ ] / \" ` 這些符號。");
+    check_problem("me =\n", "第 1 行：名字不能是空的。");
+    check_problem("max_turns = 0\n", "第 1 行：這裡要寫一個大於 0 的數字，而且不能太大。");
+    check_problem("max_turns = 99999999999\n", "第 1 行：這裡要寫一個數字，而且不能太大。");
+    check_problem("[甲]\nai = gpt\n",
+                  "第 2 行：不認識這個 AI，只能寫 claude、codex、agy、opencode、grok 或 custom。");
+    check_problem("[甲]\nrole = x\n", "第 1 行：這個角色還沒有寫 ai = …。");
+    check_problem("[甲]\nrole = x\n[乙]\nai = codex\n", "第 1 行：這個角色還沒有寫 ai = …。");
+    check_problem("[甲]\nai = codex\n[甲]\nai = agy\n", "第 3 行：這個名字已經有人用了。");
+    check_problem("[大家]\nai = codex\n", "第 1 行：這個字是用來叫所有人的，不能當名字。");
+    check_problem("[甲\nai = codex\n", "第 1 行：角色名字要寫成 [名字]。");
+    check_problem("[甲]\nai = codex\ncan = all\n", "第 3 行：can 只能寫 read、edit 或 run。");
+    check_problem("[甲]\nai = codex -x\n", "第 2 行：模型名稱不能用 - 開頭。");
+    check_problem("[甲]\nai = codex\nbackup = codex\n",
+                  "第 1 行：backup 要寫另一個 AI，而且不能是 custom。");
+    check_problem("[甲]\nai = custom\n", "第 1 行：ai = custom 要再寫一行 command = 要執行的程式。");
+    check_problem("[甲]\nai = custom\ncommand = x\ncan = read\n",
+                  "第 1 行：custom 只能聊天，不能設定 can。");
+    check_problem("[甲]\nai = codex\ncommand = x\n", "第 1 行：command 只能和 ai = custom 一起用。");
+    check_problem("me = 甲\n[甲]\nai = codex\n", "第 2 行：這個名字已經有人用了。");
+    check_problem("[使用者]\nai = codex\n", "第 2 行：me 不能和角色同名。");
+    check_problem("[甲]\nai = codex\nhello\n", "第 3 行：看不懂這一行，設定要寫成 名稱 = 內容。");
+    check_problem("[甲]\nai = codex\nrole = a\nrole = b\n", "第 4 行：這個設定重複了。");
+}
+
+static void test_names(void)
+{
+    CHECK(team_name_problem("小艾") == NULL);
+    CHECK(team_name_problem("Mary-Ann_2.0") == NULL);
+    CHECK(team_name_problem("一二三四五六七八九十一二三四五六") == NULL);
+    CHECK_TEXT(team_name_problem("一二三四五六七八九十一二三四五六七"), "名字太長了，最多 16 個中文字");
+    CHECK_TEXT(team_name_problem(""), "名字不能是空的");
+    CHECK_TEXT(team_name_problem("ALL"), "這個字是用來叫所有人的，不能當名字");
+    CHECK_TEXT(team_name_problem("系統"), "「系統」是聊天室自己用的，不能當名字");
+    static const char *const unusable[] = {"小 艾", "小　艾", "@小艾", "小＠艾", "[艾", "艾]", "a/b", "\"艾"};
+    for (size_t i = 0; i < sizeof(unusable) / sizeof(*unusable); i++) {
+        CHECK_TEXT(team_name_problem(unusable[i]),
+                   "名字裡不能有空格，也不能有 @ [ ] / \" ` 這些符號");
+    }
+
+    Team team;
+    Buffer problem = {0};
+    CHECK(team_parse(&team, "me = Sam\n[Bob]\nai = codex\n", &problem));
+    CHECK(team_has(&team, "bob") && team_has(&team, "SAM") && !team_has(&team, "Bo"));
+    team_free(&team);
+}
+
+/* What is written has to mean the same when it is read again. */
+static void test_write(void)
+{
+    Buffer text = {0};
+    Buffer problem = {0};
+    Team team;
+    team_template(&text, "Sam");
+    CHECK(team_parse(&team, text.data, &problem));
+    CHECK_TEXT(team.me, "Sam");
+    CHECK(team.count == 0 && team.max_turns == 12 && team.timeout_minutes == 15);
+    CHECK(strstr(text.data, "#   persona  個性和說話方式") != NULL);
+    team_free(&team);
+
+    const Member full = {.name = "小艾", .role = "產品 經理", .persona = "a = b # c",
+                         .ai = ai_find("claude"), .model = "sonnet", .effort = "low",
+                         .backup = ai_find("agy"), .backup_model = "gemini-3", .can = CAN_RUN};
+    const Member empty = {.name = "小吉", .role = USUAL_ROLE, .persona = "", .ai = ai_find("codex")};
+    const Member custom = {.name = "小歐", .role = "吐槽役", .ai = ai_find("custom"),
+                           .command = "ollama run gemma3:4b"};
+    team_write(&text, &full);
+    team_write(&text, &empty);
+    team_write(&text, &custom);
+    CHECK(team_parse(&team, text.data, &problem));
+    CHECK_TEXT(buffer_string(&problem), "");
+    CHECK(team.count == 3);
+    const Member *member = &team.members[0];
+    CHECK_TEXT(member->name, "小艾");
+    CHECK_TEXT(member->role, "產品 經理");
+    CHECK_TEXT(member->persona, "a = b # c");
+    CHECK_TEXT(member->model, "sonnet");
+    CHECK_TEXT(member->effort, "low");
+    CHECK_TEXT(member->backup_model, "gemini-3");
+    CHECK(member->ai == full.ai && member->backup == full.backup && member->can == CAN_RUN);
+    CHECK_TEXT(team.members[1].persona, "");
+    CHECK(team.members[1].can == CAN_READ && team.members[1].backup == NULL
+          && team.members[1].effort == NULL);
+    CHECK_TEXT(team.members[2].command, "ollama run gemma3:4b");
+    team_free(&team);
+    buffer_free(&text);
+}
+
+/* Writes down the found members as numbers. */
+static void check_mentions(const Team *team, int speaker, const char *text, const char *expected)
+{
+    size_t found[MAX_MEMBERS];
+    size_t count = team_mentions(team, text, speaker, found);
+    char numbers[MAX_MEMBERS + 1] = "";
+    for (size_t i = 0; i < count; i++) {
+        numbers[i] = (char)('0' + found[i]);
+    }
+    CHECK_TEXT(numbers, expected);
+}
+
+static void test_mentions(void)
+{
+    Team team;
+    Buffer problem = {0};
+    CHECK(team_parse(&team, "me = Sam\n[小克]\nai = claude\n[阿德]\nai = codex\n[阿德二號]\n"
+                     "ai = agy\n[Bob]\nai = grok\n", &problem));
+    int human = MENTION_NOBODY;
+    check_mentions(&team, human, "大家好", "");
+    check_mentions(&team, human, "@阿德你好", "1");
+    check_mentions(&team, human, "請＠阿德 和@小克看看，@阿德 先", "10");
+    check_mentions(&team, human, "@阿德二號 來", "2");
+    check_mentions(&team, human, "@大家 早", "0123");
+    check_mentions(&team, human, "@所有人", "0123");
+    check_mentions(&team, 1, "@大家 @阿德", "023");
+    check_mentions(&team, human, "@Codex @ANTIGRAVITY @grok", "123");
+    check_mentions(&team, human, "@bob, hi", "3");
+    check_mentions(&team, human, "@Bobby hi", "");
+    check_mentions(&team, 0, "@Sam 你決定", "");
+    check_mentions(&team, human, "寫信到 me@codex.com 或 a.@bob", "");
+    check_mentions(&team, human, "看 `@阿德` 這個字", "");
+    check_mentions(&team, human, "一個 ` 符號 @阿德", "1");
+    check_mentions(&team, human, "```\n@阿德\n```\n@小克", "0");
+    check_mentions(&team, human, "(@小克) \"@阿德\"", "01");
+    size_t length = 0;
+    CHECK(team_mention(&team, "@Sam 好", &length) == MENTION_ME && length == 4);
+    CHECK(team_mention(&team, "Sam", &length) == MENTION_NOBODY);
+    team_free(&team);
+}
+
+int main(void)
+{
+    test_parse();
+    test_names();
+    test_write();
+    test_mentions();
+    return check_failures != 0;
+}

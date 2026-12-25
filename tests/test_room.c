@@ -1,0 +1,487 @@
+/* Conversations between pretend AIs: who speaks, what they get to read, and what happens
+   when an AI fails. See mock_ai.c for the "!" lines in the answers. */
+
+#include "check.h"
+#include "room.h"
+
+#include <stdlib.h>
+
+static char *work;          /* a folder that is empty when the tests start */
+static char *folder;        /* the project of the current test */
+static Room room;
+
+static const char team_of_three[] =
+    "me = Sam\nmax_turns = 6\n"
+    "[小克]\nai = claude\nrole = 隊長\npersona = 沉穩\nbackup = agy\n"
+    "[阿德]\nai = codex\nrole = 工程師\ncan = edit\n"
+    "[小吉]\nai = agy\nrole = 測試員\ncan = run\n";
+
+static char *path_of(const char *name)
+{
+    Buffer path = {0};
+    buffer_format(&path, "%s/%s", folder, name);
+    return path.data;
+}
+
+static void write_text(const char *name, const char *text)
+{
+    char *path = path_of(name);
+    CHECK(file_write(path, text, strlen(text)));
+    free(path);
+}
+
+/* What the mock received or said. An empty text means that the file does not exist. */
+static Buffer read_text(const char *name)
+{
+    Buffer text = {0};
+    char *path = path_of(name);
+    file_read(path, &text);
+    buffer_text(&text, "");
+    free(path);
+    return text;
+}
+
+static bool contains(const char *name, const char *text)
+{
+    Buffer all = read_text(name);
+    bool found = strstr(all.data, text) != NULL;
+    buffer_free(&all);
+    return found;
+}
+
+static void open_room(void)
+{
+    Buffer problem = {0};
+    CHECK(room_open(&room, folder, &problem));
+    CHECK_TEXT(buffer_string(&problem), "");
+    buffer_free(&problem);
+}
+
+static void begin(const char *name, const char *roster)
+{
+    Buffer path = {0};
+    buffer_format(&path, "%s/%s", work, name);
+    folder_create(path.data);
+    free(folder);
+    folder = folder_resolve(path.data);
+    buffer_free(&path);
+    char *data = path_of(".crossplay");
+    char *mock = path_of("mock");
+    folder_create(data);
+    folder_create(mock);
+    process_setenv("MOCK_FOLDER", mock);
+    free(data);
+    free(mock);
+    write_text(".crossplay/team.ini", roster);
+    open_room();
+}
+
+static void end(void)
+{
+    room_close(&room);
+}
+
+static void run(void)
+{
+    uint64_t start = process_now_ms();
+    while (room_active(&room) && process_now_ms() - start < 20000) {
+        if (!room_step(&room)) {
+            process_sleep(5);
+        }
+    }
+    CHECK(!room_active(&room));
+}
+
+static void say(const char *text)
+{
+    room_say(&room, text);
+    run();
+}
+
+/* The whole conversation, one message after the other. */
+static void check_chat(const char *expected)
+{
+    Buffer text = {0};
+    for (size_t i = 0; i < room.chat.count; i++) {
+        const Message *message = &room.chat.messages[i];
+        buffer_format(&text, "%s: %s\n", message->name == NULL ? "*" : message->name,
+                      message->text);
+    }
+    CHECK_TEXT(buffer_string(&text), expected);
+    buffer_free(&text);
+}
+
+static void test_chain(void)
+{
+    begin("chain", team_of_three);
+    write_text("mock/claude-1.txt", "請 @阿德 寫 a.c");
+    write_text("mock/codex-1.txt", "!write a.c\n!run gcc a.c\n寫好了，@小吉 請檢查");
+    write_text("mock/agy-1.txt", "沒問題，謝謝阿德");
+    say("做一個程式");
+    check_chat("Sam: 做一個程式\n小克: 請 @阿德 寫 a.c\n阿德: 寫好了，@小吉 請檢查\n"
+               "小吉: 沒問題，謝謝阿德\n");
+    CHECK(room.failures == 0 && !room_paused(&room));
+    CHECK_TEXT(room.chat.messages[2].changed.items[0], "a.c");
+    CHECK_TEXT(room.chat.messages[2].ran.items[0], "gcc a.c");
+    CHECK(room_listener(&room) == 0);
+
+    /* Everybody learns who they are, who else is there and what was said and done. */
+    CHECK(contains("mock/claude-1.input", "名字：小克\n職務：隊長\n個性：沉穩\n權限：你只能看檔案。"));
+    CHECK(contains("mock/claude-1.input", "@阿德（工程師，"));
+    CHECK(!contains("mock/claude-1.input", "@小克（"));
+    CHECK(contains("mock/agy-1.input", "[阿德] 寫好了，@小吉 請檢查\\n（改了檔案：a.c）\\n"
+                   "（執行了 1 個指令：gcc a.c）"));
+
+    /* The second time only the news are sent, and everybody continues their conversation. */
+    write_text("mock/claude-2.txt", "好的，Sam");
+    say("@小克 辛苦了");
+    CHECK(contains("mock/claude-2.args", "--resume\nclaude-session-1\n"));
+    CHECK(contains("mock/claude-2.input", "[小吉] 沒問題"));
+    CHECK(contains("mock/claude-2.input", "[Sam] @小克 辛苦了"));
+    CHECK(!contains("mock/claude-2.input", "做一個程式"));
+    CHECK(!contains("mock/claude-2.input", "請 @阿德 寫 a.c"));
+
+    /* This also works after the room was closed and opened again. */
+    end();
+    open_room();
+    CHECK(room.chat.count == 6);
+    CHECK(room_listener(&room) == 0);
+    say("@阿德 再改一下");
+    CHECK(contains("mock/codex-2.args", "resume\n"));
+    CHECK(contains("mock/codex-2.args", "\ncodex-session-1\n"));
+    CHECK(contains("mock/codex-2.input", "[小克] 好的，Sam"));
+
+    /* A new conversation starts without any memory. The old one is kept. */
+    CHECK(room_restart(&room));
+    CHECK(room.chat.count == 0);
+    say("新的開始");
+    CHECK(!contains("mock/claude-3.args", "--resume"));
+    CHECK(!contains("mock/claude-3.input", "辛苦了"));
+    CHECK(contains(".crossplay/chat.jsonl", "新的開始"));
+    end();
+}
+
+static void test_order(void)
+{
+    begin("order", team_of_three);
+    write_text("mock/codex-1.txt", "@小克 換你");
+    room_say(&room, "@阿德 @小吉 各說一句");
+    room_step(&room);
+    CHECK(room.speaker == 1);
+    /* The human interrupts. That goes to the one who is speaking, before the others. */
+    room_say(&room, "等一下");
+    CHECK(room.waiting == 2 && room.queue[0] == 1 && room.queue[1] == 2);
+    run();
+    check_chat("Sam: @阿德 @小吉 各說一句\nSam: 等一下\n阿德: @小克 換你\n阿德: 收到。\n"
+               "小吉: 收到。\n小克: 收到。\n");
+    /* Codex had not read the interruption in its first turn. */
+    CHECK(contains("mock/codex-2.input", "[Sam] 等一下"));
+
+    write_text("mock/claude-2.txt", "[小克] 我是小克\n[阿德] 我假裝是阿德");
+    say("@小克 你是誰");
+    CHECK_TEXT(room.chat.messages[room.chat.count - 1].text, "我是小克");
+    end();
+}
+
+/* Who gets a message without a mention. */
+static void test_listener(void)
+{
+    begin("listener", team_of_three);
+    CHECK(room_listener(&room) == 0);
+    write_text("mock/codex-1.txt", "為什麼？因為比較快。\n改好了");
+    say("@阿德 改一下");
+    CHECK(room_listener(&room) == 1);
+    /* The human goes on talking to the same member. */
+    write_text("mock/codex-2.txt", "@小吉 請看一下");
+    write_text("mock/agy-1.txt", "有兩種做法。\n要用哪一種？");
+    say("再改一下");
+    CHECK_TEXT(room.chat.messages[room.chat.count - 2].name, "阿德");
+    /* A question has to be answered to the one who asked. */
+    CHECK(room_listener(&room) == 2);
+    write_text("mock/agy-2.txt", "了解，@小克 決定了");
+    say("第一種");
+    CHECK_TEXT(room.chat.messages[room.chat.count - 2].name, "小吉");
+    CHECK(room_listener(&room) == 2);
+    /* After everybody spoke it is the turn of the first member. */
+    say("@大家 有意見嗎");
+    CHECK_TEXT(room.chat.messages[room.chat.count - 1].name, "小吉");
+    CHECK(room_listener(&room) == 0);
+    end();
+}
+
+static void test_limit(void)
+{
+    begin("limit", "me = Sam\nmax_turns = 3\n[甲]\nai = claude\n[乙]\nai = codex\n");
+    write_text("mock/claude.txt", "@乙 你說");
+    write_text("mock/codex.txt", "@甲 你說");
+    say("聊天吧");
+    CHECK(room_paused(&room));
+    check_chat("Sam: 聊天吧\n甲: @乙 你說\n乙: @甲 你說\n甲: @乙 你說\n"
+               "*: 大家已經連續說了 3 次，先停下來等 Sam。還在等著說話的是乙。\n");
+    room_continue(&room);
+    run();
+    CHECK(room.chat.count == 9 && room_paused(&room));
+    /* A new message takes over from those who were waiting. */
+    write_text("mock/codex.txt", "好");
+    say("@乙 停");
+    CHECK(room.chat.count == 11 && !room_paused(&room));
+    end();
+}
+
+static void test_backup(void)
+{
+    begin("backup", team_of_three);
+    write_text("mock/claude-1.txt", "!fail You've hit your limit");
+    write_text("mock/agy-1.txt", "我來代替");
+    write_text("mock/agy-2.txt", "還是我");
+    say("嗨");
+    check_chat("Sam: 嗨\n*: 小克先由 Antigravity 代打：Claude 的用量到上限了，要等額度恢復。\n"
+               "小克: 我來代替\n");
+    CHECK_TEXT(room.chat.messages[2].ai, "agy");
+    CHECK(room.failures == 0);
+    CHECK(contains("mock/agy-1.input", "名字：小克"));
+    CHECK(contains("mock/agy-1.args", "write_file(*)"));
+
+    /* The limit is still reached, so Claude is not asked again for now. */
+    say("再來");
+    CHECK(contains("mock/agy-2.args", "--conversation\nagy-session-1\n"));
+    Buffer second = read_text("mock/claude-2.args");
+    CHECK(second.size == 0);
+    buffer_free(&second);
+
+    /* The other character of the same AI has its own conversation. */
+    say("@小吉 嗨");
+    CHECK(!contains("mock/agy-3.args", "--conversation"));
+    CHECK(contains("mock/agy-3.input", "名字：小吉"));
+
+    /* Nobody can replace Codex here. */
+    write_text("mock/codex-1.txt", "!fail not logged in");
+    say("@阿德 嗨");
+    CHECK_TEXT(room.chat.messages[room.chat.count - 1].text,
+               "阿德沒辦法回答：Codex 還沒有登入，請先執行 codex login。\n原始訊息：not logged in");
+    CHECK(room.failures == 1);
+    CHECK(room_listener(&room) == 1);
+    end();
+}
+
+static void test_problems(void)
+{
+    begin("problems", team_of_three);
+    say("@阿德 嗨");
+    /* The old conversation is gone, so it starts a new one with the whole chat. */
+    write_text("mock/codex-2.txt", "!fail thread not found");
+    write_text("mock/codex-3.txt", "我回來了");
+    say("還在嗎");
+    CHECK(contains("mock/codex-2.args", "codex-session-1"));
+    CHECK(!contains("mock/codex-3.args", "codex-session-1"));
+    CHECK(contains("mock/codex-3.input", "[Sam] @阿德 嗨"));
+    CHECK_TEXT(room.chat.messages[room.chat.count - 1].text, "我回來了");
+
+    /* After real work nothing is tried a second time. */
+    write_text("mock/codex-4.txt", "!write b.c\n!fail something broke");
+    say("改 b.c");
+    const Message *last = &room.chat.messages[room.chat.count - 1];
+    CHECK_TEXT(last->text, "阿德沒辦法回答：Codex 發生問題。\n原始訊息：something broke");
+    CHECK(last->changed.count == 1 && last->name == NULL);
+
+    /* A crash, where the program only complains on stderr. */
+    write_text("mock/codex-5.txt", "!stderr starting\n!stderr Error: disk is full\n!exit 3");
+    write_text("mock/codex-6.txt", "!stderr starting\n!stderr Error: disk is full\n!exit 3");
+    say("嗯");
+    CHECK_TEXT(room.chat.messages[room.chat.count - 1].text,
+               "阿德沒辦法回答：Codex 發生問題。\n原始訊息：Error: disk is full");
+
+    /* The human stops it. */
+    write_text("mock/claude-1.txt", "!sleep 9000\n太晚了");
+    room_say(&room, "@小克 @小吉 慢慢來");
+    room_step(&room);
+    process_sleep(200);
+    uint64_t start = process_now_ms();
+    room_stop(&room);
+    run();
+    CHECK(process_now_ms() - start < 4000);
+    CHECK_TEXT(room.chat.messages[room.chat.count - 1].text, "已經請小克停下來。");
+    CHECK(room.waiting == 0);
+
+    /* Only one window may use a room. */
+    Room other;
+    Buffer problem = {0};
+    CHECK(!room_open(&other, folder, &problem));
+    CHECK_TEXT(buffer_string(&problem),
+               "這個資料夾的聊天室已經在另一個視窗開著了，請先關掉那一個。");
+    buffer_free(&problem);
+    end();
+}
+
+/* Who only works and says nothing is asked once what came out of it. */
+static void test_silent(void)
+{
+    begin("silent", team_of_three);
+    write_text("mock/codex-1.txt", "!write c.c\n!run gcc c.c");
+    write_text("mock/codex-2.txt", "!run make\n寫好了，@小吉 請檢查");
+    write_text("mock/agy-1.txt", "");
+    write_text("mock/agy-2.txt", "");
+    say("@阿德 寫 c.c");
+    check_chat("Sam: @阿德 寫 c.c\n阿德: 寫好了，@小吉 請檢查\n小吉: （沒有留下文字）\n");
+    CHECK(contains("mock/codex-2.args", "\ncodex-session-1\n"));
+    CHECK(contains("mock/codex-2.input", "沒有留下任何文字"));
+    CHECK(room.chat.messages[1].changed.count == 1 && room.chat.messages[1].ran.count == 2);
+
+    /* What the human says meanwhile is still news for the next turn. */
+    write_text("mock/codex-3.txt", "");
+    write_text("mock/codex-4.txt", "!sleep 300\n好了");
+    room_say(&room, "@阿德 再一次");
+    room_step(&room);
+    room_say(&room, "還有這個");
+    run();
+    CHECK(!contains("mock/codex-4.input", "還有這個"));
+    CHECK(contains("mock/codex-5.input", "[Sam] 還有這個"));
+
+    /* When that does not work either, the work is still shown. */
+    write_text("mock/codex-6.txt", "!write d.c");
+    write_text("mock/codex-7.txt", "!fail usage limit reached");
+    say("@阿德 寫 d.c");
+    const Message *last = &room.chat.messages[room.chat.count - 1];
+    CHECK_TEXT(last->text, "阿德沒辦法回答：Codex 的用量到上限了，要等額度恢復。\n"
+               "原始訊息：usage limit reached");
+    CHECK(last->changed.count == 1);
+    end();
+}
+
+static void test_missing(void)
+{
+    begin("missing", "me = Sam\n[甲]\nai = grok\n[乙]\nai = grok\nbackup = opencode\n");
+    say("@甲 嗨");
+    CHECK_TEXT(room.chat.messages[1].text,
+               "甲沒辦法回答：這台電腦找不到 Grok，要先安裝它的命令列工具（grok）。");
+    say("@乙 嗨");
+    CHECK_TEXT(room.chat.messages[room.chat.count - 1].text, "收到。");
+    CHECK_TEXT(room.chat.messages[room.chat.count - 1].ai, "opencode");
+    end();
+}
+
+/* Grok reads its prompt from a file, which must not stay behind. */
+static void test_grok(const char *mock)
+{
+    process_setenv("CROSSPLAY_GROK", mock);
+    begin("grok", "me = Sam\n[甲]\nai = grok\n");
+    write_text("mock/grok-1.txt", "嗨 Sam");
+    say("嗨");
+    CHECK_TEXT(room.chat.messages[1].text, "嗨 Sam");
+    CHECK(contains("mock/grok-1.input", "[Sam] 嗨"));
+    CHECK(contains("mock/grok-1.args", "/.crossplay/prompt-"));
+    Buffer arguments = read_text("mock/grok-1.args");
+    char *path = strstr(arguments.data, "--prompt-file\n") + strlen("--prompt-file\n");
+    path[strcspn(path, "\n")] = '\0';
+    Buffer text = {0};
+    CHECK(file_read(path, &text) == FILE_MISSING);
+    buffer_free(&text);
+    buffer_free(&arguments);
+    end();
+}
+
+/* A character that the human makes while the others are already talking. */
+static void test_join(void)
+{
+    begin("join", "me = Sam\n[小艾]\nai = claude\nrole = 企劃\n");
+    write_text("mock/claude-1.txt", "!sleep 300\n你好");
+    room_say(&room, "嗨");
+    CHECK(room_step(&room));
+    Member member = {.name = copy_text("小吉"), .role = copy_text("測試員"),
+                     .ai = ai_find("claude"), .can = CAN_EDIT};
+    room_join(&room, &member);
+    CHECK(room.team.count == 2 && room.speaker == 0);
+    run();
+    check_chat("Sam: 嗨\n*: 小吉（測試員，Claude）加入了聊天室。\n小艾: 你好\n");
+    /* The message without a name still goes to the first member. */
+    CHECK(room_listener(&room) == 0);
+    CHECK(contains("mock/claude-1.input", "權限：你只能看檔案。現在沒有人可以動手改檔案，"
+                   "需要時請告訴Sam。"));
+
+    /* The same AI plays both, but each of them has a conversation of its own. */
+    write_text("mock/claude-2.txt", "@小吉 換你");
+    write_text("mock/claude-3.txt", "我來了");
+    say("介紹一下新人");
+    CHECK(contains("mock/claude-2.args", "claude-session-1"));
+    CHECK(contains("mock/claude-2.input", "聊天室通知：小吉（測試員，Claude）加入了聊天室。"));
+    CHECK(contains("mock/claude-2.input", "可以找的隊友：@小吉（測試員，可以改檔案）"));
+    CHECK(contains("mock/claude-2.input", "需要動手做時，請有權限的隊友幫忙。"));
+    CHECK(!contains("mock/claude-3.args", "--resume"));
+    CHECK(contains("mock/claude-3.input", "名字：小吉\n職務：測試員"));
+    CHECK(contains("mock/claude-3.input", "[Sam] 嗨"));
+    say("@小吉 @小艾 再說一次");
+    CHECK(contains("mock/claude-4.args", "claude-session-3"));
+    CHECK(contains("mock/claude-5.args", "claude-session-1"));
+    end();
+}
+
+/* Any program that reads text and prints an answer can join, for example a local model. */
+static void test_custom(const char *mock)
+{
+    Buffer roster = {0};
+    buffer_format(&roster, "me = Sam\n[小歐]\nai = custom\ncommand = \"%s\" chat\n", mock);
+    begin("custom", roster.data);
+    write_text("mock/custom-1.txt", "\n  第一句\x1b[31m\n\n");
+    write_text("mock/custom-2.txt", "!stderr loading\n!exit 1");
+    say("嗨");
+    CHECK_TEXT(room.chat.messages[1].text, "第一句");
+    CHECK(contains("mock/custom-1.args", "chat\n"));
+    say("還記得嗎");
+    CHECK(contains("mock/custom-2.input", "[小歐] 第一句"));
+    CHECK_TEXT(room.chat.messages[3].text, "小歐沒辦法回答：自訂程式 發生問題。\n原始訊息：loading");
+    end();
+    buffer_free(&roster);
+}
+
+static void test_timeout(void)
+{
+    begin("timeout", team_of_three);
+    write_text("mock/claude-1.txt", "!sleep 9000\n太晚了");
+    Turn turn;
+    Ask ask = {.prompt = "嗨"};
+    uint64_t start = process_now_ms();
+    turn_start(&turn, ai_find("claude"), &ask, folder, 300);
+    while (turn.working && process_now_ms() - start < 8000) {
+        turn_poll(&turn);
+        process_sleep(5);
+    }
+    CHECK(turn.reply.failure == FAIL_TIMEOUT);
+    CHECK(process_now_ms() - start < 4000);
+    turn_free(&turn);
+    end();
+}
+
+/* test_room MOCK FOLDER */
+int main(int argc, char **argv)
+{
+    if (argc != 3) {
+        return 2;
+    }
+    static const char *const variables[] = {"CROSSPLAY_CLAUDE", "CROSSPLAY_CODEX",
+                                            "CROSSPLAY_AGY", "CROSSPLAY_OPENCODE"};
+    for (size_t i = 0; i < 4; i++) {
+        process_setenv(variables[i], argv[1]);
+    }
+    process_setenv("CROSSPLAY_GROK", "crossplay-no-such-program");
+    folder_create(argv[2]);
+    /* A name with a space and Chinese characters, because real folders have them. */
+    Buffer path = {0};
+    buffer_format(&path, "%s/聊天 室", argv[2]);
+    folder_create(path.data);
+    work = path.data;
+    test_chain();
+    test_order();
+    test_listener();
+    test_limit();
+    test_backup();
+    test_problems();
+    test_silent();
+    test_missing();
+    test_grok(argv[1]);
+    test_join();
+    test_custom(argv[1]);
+    test_timeout();
+    free(folder);
+    free(work);
+    return check_failures != 0;
+}

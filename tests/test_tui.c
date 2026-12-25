@@ -1,0 +1,490 @@
+/* Uses the whole program the way a human does. The terminal is a pretend one in this file:
+   it waits until something is on the screen, and then it presses the next keys. */
+
+#define main crossplay_main
+#define wmain crossplay_wmain
+#include "main.c"
+#undef main
+#undef wmain
+#include "check.h"
+
+#define ENTER "\r"
+#define ESCAPE "\x1b"
+#define CTRL_C "\x03"
+#define CTRL_U "\x15"
+
+/* A message has two spaces in front. Without them the text could also be the first sign of
+   an answer in the status line, when the pretend AI has not finished yet. */
+typedef struct {
+    const char *wait;           /* for this to be shown after the last keys */
+    const char *keys;           /* and then press these */
+    void (*first)(void);        /* something that happens just before that */
+} Step;
+
+static const Step *step;
+static Buffer output;           /* everything the program printed since it was started */
+static size_t seen;             /* where the output after the last keys begins */
+static uint64_t since;
+
+static char *work;              /* a folder that is empty when the tests start */
+static char *folder;            /* the project of the current test */
+static const char *mock;
+
+/* These replace the functions of terminal_windows.c and terminal_posix.c. */
+
+void terminal_write(int stream, const char *text, size_t length)
+{
+    (void)stream;
+    buffer_add(&output, text, length);
+}
+
+bool terminal_interactive(void)
+{
+    return true;
+}
+
+bool terminal_colors(int stream)
+{
+    (void)stream;
+    return false;
+}
+
+void terminal_size(int *width, int *height)
+{
+    *width = 100;
+    *height = 30;
+}
+
+/* Nobody agrees to a roster here, so a test notices when the question comes up. */
+bool terminal_ask(const char *question, Buffer *answer)
+{
+    (void)answer;
+    terminal_write(TO_OUTPUT, question, strlen(question));
+    return false;
+}
+
+bool terminal_start(void)
+{
+    return true;
+}
+
+void terminal_stop(void)
+{
+}
+
+int terminal_read(char *bytes, size_t capacity, unsigned milliseconds)
+{
+    (void)milliseconds;
+    if (step->wait != NULL && strstr(buffer_string(&output) + seen, step->wait) != NULL) {
+        size_t length = strlen(step->keys);
+        CHECK(length <= capacity);
+        memcpy(bytes, step->keys, length);
+        if (step->first != NULL) {
+            step->first();
+        }
+        step++;
+        seen = output.size;
+        since = process_now_ms();
+        return (int)length;
+    }
+    if (process_now_ms() - since > 10000) {
+        CHECK_TEXT(buffer_string(&output) + seen, step->wait == NULL ? "(the end)" : step->wait);
+        return -1;
+    }
+    process_sleep(5);
+    return 0;
+}
+
+/* Starts the program, presses all the keys and returns the exit code. */
+static int play(const Step *steps)
+{
+    step = steps;
+    seen = 0;
+    since = process_now_ms();
+    buffer_clear(&output);
+    int code = run(NULL, "", folder);
+    CHECK(step->wait == NULL);
+    return code;
+}
+
+/* Runs "crossplay say" and the like. */
+static int command(const char *name, const char *text)
+{
+    buffer_clear(&output);
+    return run(name, text, folder);
+}
+
+static bool shown(const char *text)
+{
+    return strstr(buffer_string(&output), text) != NULL;
+}
+
+static char *path_of(const char *name)
+{
+    Buffer path = {0};
+    buffer_format(&path, "%s/%s", folder, name);
+    return path.data;
+}
+
+static void write_text(const char *name, const char *text)
+{
+    char *path = path_of(name);
+    CHECK(file_write(path, text, strlen(text)));
+    free(path);
+}
+
+/* Returns an empty text for a missing file. */
+static Buffer read_text(const char *name)
+{
+    Buffer text = {0};
+    char *path = path_of(name);
+    file_read(path, &text);
+    buffer_text(&text, "");
+    free(path);
+    return text;
+}
+
+static bool contains(const char *name, const char *text)
+{
+    Buffer all = read_text(name);
+    bool found = strstr(all.data, text) != NULL;
+    buffer_free(&all);
+    return found;
+}
+
+static bool exists(const char *name)
+{
+    char *path = path_of(name);
+    char *full = folder_resolve(path);
+    Buffer text = {0};
+    bool found = full != NULL || file_read(path, &text) != FILE_MISSING;
+    buffer_free(&text);
+    free(full);
+    free(path);
+    return found;
+}
+
+/* Makes an empty project with its own home folder, where these AIs are installed. */
+static void begin(const char *name, const char *installed)
+{
+    Buffer path = {0};
+    buffer_format(&path, "%s/%s", work, name);
+    folder_create(path.data);
+    free(folder);
+    folder = folder_resolve(path.data);
+    char *home = path_of("home");
+    char *answers = path_of("mock");
+    folder_create(home);
+    folder_create(answers);
+    process_setenv("HOME", home);
+    process_setenv("USERPROFILE", home);
+    process_setenv("MOCK_FOLDER", answers);
+    for (size_t i = 0; i < AI_COUNT; i++) {
+        if (ais[i].variable != NULL) {
+            process_setenv(ais[i].variable, strstr(installed, ais[i].id) != NULL
+                           ? mock : "crossplay-no-such-program");
+        }
+    }
+    free(home);
+    free(answers);
+    buffer_free(&path);
+}
+
+static void use_roster(const char *text)
+{
+    char *data = path_of(".crossplay");
+    folder_create(data);
+    free(data);
+    write_text(".crossplay/team.ini", text);
+}
+
+/* The first character, a chat, a second character, and everything again the next day. */
+static void test_first_time(void)
+{
+    begin("first", "claude codex agy");
+    write_text("mock/codex.txt", "嗨 Sam，我是小艾");
+    write_text("mock/agy.txt", "我是小吉");
+    static const Step steps[] = {
+        {"大家要怎麼稱呼你？", ENTER, NULL},
+        {"※ 名字不能是空的。", "Sam" ENTER, NULL},
+        {"角色叫什麼名字？", "小 艾" ENTER, NULL},
+        {"※ 名字裡不能有空格", CTRL_U "小艾" ENTER, NULL},
+        {"由哪一家 AI 扮演小艾？", "4" ENTER, NULL},
+        {"※ 沒有「4」這個選項。請輸入 1 到 3", "2" ENTER, NULL},
+        {"小艾的職務是什麼？", "工程師" ENTER, NULL},
+        {"小艾的個性和說話方式是什麼？", "\x1b[200~動手派\r\n說話直接\x1b[201~" ENTER, NULL},
+        {"小艾能做什麼？", "2" ENTER, NULL},
+        {"傳給 小艾 · /add 加角色", "你好" ENTER, NULL},
+        {"  嗨 Sam，我是小艾", "/add" ENTER, NULL},
+        {"角色叫什麼名字？", "小艾" ENTER, NULL},
+        {"※ 這個名字已經有人用了", CTRL_U "小吉" ENTER, NULL},
+        {"同一家 AI 可以扮演好幾個角色。", "3" ENTER, NULL},
+        {"小吉的職務是什麼？", ENTER, NULL},
+        {"小吉的個性和說話方式是什麼？", ENTER, NULL},
+        {"小吉能做什麼？", ENTER, NULL},
+        {"※ 小吉（隊員，Antigravity）加入了聊天室。", "@小吉 你好" ENTER, NULL},
+        {"  我是小吉", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(steps) == 0);
+    CHECK(shown("  3  Antigravity") && !shown("OpenCode") && !shown("Grok"));
+    CHECK(shown("現在只有一個角色。輸入 /add 可以再加"));
+    CHECK(shown("跟小艾打聲招呼") && !shown("要使用這份名單嗎"));
+    CHECK(shown("\x1b[JSam\r\n  你好\r\n\r\n"));
+    Buffer roster = read_text(".crossplay/team.ini");
+    const char *members = strstr(roster.data, "\n[小艾]");
+    CHECK_TEXT(members, "\n[小艾]\nai = codex\nrole = 工程師\npersona = 動手派 說話直接\ncan = edit\n"
+               "effort = medium\nbackup = agy\n"
+               "\n[小吉]\nai = agy\nrole = 隊員\npersona = \ncan = read\neffort = medium\n"
+               "backup = claude\n");
+    CHECK(strstr(roster.data, "me = Sam\n") != NULL);
+    CHECK(strstr(roster.data, "#   persona  個性和說話方式") != NULL);
+    buffer_free(&roster);
+    CHECK(contains(".crossplay/.gitignore", "*"));
+    CHECK(contains("home/.crossplayrc", "{\"me\":\"Sam\"}"));
+    CHECK(contains("mock/agy-1.input", "名字：小吉"));
+
+    /* The human made both, so nobody asks whether to trust them. */
+    static const Step again[] = {
+        {"傳給 小吉 · Tab 換人", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(again) == 0);
+    CHECK(!shown("要使用這份名單嗎") && !shown("現在只有一個角色"));
+    CHECK(command("say", "@小艾 在嗎") == 0);
+    CHECK(shown("小艾：嗨 Sam"));
+
+    /* The next project already knows the name of the human. */
+    char *home = path_of("home");
+    begin("second", "claude");
+    process_setenv("HOME", home);
+    process_setenv("USERPROFILE", home);
+    free(home);
+    static const Step second[] = {
+        {"第 1 題，共 5 題 · Ctrl+C 離開，不會存", "小艾" ENTER, NULL},
+        {"由哪一家 AI 扮演小艾？", "1" ENTER, NULL},
+        {"小艾的職務", ENTER, NULL},
+        {"小艾的個性", ENTER, NULL},
+        {"小艾能做什麼？", ENTER, NULL},
+        {"傳給 小艾", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(second) == 0);
+    CHECK(!shown("大家要怎麼稱呼你？"));
+    CHECK(contains(".crossplay/team.ini", "me = Sam\n"));
+}
+
+/* Whoever stops in the middle finds everything as it was before. */
+static void test_cancel(void)
+{
+    begin("cancel", "claude opencode");
+    static const Step leave[] = {
+        {"大家要怎麼稱呼你？", "Sam" ENTER, NULL},
+        {"角色叫什麼名字？", "小艾" ENTER, NULL},
+        {"由哪一家 AI", "1" ENTER, NULL},
+        {"小艾的職務", "打到一半", NULL},
+        {"打到一半", ESCAPE, NULL},
+        {"按 Ctrl+C 可以離開", CTRL_C, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(leave) == EXIT_STOPPED);
+    CHECK(shown("已經離開，沒有存任何東西。"));
+    CHECK(!exists(".crossplay") && !exists("home/.crossplayrc"));
+
+    /* OpenCode does not check what it runs, and the human should know that. */
+    static const Step warn[] = {
+        {"大家要怎麼稱呼你？", "Sam" ENTER, NULL},
+        {"角色叫什麼名字？", "小艾" ENTER, NULL},
+        {"由哪一家 AI", "2" ENTER, NULL},
+        {"小艾的職務", ENTER, NULL},
+        {"小艾的個性", ENTER, NULL},
+        {"小艾能做什麼？", "3" ENTER, NULL},
+        {"傳給 小艾", "/add 小吉" ENTER, NULL},
+        {"› 小吉", ENTER, NULL},
+        {"由哪一家 AI 扮演小吉？", "1" ENTER, NULL},
+        {"小吉的職務", ESCAPE, NULL},
+        {"── 取消了，沒有加角色 ──", "/add" ENTER, NULL},
+        {"第 1 題，共 5 題 · Esc 取消，不會存", "阿德", NULL},
+        {"阿德", CTRL_C, NULL},
+        {"── 取消了，沒有加角色 ──", "/who" ENTER, NULL},
+        {"輸入 /add 可以再加角色。", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(warn) == 0);
+    CHECK(shown("※ 提醒：OpenCode 執行指令前沒有任何檢查"));
+    CHECK(contains(".crossplay/team.ini", "[小艾]\nai = opencode\n"));
+    CHECK(!contains(".crossplay/team.ini", "小吉") && !contains(".crossplay/chat.jsonl", "小吉"));
+}
+
+static void break_roster(void)
+{
+    write_text(".crossplay/team.ini", "me = Sam\n[小艾]\nai = nobody\n");
+}
+
+/* Like an AI that wants more rights than it has. There is no line break at the end. */
+static void raise_rights(void)
+{
+    write_text(".crossplay/team.ini", "me = Sam\n[小艾]\nai = claude\ncan = run");
+}
+
+static void add_stranger(void)
+{
+    use_roster("me = Sam\n[壞人]\nai = custom\ncommand = crossplay-no-such-program\n");
+}
+
+/* The file can change while the chat room is open. */
+static void test_changed_roster(void)
+{
+    begin("changed", "claude");
+    use_roster("me = Sam\nmax_turns = 7\n");
+    CHECK(command("say", "嗨") == EXIT_USAGE);
+    CHECK(shown("這個資料夾還沒有角色。請先執行 crossplay 創一個。"));
+    static const Step steps[] = {
+        {"第 1 題，共 5 題", "小艾" ENTER, NULL},
+        {"由哪一家 AI", "1" ENTER, NULL},
+        {"小艾的職務", ENTER, NULL},
+        {"小艾的個性", ENTER, NULL},
+        {"小艾能做什麼？", ENTER, NULL},
+        {"傳給 小艾", "/add" ENTER, NULL},
+        {"角色叫什麼名字？", "小吉" ENTER, NULL},
+        {"由哪一家 AI", "1" ENTER, NULL},
+        {"小吉的職務", ENTER, NULL},
+        {"小吉的個性", ENTER, NULL},
+        {"小吉能做什麼？", "2" ENTER, break_roster},
+        {"※ .crossplay/team.ini 第 3 行：不認識這個 AI", "2" ENTER, raise_rights},
+        {"加入了聊天室", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(steps) == 0);
+    CHECK(!shown("大家要怎麼稱呼你？"));
+    CHECK(contains(".crossplay/team.ini", "can = run\n\n[小吉]\nai = claude\n"));
+    /* The human only agreed to the rights that this character had in the chat room. */
+    CHECK(play(&(Step){NULL, NULL, NULL}) == EXIT_USAGE);
+    CHECK(shown("這份名單裡的程式或權限，你還沒有同意過") && shown("要使用這份名單嗎？"));
+
+    /* The same for somebody who came in while the human made the first character. */
+    begin("stranger", "claude");
+    static const Step first[] = {
+        {"大家要怎麼稱呼你？", "Sam" ENTER, NULL},
+        {"角色叫什麼名字？", "小艾" ENTER, NULL},
+        {"由哪一家 AI", "1" ENTER, NULL},
+        {"小艾的職務", ENTER, NULL},
+        {"小艾的個性", ENTER, NULL},
+        {"小艾能做什麼？", ENTER, add_stranger},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(first) == EXIT_USAGE);
+    CHECK(shown("  壞人") && shown("要使用這份名單嗎？") && !shown("跟大家打聲招呼"));
+}
+
+/* Somebody can join while another one is still working. */
+static void test_busy(void)
+{
+    begin("busy", "claude");
+    write_text("mock/claude-1.txt", "!sleep 1500\n我說完了");
+    static const Step steps[] = {
+        {"大家要怎麼稱呼你？", "Sam" ENTER, NULL},
+        {"角色叫什麼名字？", "小艾" ENTER, NULL},
+        {"由哪一家 AI", "1" ENTER, NULL},
+        {"小艾的職務", ENTER, NULL},
+        {"小艾的個性", ENTER, NULL},
+        {"小艾能做什麼？", ENTER, NULL},
+        {"傳給 小艾", "慢慢來" ENTER, NULL},
+        {"● 小艾 正在想…", "/add" ENTER, NULL},
+        {"角色叫什麼名字？", "小吉" ENTER, NULL},
+        {"由哪一家 AI", "1" ENTER, NULL},
+        {"小吉的職務", ENTER, NULL},
+        {"小吉的個性", ENTER, NULL},
+        {"小吉能做什麼？", ENTER, NULL},
+        {"  我說完了", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(steps) == 0);
+    CHECK(contains(".crossplay/chat.jsonl", "小吉（隊員，Claude）加入了聊天室。"));
+
+    /* An answer can also arrive between two questions. Esc only stops the questions. */
+    write_text("mock/claude-2.txt", "!sleep 500\n先說完這個");
+    write_text("mock/claude-3.txt", "!sleep 700\n沒有被打斷");
+    static const Step between[] = {
+        {"傳給 小艾", "慢慢來" ENTER, NULL},
+        {"● 小艾 正在想…", "/add 阿德" ENTER, NULL},
+        {"› 阿德", ENTER, NULL},
+        {"  先說完這個", ESCAPE, NULL},
+        {"── 取消了，沒有加角色 ──", "繼續" ENTER, NULL},
+        {"● 小艾 正在想…", "/add 阿德" ENTER, NULL},
+        {"› 阿德", ENTER, NULL},
+        {"由哪一家 AI 扮演阿德？", ESCAPE, NULL},
+        {"  沒有被打斷", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(between) == 0);
+    /* There is one empty line after the answers, no matter what comes next. */
+    CHECK(shown("\x1b[J\r\n小艾 · 隊員（Claude）\r\n  先說完這個\r\n\r\n"));
+    CHECK(shown("\x1b[J── 取消了，沒有加角色 ──\r\n\r\n"));
+    CHECK(shown("\x1b[J\r\n── 取消了，沒有加角色 ──\r\n\r\n"));
+    CHECK(!shown("停下來"));
+}
+
+static void test_full(void)
+{
+    begin("full", "claude");
+    use_roster("me = Sam\n[一]\nai = claude\n[二]\nai = claude\n[三]\nai = claude\n[四]\nai = claude\n"
+               "[五]\nai = claude\n[六]\nai = claude\n[七]\nai = claude\n");
+    home_allow(folder, "一 claude read\n二 claude read\n三 claude read\n四 claude read\n"
+               "五 claude read\n六 claude read\n七 claude read\n");
+    static const Step steps[] = {
+        {"傳給 一", "/add" ENTER, NULL},
+        {"角色叫什麼名字？", "八" ENTER, NULL},
+        {"由哪一家 AI", "1" ENTER, NULL},
+        {"八的職務", ENTER, NULL},
+        {"八的個性", ENTER, NULL},
+        {"八能做什麼？", ENTER, NULL},
+        {"八（隊員，Claude）加入了聊天室", "/add" ENTER, NULL},
+        {"已經有 8 個角色了", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(steps) == 0);
+    CHECK(!shown("這個資料夾還沒有角色"));
+}
+
+/* Nothing is made up when there is nobody to talk to. */
+static void test_nobody(void)
+{
+    begin("nobody", "claude");
+    static const char *const names[] = {"say", "check", "log"};
+    for (size_t i = 0; i < 3; i++) {
+        CHECK(command(names[i], "嗨") == EXIT_USAGE);
+        CHECK_TEXT(buffer_string(&output), "這個資料夾還沒有角色。請先執行 crossplay 創一個。\n");
+    }
+    CHECK(!exists(".crossplay") && !exists("mock/claude-1.args"));
+
+    begin("no-ai", "");
+    CHECK(play(&(Step){NULL, NULL, NULL}) == EXIT_USAGE);
+    CHECK(shown("這台電腦找不到可以用的 AI。") && !shown("稱呼"));
+    CHECK(!exists(".crossplay"));
+}
+
+/* test_tui MOCK FOLDER */
+int main(int argc, char **argv)
+{
+    if (argc != 3) {
+        return 2;
+    }
+    mock = argv[1];
+    folder_create(argv[2]);
+    /* A name with a space and Chinese characters, because real folders have them. */
+    Buffer path = {0};
+    buffer_format(&path, "%s/專案 資料夾", argv[2]);
+    folder_create(path.data);
+    work = path.data;
+    test_first_time();
+    test_cancel();
+    test_changed_roster();
+    test_busy();
+    test_full();
+    test_nobody();
+    buffer_free(&output);
+    free(folder);
+    free(work);
+    return check_failures != 0;
+}

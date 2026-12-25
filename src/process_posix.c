@@ -1,4 +1,5 @@
 #include "process.h"
+#include "buffer.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -6,77 +7,53 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
-static int open_pipe(int ends[2], int read_flags)
+static bool open_pipe(int ends[2], int read_flags)
 {
-    if (pipe(ends) != 0) {
-        return -1;
-    }
-    if (fcntl(ends[0], F_SETFD, FD_CLOEXEC) == -1
-        || fcntl(ends[1], F_SETFD, FD_CLOEXEC) == -1
-        || fcntl(ends[0], F_SETFL, read_flags) == -1) {
-        return -1;
-    }
-    return 0;
+    return pipe(ends) == 0
+        && fcntl(ends[0], F_SETFD, FD_CLOEXEC) != -1
+        && fcntl(ends[1], F_SETFD, FD_CLOEXEC) != -1
+        && fcntl(ends[0], F_SETFL, read_flags) != -1;
 }
 
-static void report_start_error(int fd)
+static void launch_child(int pipes[3][2], const char *folder, char *const args[], int input)
 {
+    /* A new session has no terminal, so the program cannot disturb the chat screen. */
+    if (setsid() != -1 && signal(SIGPIPE, SIG_DFL) != SIG_ERR && chdir(folder) == 0
+        && dup2(input, STDIN_FILENO) != -1 && dup2(pipes[0][1], STDOUT_FILENO) != -1
+        && dup2(pipes[1][1], STDERR_FILENO) != -1) {
+        execvp(args[0], args);
+    }
+    /* Tell the parent that the program did not start. */
     char failed = 1;
-    while (write(fd, &failed, 1) == -1 && errno == EINTR) {
-        ;
+    while (write(pipes[2][1], &failed, 1) == -1 && errno == EINTR) {
     }
     _exit(125);
 }
 
-static void launch_child(int pipes[3][2], const char *cwd, char *const args[],
-                         int input_fd)
-{
-    int input = input_fd == -1 ? open("/dev/null", O_RDONLY) : input_fd;
-    if (input == -1 || setpgid(0, 0) == -1
-        || signal(SIGPIPE, SIG_DFL) == SIG_ERR
-        || (cwd != NULL && chdir(cwd) == -1)
-        || dup2(input, STDIN_FILENO) == -1
-        || dup2(pipes[0][1], STDOUT_FILENO) == -1
-        || dup2(pipes[1][1], STDERR_FILENO) == -1) {
-        report_start_error(pipes[2][1]);
-    }
-    if (input != STDIN_FILENO) {
-        close(input);
-    }
-    execvp(args[0], args);
-    report_start_error(pipes[2][1]);
-}
-
-int process_start(Process *process, const char *cwd, char *const args[],
-                  const char *input, size_t input_size)
+bool process_start(Process *process, const char *folder, char *const args[],
+                   const char *input, size_t size)
 {
     int pipes[3][2] = {{-1, -1}, {-1, -1}, {-1, -1}};
-    int result = -1;
-    FILE *input_file = NULL;
-    if (input != NULL) {
-        input_file = tmpfile();
-        if (input_file == NULL || fwrite(input, 1, input_size, input_file) != input_size
-            || fseek(input_file, 0, SEEK_SET) != 0) {
-            goto done;
-        }
-    }
-    if (open_pipe(pipes[0], O_NONBLOCK) != 0
-        || open_pipe(pipes[1], O_NONBLOCK) != 0
-        || open_pipe(pipes[2], 0) != 0) {
+    bool ok = false;
+    /* A file never blocks us when the program does not read all of its input. */
+    FILE *file = tmpfile();
+    if (file == NULL || fwrite(input, 1, size, file) != size || fseek(file, 0, SEEK_SET) != 0
+        || !open_pipe(pipes[0], O_NONBLOCK) || !open_pipe(pipes[1], O_NONBLOCK)
+        || !open_pipe(pipes[2], 0)) {
         goto done;
     }
-
-    /* The runner is single-threaded. The third pipe closes on successful exec. */
+    /* crossplay has one thread. The third pipe closes by itself when exec succeeds. */
     pid_t child = fork();
     if (child == -1) {
         goto done;
     }
     if (child == 0) {
-        launch_child(pipes, cwd, args, input_file == NULL ? -1 : fileno(input_file));
+        launch_child(pipes, folder, args, fileno(file));
     }
     close(pipes[2][1]);
     pipes[2][1] = -1;
@@ -86,12 +63,8 @@ int process_start(Process *process, const char *cwd, char *const args[],
         count = read(pipes[2][0], &failed, 1);
     } while (count == -1 && errno == EINTR);
     if (count != 0) {
-        if (count < 0) {
-            kill(-child, SIGKILL);
-            kill(child, SIGKILL);
-        }
+        kill(child, SIGKILL);
         while (waitpid(child, NULL, 0) == -1 && errno == EINTR) {
-            ;
         }
         goto done;
     }
@@ -99,11 +72,11 @@ int process_start(Process *process, const char *cwd, char *const args[],
     process->output[0] = pipes[0][0];
     process->output[1] = pipes[1][0];
     pipes[0][0] = pipes[1][0] = -1;
-    result = 0;
+    ok = true;
 
 done:
-    if (input_file != NULL) {
-        fclose(input_file);
+    if (file != NULL) {
+        fclose(file);
     }
     for (int i = 0; i < 3; i++) {
         for (int j = 0; j < 2; j++) {
@@ -112,7 +85,7 @@ done:
             }
         }
     }
-    return result;
+    return ok;
 }
 
 int process_read(Process *process, int stream, char *buffer, size_t capacity)
@@ -139,9 +112,10 @@ int process_status(Process *process, int *exit_code)
     return 1;
 }
 
-int process_cancel(Process *process)
+void process_cancel(Process *process)
 {
-    return kill(-process->child, SIGKILL) == 0 || errno == ESRCH ? 0 : -1;
+    /* setsid made the child the leader of its own group. */
+    kill(-process->child, SIGKILL);
 }
 
 void process_close(Process *process)
@@ -150,7 +124,47 @@ void process_close(Process *process)
     close(process->output[0]);
     close(process->output[1]);
     while (waitpid(process->child, NULL, 0) == -1 && errno == EINTR) {
-        ;
+    }
+}
+
+static bool can_run(const char *path)
+{
+    struct stat info;
+    return stat(path, &info) == 0 && S_ISREG(info.st_mode) && access(path, X_OK) == 0;
+}
+
+char *process_find(const char *program)
+{
+    if (strchr(program, '/') != NULL) {
+        return can_run(program) ? copy_text(program) : NULL;
+    }
+    const char *folder = getenv("PATH");
+    while (folder != NULL && *folder != '\0') {
+        size_t length = strcspn(folder, ":");
+        Buffer path = {0};
+        buffer_add(&path, folder, length);
+        buffer_format(&path, "/%s", program);
+        if (length != 0 && can_run(path.data)) {
+            return path.data;
+        }
+        buffer_free(&path);
+        folder += length + (folder[length] == ':');
+    }
+    return NULL;
+}
+
+char *process_getenv(const char *name)
+{
+    const char *value = getenv(name);
+    return value == NULL || *value == '\0' ? NULL : copy_text(value);
+}
+
+void process_setenv(const char *name, const char *value)
+{
+    if (value == NULL) {
+        unsetenv(name);
+    } else {
+        setenv(name, value, 1);
     }
 }
 
@@ -161,39 +175,11 @@ uint64_t process_now_ms(void)
     return (uint64_t)time.tv_sec * 1000 + (uint64_t)time.tv_nsec / 1000000;
 }
 
-void process_pause(void)
+void process_sleep(unsigned milliseconds)
 {
-    const struct timespec delay = {.tv_nsec = 10000000};
+    const struct timespec delay = {
+        .tv_sec = (time_t)(milliseconds / 1000),
+        .tv_nsec = (long)(milliseconds % 1000) * 1000000
+    };
     nanosleep(&delay, NULL);
-}
-
-bool process_getenv_utf8(const char *name, char **value)
-{
-    const char *environment = getenv(name);
-    *value = environment == NULL ? NULL : strdup(environment);
-    return environment == NULL || *value != NULL;
-}
-
-char *process_temp_dir(void)
-{
-    const char *root = getenv("TMPDIR");
-    if (root == NULL || *root != '/') {
-        root = "/tmp";
-    }
-    const char suffix[] = "/team-review-XXXXXX";
-    size_t size = strlen(root) + sizeof(suffix);
-    char *path = malloc(size);
-    if (path != NULL) {
-        snprintf(path, size, "%s%s", root, suffix);
-        if (mkdtemp(path) == NULL) {
-            free(path);
-            path = NULL;
-        }
-    }
-    return path;
-}
-
-void process_remove_temp_dir(const char *path)
-{
-    rmdir(path);
 }

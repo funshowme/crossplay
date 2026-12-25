@@ -1,22 +1,29 @@
-#ifndef TEAM_JSON_H
-#define TEAM_JSON_H
+#ifndef CROSSPLAY_JSON_H
+#define CROSSPLAY_JSON_H
+
+#include "buffer.h"
 
 #include <stdbool.h>
 #include <stddef.h>
 
-/* A validated JSON value borrows storage from the full line. */
+/* One value inside a line of JSON. It points into that line and owns no memory. */
 typedef struct {
     const char *begin;
     const char *end;
 } Json;
 
+/* A broken line, a missing key or a wrong type gives an empty value, which is safe to pass on. */
 Json json_parse(const char *line);
 Json json_member(Json object, const char *key);
 Json json_items(Json array);
 Json json_next(Json *items);
-bool json_is(Json value, const char *literal);
-bool json_empty_array(Json value);
-bool json_has_string(Json value);
+
+bool json_is(Json value, const char *text);
+bool json_true(Json value);
+size_t json_number(Json value);
+/* Returns NULL when the value is not a string. The caller frees it. */
 char *json_string(Json value);
+
+void json_add_string(Buffer *out, const char *text);
 
 #endif

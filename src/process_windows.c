@@ -1,4 +1,5 @@
 #include "process.h"
+#include "files.h"
 #include "win_utf.h"
 
 #include <stdlib.h>
@@ -18,12 +19,8 @@ wchar_t *win_to_wide(const char *text)
     if (length == 0) {
         return NULL;
     }
-    wchar_t *value = malloc((size_t)length * sizeof(*value));
-    if (value != NULL
-        && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, value, length) == 0) {
-        free(value);
-        return NULL;
-    }
+    wchar_t *value = must_realloc(NULL, (size_t)length * sizeof(*value));
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, value, length);
     return value;
 }
 
@@ -34,43 +31,172 @@ char *win_to_utf8(const wchar_t *text)
     if (length == 0) {
         return NULL;
     }
-    char *value = malloc((size_t)length);
-    if (value != NULL && WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text, -1,
-                                            value, length, NULL, NULL) == 0) {
+    char *value = must_realloc(NULL, (size_t)length);
+    WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text, -1, value, length, NULL, NULL);
+    return value;
+}
+
+char **win_arguments(int count, wchar_t **wide)
+{
+    char **arguments = must_realloc(NULL, ((size_t)count + 1) * sizeof(*arguments));
+    for (int i = 0; i < count; i++) {
+        arguments[i] = win_to_utf8(wide[i]);
+        if (arguments[i] == NULL) {
+            return NULL;    /* The program ends then, so there is no need to free the others. */
+        }
+    }
+    arguments[count] = NULL;
+    return arguments;
+}
+
+static wchar_t *get_variable(const wchar_t *name)
+{
+    DWORD capacity = GetEnvironmentVariableW(name, NULL, 0);
+    if (capacity <= 1) {
+        return NULL;
+    }
+    wchar_t *value = must_realloc(NULL, capacity * sizeof(*value));
+    DWORD length = GetEnvironmentVariableW(name, value, capacity);
+    if (length == 0 || length >= capacity) {
         free(value);
         return NULL;
     }
     return value;
 }
 
-bool process_getenv_utf8(const char *name, char **value)
+char *process_getenv(const char *name)
 {
-    *value = NULL;
     wchar_t *wide_name = win_to_wide(name);
-    if (wide_name == NULL) {
-        return false;
-    }
-    DWORD capacity = GetEnvironmentVariableW(wide_name, NULL, 0);
-    if (capacity == 0) {
-        DWORD error = GetLastError();
-        free(wide_name);
-        return error == ERROR_ENVVAR_NOT_FOUND;
-    }
-    wchar_t *buffer = malloc((size_t)capacity * sizeof(*buffer));
-    if (buffer == NULL) {
-        free(wide_name);
-        return false;
-    }
-    SetLastError(ERROR_SUCCESS);
-    DWORD length = GetEnvironmentVariableW(wide_name, buffer, capacity);
-    DWORD error = length == 0 ? GetLastError() : ERROR_SUCCESS;
-    if (error == ERROR_SUCCESS && length < capacity) {
-        buffer[length] = L'\0';
-        *value = win_to_utf8(buffer);
-    }
-    free(buffer);
+    wchar_t *wide_value = wide_name == NULL ? NULL : get_variable(wide_name);
+    char *value = wide_value == NULL ? NULL : win_to_utf8(wide_value);
     free(wide_name);
-    return error == ERROR_ENVVAR_NOT_FOUND || *value != NULL;
+    free(wide_value);
+    return value;
+}
+
+void process_setenv(const char *name, const char *value)
+{
+    wchar_t *wide_name = win_to_wide(name);
+    wchar_t *wide_value = value == NULL ? NULL : win_to_wide(value);
+    if (wide_name != NULL) {
+        SetEnvironmentVariableW(wide_name, wide_value);
+    }
+    free(wide_name);
+    free(wide_value);
+}
+
+static bool ends_with(const wchar_t *text, const wchar_t *ending)
+{
+    size_t length = wcslen(text);
+    size_t size = wcslen(ending);
+    return length > size && _wcsicmp(text + length - size, ending) == 0;
+}
+
+/* Tries name.exe and name.cmd. The folder may be empty when name already is a path. */
+static wchar_t *find_in(const wchar_t *folder, size_t length, const wchar_t *name)
+{
+    static const wchar_t *const endings[] = {L"", L".exe", L".cmd"};
+    size_t size = length + wcslen(name) + 6;
+    wchar_t *path = must_realloc(NULL, size * sizeof(*path));
+    for (size_t i = 0; i < 3; i++) {
+        if (i == 0 && !ends_with(name, L".exe") && !ends_with(name, L".cmd")) {
+            continue;
+        }
+        swprintf(path, size, L"%.*ls%ls%ls%ls", (int)length, folder,
+                 length == 0 ? L"" : L"\\", name, endings[i]);
+        DWORD attributes = GetFileAttributesW(path);
+        if (attributes != INVALID_FILE_ATTRIBUTES
+            && (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+            return path;
+        }
+    }
+    free(path);
+    return NULL;
+}
+
+/* Windows would also look in the current folder, where a downloaded project could
+   hide a fake program. Only full paths listed in PATH are searched here. */
+static wchar_t *find_program(const wchar_t *name)
+{
+    if (wcspbrk(name, L"\\/:") != NULL) {
+        return find_in(L"", 0, name);
+    }
+    wchar_t *list = get_variable(L"PATH");
+    wchar_t *found = NULL;
+    for (wchar_t *folder = list; folder != NULL && *folder != L'\0' && found == NULL;) {
+        size_t length = wcscspn(folder, L";");
+        wchar_t *next = folder + length + (folder[length] == L';');
+        while (length != 0 && (folder[length - 1] == L'\\' || folder[length - 1] == L'/')) {
+            length--;
+        }
+        if (length >= 2 && (folder[1] == L':' || (folder[0] == L'\\' && folder[1] == L'\\'))) {
+            found = find_in(folder, length, name);
+        }
+        folder = next;
+    }
+    free(list);
+    return found;
+}
+
+char *process_find(const char *program)
+{
+    wchar_t *name = win_to_wide(program);
+    wchar_t *path = name == NULL ? NULL : find_program(name);
+    char *result = path == NULL ? NULL : win_to_utf8(path);
+    free(name);
+    free(path);
+    return result;
+}
+
+/* npm installs programs as .cmd files. cmd.exe would interpret our arguments a second
+   time, so find the real program that the file starts: the last "%dp0%\..." in it. */
+static char *read_shim(const char *shim)
+{
+    static const char *const markers[] = {"\"%dp0%\\", "\"%~dp0\\"};
+    Buffer text = {0};
+    const char *target = NULL;
+    if (file_read(shim, &text) == FILE_OK) {
+        for (size_t i = 0; i < 2; i++) {
+            const char *p = buffer_string(&text);
+            while ((p = strstr(p, markers[i])) != NULL) {
+                p += strlen(markers[i]);
+                target = target == NULL || p > target ? p : target;
+            }
+        }
+    }
+    char *path = NULL;
+    if (target != NULL) {
+        const char *slash = strrchr(shim, '\\');
+        const char *other = strrchr(shim, '/');
+        slash = slash == NULL || (other != NULL && other > slash) ? other : slash;
+        Buffer full = {0};
+        buffer_add(&full, shim, slash == NULL ? 0 : (size_t)(slash - shim) + 1);
+        buffer_add(&full, target, strcspn(target, "\"\r\n"));
+        path = full.data;
+    }
+    buffer_free(&text);
+    return path;
+}
+
+/* Finds what to start. script is set when the program is JavaScript that node has to run. */
+static wchar_t *find_application(const char *program, char **script)
+{
+    *script = NULL;
+    char *path = process_find(program);
+    size_t length = path == NULL ? 0 : strlen(path);
+    if (length > 4 && _stricmp(path + length - 4, ".cmd") == 0) {
+        char *target = read_shim(path);
+        free(path);
+        path = target;
+        length = path == NULL ? 0 : strlen(path);
+        if (length > 4 && _stricmp(path + length - 4, ".exe") != 0) {
+            *script = path;
+            path = process_find("node");
+        }
+    }
+    wchar_t *application = path == NULL ? NULL : win_to_wide(path);
+    free(path);
+    return application;
 }
 
 /* Match Windows C runtime argument parsing, including trailing backslashes. */
@@ -102,157 +228,86 @@ static wchar_t *quote_argument(wchar_t *out, const wchar_t *arg)
     return out;
 }
 
-static wchar_t *make_command_line(char *const args[])
+static bool add_argument(wchar_t *command, size_t *length, const char *text)
 {
-    enum { max_command = 32767 };
-    wchar_t *command = malloc(max_command * sizeof(*command));
-    wchar_t *quoted = malloc(max_command * sizeof(*quoted));
-    if (command == NULL || quoted == NULL) {
+    enum { MAX_COMMAND = 32767 };
+    wchar_t *arg = win_to_wide(text);
+    /* In the worst case every character needs a backslash. */
+    if (arg == NULL || *length + wcslen(arg) * 2 + 4 > MAX_COMMAND) {
+        free(arg);
+        return false;
+    }
+    wchar_t *out = command + *length;
+    if (*length != 0) {
+        *out++ = L' ';
+    }
+    out = quote_argument(out, arg);
+    *out = L'\0';
+    *length = (size_t)(out - command);
+    free(arg);
+    return true;
+}
+
+static wchar_t *make_command_line(char *const args[], const char *script)
+{
+    wchar_t *command = must_realloc(NULL, 32768 * sizeof(*command));
+    size_t length = 0;
+    bool ok = add_argument(command, &length, args[0])
+        && (script == NULL || add_argument(command, &length, script));
+    for (size_t i = 1; ok && args[i] != NULL; i++) {
+        ok = add_argument(command, &length, args[i]);
+    }
+    if (!ok) {
         free(command);
-        free(quoted);
         return NULL;
     }
-    wchar_t *out = command;
-    for (size_t i = 0; args[i] != NULL; i++) {
-        wchar_t *arg = win_to_wide(args[i]);
-        if (arg == NULL || wcslen(arg) > (max_command - 3) / 2) {
-            free(arg);
-            free(command);
-            free(quoted);
-            return NULL;
-        }
-        size_t length = (size_t)(quote_argument(quoted, arg) - quoted);
-        free(arg);
-        if ((size_t)(out - command) + length + (i != 0) >= max_command) {
-            free(command);
-            free(quoted);
-            return NULL;
-        }
-        if (i != 0) {
-            *out++ = L' ';
-        }
-        wmemcpy(out, quoted, length);
-        out += length;
-    }
-    *out = L'\0';
-    free(quoted);
     return command;
 }
 
-static bool temp_name(wchar_t path[MAX_PATH])
-{
-    static unsigned long sequence;
-    DWORD length = GetTempPathW(MAX_PATH, path);
-    if (length == 0 || length >= MAX_PATH) {
-        return false;
-    }
-    int written = swprintf(path + length, MAX_PATH - length, L"team-%lu-%llu-%lu",
-                           (unsigned long)GetCurrentProcessId(),
-                           (unsigned long long)GetTickCount64(), ++sequence);
-    return written > 0 && (DWORD)written < MAX_PATH - length;
-}
-
+/* A file never blocks us when the program does not read all of its input. */
 static HANDLE open_input(SECURITY_ATTRIBUTES *inherit, const char *input, size_t size)
 {
-    if (input == NULL) {
-        return CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                           inherit, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    }
+    wchar_t folder[MAX_PATH + 1];
     wchar_t path[MAX_PATH];
-    for (int attempt = 0; attempt < 8 && temp_name(path); attempt++) {
-        HANDLE file = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, inherit,
-                                  CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY
-                                  | FILE_FLAG_DELETE_ON_CLOSE, NULL);
-        if (file == INVALID_HANDLE_VALUE) {
-            if (GetLastError() == ERROR_FILE_EXISTS) {
-                continue;
-            }
-            break;
-        }
-        DWORD written;
-        HANDLE read_only = INVALID_HANDLE_VALUE;
-        if (size <= MAXDWORD && WriteFile(file, input, (DWORD)size, &written, NULL)
-            && written == size && SetFilePointer(file, 0, NULL, FILE_BEGIN) == 0) {
-            if (!DuplicateHandle(GetCurrentProcess(), file, GetCurrentProcess(),
-                                 &read_only, GENERIC_READ, TRUE, 0)) {
-                read_only = INVALID_HANDLE_VALUE;
-            }
-        }
-        CloseHandle(file);
-        return read_only;
+    if (GetTempPathW(MAX_PATH + 1, folder) == 0
+        || GetTempFileNameW(folder, L"tea", 0, path) == 0) {
+        return INVALID_HANDLE_VALUE;
     }
-    return INVALID_HANDLE_VALUE;
+    HANDLE file = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+                              FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    if (file == INVALID_HANDLE_VALUE) {
+        DeleteFileW(path);
+        return file;
+    }
+    DWORD written;
+    HANDLE result = INVALID_HANDLE_VALUE;
+    if (size > MAXDWORD || !WriteFile(file, input, (DWORD)size, &written, NULL)
+        || written != size || SetFilePointer(file, 0, NULL, FILE_BEGIN) != 0
+        || !DuplicateHandle(GetCurrentProcess(), file, GetCurrentProcess(), &result,
+                            GENERIC_READ, inherit->bInheritHandle, 0)) {
+        result = INVALID_HANDLE_VALUE;
+    }
+    CloseHandle(file);
+    return result;
 }
 
-static wchar_t *resolve_opencode_application(const char *program)
-{
-    if (program == NULL) {
-        return NULL;
-    }
-    wchar_t *wide = win_to_wide(program);
-    if (wide == NULL) {
-        return NULL;
-    }
-    wchar_t cmd_path[MAX_PATH];
-    bool have_cmd = false;
-    if (_wcsicmp(wide, L"opencode") == 0) {
-        wchar_t exe_probe[MAX_PATH];
-        if (SearchPathW(NULL, L"opencode", L".exe", MAX_PATH, exe_probe, NULL) == 0
-            && SearchPathW(NULL, L"opencode", L".cmd", MAX_PATH, cmd_path, NULL) != 0) {
-            have_cmd = true;
-        }
-    } else {
-        size_t len = wcslen(wide);
-        if (len > 4 && _wcsicmp(wide + len - 4, L".cmd") == 0 && len < MAX_PATH) {
-            memcpy(cmd_path, wide, (len + 1) * sizeof(wchar_t));
-            have_cmd = true;
-        }
-    }
-    free(wide);
-    if (!have_cmd) {
-        return NULL;
-    }
-    wchar_t *slash = wcsrchr(cmd_path, L'\\');
-    wchar_t *fslash = wcsrchr(cmd_path, L'/');
-    if (fslash != NULL && (slash == NULL || fslash > slash)) {
-        slash = fslash;
-    }
-    if (slash == NULL) {
-        return NULL;
-    }
-    static const wchar_t suffix[] = L"\\node_modules\\@opencode\\cli\\bin\\opencode.exe";
-    size_t dir_len = (size_t)(slash - cmd_path);
-    size_t suffix_len = sizeof(suffix) / sizeof(suffix[0]);
-    wchar_t *candidate = malloc((dir_len + suffix_len) * sizeof(wchar_t));
-    if (candidate == NULL) {
-        return NULL;
-    }
-    memcpy(candidate, cmd_path, dir_len * sizeof(wchar_t));
-    memcpy(candidate + dir_len, suffix, suffix_len * sizeof(wchar_t));
-    DWORD attrs = GetFileAttributesW(candidate);
-    if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0) {
-        return candidate;
-    }
-    free(candidate);
-    return NULL;
-}
-
-int process_start(Process *process, const char *cwd, char *const args[],
-                  const char *input, size_t input_size)
+bool process_start(Process *process, const char *folder, char *const args[],
+                   const char *input, size_t size)
 {
     *process = (Process){0};
-    wchar_t *application = resolve_opencode_application(args[0]);
-    wchar_t *command = make_command_line(args);
-    wchar_t *directory = cwd == NULL ? NULL : win_to_wide(cwd);
+    char *script;
+    wchar_t *application = find_application(args[0], &script);
+    wchar_t *command = make_command_line(args, script);
+    wchar_t *directory = win_to_wide(folder);
     SECURITY_ATTRIBUTES inherit = {sizeof(inherit), NULL, TRUE};
     HANDLE handles[3] = {NULL, NULL, NULL};
     PROCESS_INFORMATION child = {0};
     STARTUPINFOEXW startup = {0};
     startup.StartupInfo.cb = sizeof(startup);
     LPPROC_THREAD_ATTRIBUTE_LIST attributes = NULL;
-    int result = -1;
+    bool ok = false;
 
-    if (command == NULL || (cwd != NULL && directory == NULL)) {
+    if (application == NULL || command == NULL || directory == NULL) {
         goto done;
     }
     for (int stream = 0; stream < 2; stream++) {
@@ -261,15 +316,15 @@ int process_start(Process *process, const char *cwd, char *const args[],
             goto done;
         }
     }
-    handles[2] = open_input(&inherit, input, input_size);
+    handles[2] = open_input(&inherit, input, size);
     if (handles[2] == INVALID_HANDLE_VALUE) {
         goto done;
     }
+    /* The child may inherit these three handles and nothing else. */
     SIZE_T attribute_size = 0;
     InitializeProcThreadAttributeList(NULL, 1, 0, &attribute_size);
-    attributes = malloc(attribute_size);
-    if (attributes == NULL
-        || !InitializeProcThreadAttributeList(attributes, 1, 0, &attribute_size)) {
+    attributes = must_realloc(NULL, attribute_size);
+    if (!InitializeProcThreadAttributeList(attributes, 1, 0, &attribute_size)) {
         goto done;
     }
     startup.lpAttributeList = attributes;
@@ -285,11 +340,12 @@ int process_start(Process *process, const char *cwd, char *const args[],
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {0};
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     process->job = CreateJobObjectW(NULL, NULL);
+    /* CREATE_NO_WINDOW keeps the child away from the console that shows the chat. */
     if (process->job == NULL
         || !SetInformationJobObject(process->job, JobObjectExtendedLimitInformation,
                                     &limits, sizeof(limits))
         || !CreateProcessW(application, command, NULL, NULL, TRUE,
-                           EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP,
+                           EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_NO_WINDOW,
                            NULL, directory, &startup.StartupInfo, &child)) {
         goto done;
     }
@@ -297,12 +353,11 @@ int process_start(Process *process, const char *cwd, char *const args[],
     if (!AssignProcessToJobObject(process->job, child.hProcess)
         || ResumeThread(child.hThread) == (DWORD)-1) {
         TerminateProcess(child.hProcess, 125);
-        WaitForSingleObject(child.hProcess, INFINITE);
         goto done;
     }
     process->child = child.hProcess;
     child.hProcess = NULL;
-    result = 0;
+    ok = true;
 
 done:
     close_handle(child.hThread);
@@ -317,12 +372,13 @@ done:
     free(directory);
     free(command);
     free(application);
-    if (result != 0) {
+    free(script);
+    if (!ok) {
         close_handle(process->job);
         close_handle(process->output[0]);
         close_handle(process->output[1]);
     }
-    return result;
+    return ok;
 }
 
 int process_read(Process *process, int stream, char *buffer, size_t capacity)
@@ -357,13 +413,14 @@ int process_status(Process *process, int *exit_code)
     return 1;
 }
 
-int process_cancel(Process *process)
+void process_cancel(Process *process)
 {
-    return TerminateJobObject(process->job, 130) ? 0 : -1;
+    TerminateJobObject(process->job, 130);
 }
 
 void process_close(Process *process)
 {
+    /* Closing the job ends whatever is still running in it. */
     close_handle(process->job);
     WaitForSingleObject(process->child, INFINITE);
     close_handle(process->child);
@@ -376,36 +433,7 @@ uint64_t process_now_ms(void)
     return GetTickCount64();
 }
 
-void process_pause(void)
+void process_sleep(unsigned milliseconds)
 {
-    Sleep(10);
-}
-
-char *process_temp_dir(void)
-{
-    wchar_t path[MAX_PATH];
-    for (int attempt = 0; attempt < 8 && temp_name(path); attempt++) {
-        if (!CreateDirectoryW(path, NULL)) {
-            if (GetLastError() == ERROR_ALREADY_EXISTS) {
-                continue;
-            }
-            break;
-        }
-        char *utf8 = win_to_utf8(path);
-        if (utf8 != NULL) {
-            return utf8;
-        }
-        RemoveDirectoryW(path);
-        break;
-    }
-    return NULL;
-}
-
-void process_remove_temp_dir(const char *path)
-{
-    wchar_t *wide = win_to_wide(path);
-    if (wide != NULL) {
-        RemoveDirectoryW(wide);
-    }
-    free(wide);
+    Sleep(milliseconds);
 }

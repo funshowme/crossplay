@@ -1,0 +1,7 @@
+{"type":"step_start","sessionID":"ses_1","part":{"id":"prt_1","sessionID":"ses_1","type":"step-start"}}
+{"type":"tool_use","sessionID":"ses_1","part":{"sessionID":"ses_1","type":"tool","id":"call_1","tool":"write","state":{"status":"completed","input":{"path":"C:\\work\\demo\\ocauto.txt","content":"ok"}}}}
+{"type":"tool_use","sessionID":"ses_1","part":{"sessionID":"ses_1","type":"tool","id":"call_2","tool":"shell","state":{"status":"completed","input":{"command":"python --version"}}}}
+{"type":"step_finish","sessionID":"ses_1","part":{"id":"prt_2","sessionID":"ses_1","type":"step-finish","reason":"tool-calls"}}
+{"type":"step_start","sessionID":"ses_1","part":{"id":"prt_3","sessionID":"ses_1","type":"step-start"}}
+{"type":"text","sessionID":"ses_1","part":{"id":"prt_4","sessionID":"ses_1","type":"text","text":"我成功建立了 `ocauto.txt`（內容為 ok），也成功執行 `python --version`（顯示 Python 3.12.2），沒有任何步驟被阻擋。"}}
+{"type":"step_finish","sessionID":"ses_1","part":{"id":"prt_5","sessionID":"ses_1","type":"step-finish","reason":"stop"}}

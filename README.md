@@ -1,261 +1,386 @@
-# Terminal AI Team
+# Crossplay
 
-**Terminal AI Team**（指令名稱 `team`）是一套用純 C17 開發、零外部相依套件的跨平台終端機 AI 協作工具，支援 **Windows、macOS 與 Linux（含 WSL）**。
+讓不同公司的 AI 扮演角色，在同一個終端機聊天室裡互相聊天、一起把事情做完。
 
-它可以幫你把 **Codex、Claude Code、agy、OpenCode** 四家命令列 AI 串成團隊：指定一家負責改程式、另一家負責唯讀審查；審查發現問題時能自動點名隊友多輪修正；中途斷線或額度用完也能保留修改、直接換另一家繼續審查；還可以打開**終端機左右分欄互動工作台（`team ui`）**即時追蹤與操作。
+你可以找 Claude 當產品經理、Codex 當工程師、Antigravity 當測試員、OpenCode 當設計師。大家看得到彼此說的話，會用 `@名字` 交接工作，也會說出不同意的理由。你隨時可以插話、指定誰回答，或請大家停下來。
 
----
+下面節錄自一次真實的對話（文字有刪減），三個角色背後是三家不同公司的 AI：
 
-## 一、系統需求與前置準備
+```text
+阿碼 · 設計師（OpenCode）
+  我提兩個點子：
+  1. 冷熱提示：每猜一次，除了「太大／太小」，再跟上一猜比，告訴你「越來越近了」或「跑遠了」。
+  …
 
-### 1. 編譯工具（必備）
-- **Git**（專案操作與差異比對會用到）
-- **CMake 3.20 以上**
-- **支援 C17 的 C 編譯器**：
-  - **Windows**：Visual Studio（MSVC）或 MSYS2 MinGW-w64（搭配 Ninja）
-  - **macOS**：Xcode Command Line Tools（`xcode-select --install`）
-  - **Linux / WSL**：GCC 或 Clang
+阿德 · 工程師（Codex）
+  guess.c 已完成：三種難度、限次倒數、冷熱提示、猜中評價和再玩一局；無效輸入不扣次數。
+  我已檢查檔案內容，尚未編譯或試玩。
+  @小吉 請先編譯，再試玩確認冷熱提示、勝敗流程及無效輸入不扣次數，回報結果。
+  ↳ 改了 guess.c；執行了 3 個指令，最後是 Get-Content -Encoding UTF8 guess.c
 
-### 2. AI 命令列工具（依你平常使用的安裝與登入）
-`team` 會呼叫你電腦上已安裝並登入的官方 CLI，四家之中只要有安裝你想用的即可（執行自動測試則完全不需要任何帳號）：
-- `codex`（OpenAI Codex CLI）
-- `claude`（Anthropic Claude Code）
-- `agy`（Google Antigravity CLI）
-- `opencode`（OpenCode CLI）
-
----
-
-## 二、安裝與編譯教學
-
-### 步驟 1：下載專案程式碼
-
-```shell
-git clone https://github.com/funshowme/terminal-ai-team.git
-cd terminal-ai-team
+小吉 · 測試員（Antigravity）
+  編譯跟試玩都完成了！用 gcc -Wall -Wextra 編譯一次過、零警告……
+  硬要挑個小毛病的話，只有 guess.c 第 88 行的 "距離和上次一樣。 " 句尾多了一個空白字元，完全不影響遊玩。
 ```
 
-### 步驟 2：依作業系統編譯
+這個專案的靈感來自 xAI 的 [Grok Bot](https://docs.grok.com/grok-bot/overview)：幾個有名字、有職務的 AI 助手在同一個對話裡分工。差別是 Grok Bot 用自家的模型，這裡的每個角色可以接不同公司的 AI，而且在你自己的電腦和終端機裡執行。
 
-#### Windows（Visual Studio / MSVC）
-在 PowerShell 執行：
+名字裡的 cross 是「跨平台」，play 是「扮演」。指令是 `crossplay`，用純 C17 寫成，不需要安裝其他函式庫，支援 Windows、macOS 和 Linux。
+
+## 一、需要準備什麼
+
+### 1. AI 的命令列工具
+
+命令列工具是在終端機裡打字操作的程式。`crossplay` 自己沒有 AI，它會去執行你電腦上已經安裝、已經登入的這些工具。至少要有一個；裝兩家以上，不同的 AI 才能互相聊天。
+
+| AI | 名單裡的寫法 | 安裝說明 | 登入方式 |
+| --- | --- | --- | --- |
+| Claude Code | `claude` | [官方文件](https://code.claude.com/docs/en/setup) | 執行 `claude`，再輸入 `/login` |
+| Codex | `codex` | [官方文件](https://learn.chatgpt.com/docs/codex/cli) | 執行 `codex login` |
+| Antigravity | `agy` | [官方文件](https://antigravity.google/docs/getting-started/?tab=cli) | 執行一次 `agy`，照畫面登入 |
+| OpenCode | `opencode` | [官方文件](https://opencode.ai/docs/) | 執行 `opencode auth login` |
+| Grok | `grok` | [官方文件](https://docs.grok.com/build/overview) | 執行 `grok login` |
+
+每次有角色說話，用的都是你在那一家的帳號和額度。
+
+### 2. 編譯工具
+
+- Git（下載程式碼用）
+- CMake 3.20 以上
+- 支援 C17 的 C 編譯器：
+  - Windows：Visual Studio，或 MSYS2 的 MinGW-w64 加上 Ninja
+  - macOS：Xcode Command Line Tools（執行 `xcode-select --install`）
+  - Linux 和 WSL：GCC 或 Clang
+
+## 二、安裝
+
+### 步驟 1：下載程式碼
+
+```shell
+git clone https://github.com/funshowme/crossplay.git
+cd crossplay
+```
+
+### 步驟 2：編譯
+
+Windows，用 Visual Studio：
+
 ```powershell
 cmake -S . -B build
 cmake --build build --config Release
 ```
-編譯完成的執行檔在 `build\Release\team.exe`。
 
-#### Windows（MSYS2 MinGW GCC + Ninja）
-在 PowerShell 執行：
+執行檔是 `build\Release\crossplay.exe`。
+
+Windows，用 MinGW 和 Ninja：
+
 ```powershell
 cmake -S . -B build-windows -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build-windows
 ```
-編譯完成的執行檔在 `build-windows\team.exe`。
 
-#### macOS / Linux / WSL
+執行檔是 `build-windows\crossplay.exe`。
+
+macOS、Linux 和 WSL：
+
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ```
-編譯完成的執行檔在 `./build/team`。
 
-### 步驟 3：執行自動測試確認安裝正常（選用，無需登入 AI 帳號）
+執行檔是 `build/crossplay`。
 
-```shell
-# Windows（Visual Studio）
-ctest --test-dir build -C Release --output-on-failure
+### 步驟 3：讓每個資料夾都能執行 `crossplay`
 
-# Windows（MinGW + Ninja）
-ctest --test-dir build-windows --output-on-failure
+PATH 是系統尋找程式的資料夾清單。把執行檔所在的資料夾加進去，之後在任何地方輸入 `crossplay` 都能執行。設定完要重開終端機。
 
-# macOS / Linux / WSL
-ctest --test-dir build --output-on-failure
+Windows（PowerShell）：
+
+```powershell
+# 換成你電腦上 crossplay.exe 所在的資料夾
+$crossplayDir = "C:\path\to\crossplay\build-windows"
+$current = [Environment]::GetEnvironmentVariable("Path", "User")
+if ($current -notlike "*$crossplayDir*") {
+    [Environment]::SetEnvironmentVariable("Path", "$current;$crossplayDir", "User")
+}
 ```
 
-測試使用內建的模擬 AI，會自動驗證中文與空格路徑、即時輸出串流、多輪交接、重試與終端機分欄介面。
+macOS 和 Linux：
 
-### 步驟 4：加入系統 PATH，在任何資料夾直接輸入 `team`（建議）
-
-如果不想每次都輸入完整路徑（例如 `.\build\team`），可以把執行檔所在資料夾加進 PATH：
-
-- **Windows（PowerShell，設定給目前使用者，重開終端機生效）**：
-  ```powershell
-  # 請把下方路徑換成你實際編譯出 team.exe 的資料夾
-  $teamDir = "C:\path\to\terminal-ai-team\build-windows"
-  $current = [Environment]::GetEnvironmentVariable("Path", "User")
-  if ($current -notlike "*$teamDir*") {
-      [Environment]::SetEnvironmentVariable("Path", "$current;$teamDir", "User")
-  }
-  ```
-- **macOS / Linux（zsh 或 bash）**：
-  ```bash
-  # 請把下方路徑換成你實際編譯出 team 的資料夾
-  echo 'export PATH="/path/to/terminal-ai-team/build:$PATH"' >> ~/.zshrc
-  source ~/.zshrc
-  ```
-  （若使用 bash，請改寫入 `~/.bashrc`。）
-
-設定完成後，重開終端機輸入 `team --help`（或直接 `team`）看到指令說明就代表成功。
-
----
-
-## 三、快速上手
-
-> **使用前提醒**：`team relay`、`team status`、`team retry`、`team send`、`team ui` 都是以 **Git 專案**為單位運作，目標資料夾（`--cwd`）需已初始化 Git 且有至少一次初始提交（commit）。
-
-### 方式 A：打開左右分欄互動工作台（推薦）
-
-在終端機執行：
-
-```shell
-team ui --cwd "/path/to/your-project"
+```bash
+# 換成你電腦上 crossplay 所在的資料夾。用 bash 的話，把 ~/.zshrc 改成 ~/.bashrc
+echo 'export PATH="/path/to/crossplay/build:$PATH"' >> ~/.zshrc
 ```
 
-畫面左欄會依時間列出這個專案的任務紀錄，右欄顯示選中任務的修改路徑、多輪交接時間軸與最新審查全文。
+## 三、第一次使用
 
-| 按鍵 | 功能說明 |
+```shell
+cd 你的專案資料夾
+crossplay
+```
+
+新的資料夾裡還沒有角色，所以 `crossplay` 會先請你創一個，一次問一題：
+
+| 題目 | 怎麼回答 | 直接按 Enter 的話 |
+| --- | --- | --- |
+| 大家要怎麼稱呼你？ | 打你的名字。只問這一次，之後換資料夾也會記得 | 不能跳過 |
+| 角色叫什麼名字？ | 不能有空格，最多 16 個中文字 | 不能跳過 |
+| 由哪一家 AI 扮演？ | 輸入數字。只會列出你電腦上有裝的 | 不能跳過 |
+| 職務是什麼？ | 例如：工程師 | 隊員 |
+| 個性和說話方式是什麼？ | 例如：動手派，說話直接，喜歡開玩笑 | 照那一家 AI 平常的方式說話 |
+| 能做什麼？ | 輸入數字：只能看檔案、可以改檔案，或可以改檔案和執行指令 | 只能看檔案 |
+
+答錯時會說明原因，再問一次同一題。最後一題答完，角色就會存進 `.crossplay/team.ini`，聊天室馬上打開，直接打字、按 Enter 就能開始聊。中途按 Ctrl+C 會離開，不會存任何東西。
+
+### 再加角色
+
+在聊天室輸入 `/add`，會用一樣的題目再創一個角色。創好馬上加入對話，不用重新打開。
+
+- 最多 8 個角色，同一家 AI 可以扮演好幾個。
+- 可以先把名字寫在後面，例如 `/add 小吉`，再按一次 Enter 確認。
+- 有人正在回答的時候也可以加。
+- 中途按 Esc 會取消，回到聊天室。
+
+### 確認 AI 都能用
+
+```shell
+crossplay check
+```
+
+它會請名單上的每個 AI 各回一句話，代打的也會問到。不能用的會寫出原因，例如還沒登入、額度用完，或帳號不能用那個模型。
+
+## 四、怎麼聊天
+
+### 誰會回答
+
+- 寫 `@名字` 可以指定誰回答，例如 `@阿德 請加上錯誤處理`。一次可以找好幾位，會照順序回答。
+- `@大家` 會請每一位都回答。
+- 也可以用 AI 的名字，例如 `@codex`。
+- 沒有寫 `@` 的時候，會接著傳給你剛剛在對話的角色。如果最後說話的角色問了你問題，就傳給那個角色。都沒有的話，傳給名單上的第一位，也就是隊長。
+- 輸入框下面那一行會寫這句話要傳給誰，送出前可以先看一眼。
+
+角色也會用 `@名字` 找隊友接手，被找到的人會自動接著說話。同一時間只有一位在說話，所以不會有兩個 AI 同時改同一個檔案。
+
+### 插話和停止
+
+- 有人正在回答時也可以打字送出，對方說完後就會看到。
+- 按 Esc 會請正在回答的人停下來，也會取消後面等著說話的人。
+- 你每說一次話，角色最多接著說 12 次。到了會停下來等你，避免一直聊而用光額度。這時按 Enter 可以讓大家繼續。
+
+### 按鍵
+
+| 按鍵 | 功能 |
 | --- | --- |
-| `↑`、`↓` 或 `k`、`j` | 切換左欄任務（並回到右欄頂部） |
-| `PgUp`、`PgDn` 或 `u`、`d` | 上下捲動右欄內容 |
-| `n` | 在畫面中直接建立新任務（路徑以空白分隔，含空格請加引號） |
-| `s` | 對選中的任務補充新指示（可指定換一位 AI 接手） |
-| `r` | 重試失敗或被取消的審查（可更換審查 AI） |
-| `R` | 重新讀取磁碟上的最新任務紀錄 |
-| `q` 或 `Esc` | 安全離開並還原終端機畫面 |
+| Enter | 送出 |
+| Alt+Enter 或 Ctrl+J | 換行 |
+| Tab | 補完 `@名字` 或指令，再按一次換下一個 |
+| ↑ ↓ | 找以前說過的話 |
+| Esc | 請大家停下來 |
+| Ctrl+C | 清空輸入框；沒有字的時候是停止，3 秒內再按一次會離開 |
+| Ctrl+D | 輸入框沒有字時離開 |
+| Ctrl+L | 重畫畫面 |
 
-- 執行任務時會即時顯示進度，完成後按 `Enter` 回到分欄。
-- 加上 `--render-once`，或把輸入／輸出接到管線（非互動終端機）時，會自動安全降級輸出單幀純文字（無 ANSI 控制碼），可搭配 `--width 60..300` 與 `--height 14..120`（預設 `100 × 28`）。
+正在用 `/add` 創角色時，Esc 和 Ctrl+C 都是取消。
 
----
+### 聊天室裡的指令
 
-### 方式 B：使用指令操作（適合自動化或腳本）
+| 指令 | 功能 |
+| --- | --- |
+| `/help` | 顯示說明 |
+| `/who` | 看聊天室裡有誰 |
+| `/add` | 再加一個角色，也可以寫成 `/add 名字` |
+| `/new` | 收起現在的對話，重新開始 |
+| `/stop` | 和 Esc 一樣 |
+| `/quit` | 離開。對話會留著，下次接著聊 |
 
-以下指令的 `--cwd` 都是指「目標 Git 專案的資料夾路徑」。
+## 五、角色名單
 
-#### 1. 派兩位 AI 接力修改與審查：`team relay`
+你創的角色都存在 `.crossplay/team.ini`。想改個性、換模型或刪掉角色，就改這個檔案。它是一般的文字檔，用任何編輯器都能改，最上面有每個設定的說明。改完存檔，重新執行 `crossplay` 就會生效。
 
-```shell
-# 預設：Codex 修改 → Claude Code 審查
-team relay --cwd ./my-project --task "修好計算平均值的 bug" -- main.c
+```ini
+me = 小明
+max_turns = 12
+timeout_minutes = 15
 
-# 自由指定四家 AI（codex / claude / agy / opencode）
-team relay --cwd ./my-project --editor agy --reviewer opencode --task "補上檔案結尾換行" -- hello.txt
+[小克]
+ai = claude sonnet
+role = 產品經理
+persona = 沉穩、有條理。先弄清楚目標，把工作拆小後分給適合的隊友，最後替大家整理結論。
+can = read
+backup = agy
 
-# 開啟多輪自動交接（最多 3 輪，預設 1 輪，範圍 1–10）
-team relay --cwd ./my-project --max-rounds 3 --task "重構解析函式並通過審查" -- src/parser.c
+[阿德]
+ai = codex
+role = 工程師
+persona = 動手派，說話直接。先看懂現有的東西再動手，做完會說清楚改了哪裡。
+can = edit
+effort = medium
+backup = claude
 ```
 
-- `--editor AGENT`：負責修改檔案的 AI（預設 `codex`）。
-- `--reviewer AGENT`：負責唯讀審查的 AI（預設 `claude`）。
-- `--` 後面放允許修改與送審的既有追蹤檔案路徑（可列多個）。
+最上面的設定：
 
-#### 2. 查看任務紀錄與進度：`team status`
+| 設定 | 意思 | 沒有寫的話 |
+| --- | --- | --- |
+| `me` | 大家怎麼稱呼你 | 使用者 |
+| `max_turns` | 你每說一次話，角色最多接著說幾次（1 到 100） | 12 |
+| `timeout_minutes` | 每次回答最多幾分鐘（1 到 600） | 15 |
 
-```shell
-# 查看最新一筆任務摘要與近期任務清單
-team status --cwd ./my-project
+每個 `[名字]` 是一個角色，最多 8 個，第一個是隊長：
 
-# 查看指定任務的完整時間軸與審查結論
-team status --cwd ./my-project --run <RUN_ID>
+| 設定 | 意思 |
+| --- | --- |
+| `ai` | 由哪一家扮演，一定要寫。後面可以加模型名稱，例如 `claude sonnet`。沒加就用預設的模型 |
+| `role` | 職務 |
+| `persona` | 個性和說話方式，寫得越清楚，角色越鮮明 |
+| `can` | 能做什麼：`read`、`edit` 或 `run`，說明在下一節。沒有寫就是 `read` |
+| `effort` | 思考多久：`low`、`medium` 或 `high`。OpenCode 沒有這個選項，會忽略 |
+| `backup` | 不能用的時候換哪一家代打，寫法和 `ai` 一樣 |
+
+同一家 AI 可以扮演好幾個角色，每個角色有各自的記憶。
+
+### 代打
+
+創角色的時候，如果電腦上還有別家 AI，`crossplay` 會自動選一家寫進 `backup`。想換或不要代打，就改名單裡的這一行。
+
+遇到沒安裝、沒登入、額度用完或模型不能用的情況，`backup` 會用同一個角色的身分接著回答，聊天室裡會寫出原因。如果那個角色已經改了檔案或執行了指令，就不會自動重來，避免同一件事做兩次。
+
+### 接其他程式
+
+只要一個程式會從標準輸入（程式讀取文字的管道）讀文字，再把回答印出來，就能加入聊天室。例如用 [Ollama](https://ollama.com/) 在自己電腦上執行的模型：
+
+```ini
+[小歐]
+ai = custom
+command = ollama run gemma3:4b
+role = 吐槽役
 ```
 
-關掉終端機重開後紀錄依然保留，隨時都能查到當時是誰改、誰審、改了哪些檔案以及能不能重試。
+這種角色只能聊天，看不到檔案。
 
-#### 3. 審查失敗時只重跑審查（不重改程式）：`team retry`
+## 六、角色能做什麼
 
-當修改 AI 已經改好檔案，但審查 AI 突然斷線、未登入或額度用完時：
+`can` 決定一個角色在專案資料夾裡的權限。這些限制由各家的工具自己執行，做法不太一樣。表格裡的「沙箱」是受限制的執行環境，在裡面執行的指令只能改到允許的地方。
 
-```shell
-# 保留修改結果，只重跑原本的審查 AI
-team retry --cwd ./my-project
+| 設定 | Claude | Codex | Antigravity | OpenCode | Grok |
+| --- | --- | --- | --- | --- | --- |
+| `read`：只能看檔案 | 只有讀檔和搜尋的工具 | 不能寫入的沙箱 | 擋下改檔案和執行指令 | 擋下改檔案和執行指令 | 只有讀檔和搜尋的工具 |
+| `edit`：可以改檔案 | 多了改檔案的工具 | 只能寫入專案和暫存資料夾的沙箱，**也能在裡面執行指令** | 擋下執行指令 | 擋下執行指令 | 沒有執行指令的工具 |
+| `run`：可以改檔案和執行指令 | 指令先由 Claude 檢查 | 和 `edit` 一樣 | 指令在沙箱裡執行，要到沙箱外會先檢查 | **直接執行，沒有沙箱也沒有檢查** | 指令先由 Grok 檢查 |
 
-# 也可以直接換另一家 AI 接手審查
-team retry --cwd ./my-project --reviewer opencode
+使用前請知道：
 
-# 指定重試某個舊任務編號
-team retry --cwd ./my-project --run <RUN_ID> --reviewer claude
-```
+- 開始前先用 Git 存一次檔（commit），改壞了才能還原。
+- 只在你信任的資料夾裡使用。各家工具會讀專案裡的設定檔，有些設定檔可以讓它們執行程式。
+- `read` 是不能改檔案，不是只能看這個資料夾。有些 AI 還是讀得到別的地方的檔案。
+- OpenCode 的 `run` 沒有任何檢查，請特別小心。創角色時選到這個組合，畫面上會提醒你。
+- Codex 在沙箱裡執行的指令不能連網路，所以下載套件這類工作會失敗。
+- 角色不能使用你在各家工具裡設定的 MCP。MCP 是讓 AI 操作外部服務（例如信箱或 GitHub）的外掛，不受上面的權限限制，所以全部擋下。
+- 你在聊天室裡創的角色不用再確認。如果是 `team.ini` 裡的 AI、權限或執行的程式改變了，`crossplay` 會請你重新確認一次。這樣別人的專案，或是 AI 自己，都不能偷偷給角色更多權限。
+- 各家工具還是會讀你的個人設定檔，例如 `CLAUDE.md` 和 `AGENTS.md`。
 
-`team retry` 會先核對目前 `HEAD` 與當初一致，再把既有修改交給審查 AI；如果任務已成功、在修改階段就失敗，或 `HEAD` 已變動，則會拒絕並回傳非 `0`。
+## 七、寫在腳本裡
 
-#### 4. 對同一個任務補充新指示：`team send`
+| 指令 | 功能 |
+| --- | --- |
+| `crossplay say 訊息` | 說一句話，等大家回答完就結束 |
+| `crossplay check` | 請每個 AI 回一句話，確認都能使用 |
+| `crossplay log` | 印出全部的對話 |
+| `--cwd 資料夾` | 使用別的專案資料夾，可以加在上面每個指令後面 |
 
-```shell
-# 延續最新任務與原本的兩位 AI 繼續修正
-team send --cwd ./my-project --message "也請處理輸入為空字串的情況"
-
-# 補充指示並改由 opencode 修改、最多跑 2 輪
-team send --cwd ./my-project --editor opencode --max-rounds 2 --message "補上錯誤處理"
-```
-
-補充指示會延續同一個任務編號與指定檔案路徑，並把新輪次記錄到同一條時間軸裡。
-
----
-
-## 四、進階功能
-
-### AI 主動點名交接（`HANDOFF`）
-
-當 `--max-rounds` 設為 `2` 到 `10` 時，審查 AI 若認為還需要修改，只要在回應中獨立一行寫下：
-
-```text
-HANDOFF: @opencode 請補上檔案結尾的換行符號
-```
-
-`team` 會自動讀取第一條有效的 `HANDOFF:` 指示，交給被點名的 AI（支援 `@codex`、`@claude`、`@agy`、`@opencode`）修改原路徑，再把相對於初始提交的完整差異送回同一位審查 AI。若到達最後一輪仍出現 `HANDOFF:`，系統會保存審查內容，將狀態標記為 `handoff_limit` 並回傳 `1`，避免無限迴圈消耗額度。
-
-### 單純執行受管理的子程序：`team run`
-
-```shell
-team run [--cwd DIRECTORY] [--timeout-ms N] -- PROGRAM [ARG ...]
-```
+這些指令不會自己建立角色。資料夾裡還沒有角色的話，會請你先執行 `crossplay` 創一個。
 
 例如：
 
 ```shell
-team run -- git --version
+crossplay say --cwd ./my-project "@阿德 請把 README 的錯字改好"
 ```
 
-支援即時轉送標準輸出／錯誤、設定逾時（預設 300 秒），並在逾時或按 `Ctrl+C` 時清理整個子程序群組（Linux / macOS 使用 POSIX 程序群組；Windows 使用 Job Object）。
+回答印在標準輸出，「正在回答」這類提示印在標準錯誤輸出，所以可以用 `>` 只把回答存成檔案。
 
-### 環境變數設定（自訂執行檔與模型）
+結束時的代碼：
 
-- **指定執行檔路徑**：設定 `TEAM_CODEX`、`TEAM_CLAUDE`、`TEAM_AGY`、`TEAM_OPENCODE` 為受信任的絕對路徑。Windows 支援含中文與空格的 UTF-8 路徑，且會自動將 npm 版的 `opencode.cmd` 解析成原生 `opencode.exe`。
-- **指定模型名稱**：設定 `TEAM_CODEX_MODEL`、`TEAM_CLAUDE_MODEL`、`TEAM_AGY_MODEL`、`TEAM_OPENCODE_MODEL`；未設定時由各 CLI 使用預設模型。
-
----
-
-## 五、安全隔離與資料存放
-
-- **審查唯讀隔離**：審查 AI 一律在獨立的空暫存目錄啟動，只會透過標準輸入收到任務背景與指定路徑的 Git 差異（差異上限 `256 KiB`），不會直接接觸你的專案目錄：
-  - `claude`：強制驗證內建工具與 MCP 清單為空。
-  - `codex`：`--sandbox read-only --skip-git-repo-check`。
-  - `agy`：`--mode plan`。
-  - `opencode`：`run --format json --archived --agent plan`。
-- **修改權限範圍**：`codex` 使用 `--sandbox workspace-write`、`claude` 使用 `--permission-mode acceptEdits --allowedTools Edit,Write,Read`、`agy` 使用 `--mode accept-edits`、`opencode` 使用 `run --format json --archived --auto`。
-- **紀錄不污染專案**：所有任務紀錄透過 `git rev-parse --git-dir` 以原子寫入保存在 `<git-dir>/team/runs/<run_id>.json` 與 `<git-dir>/team/latest`，不會出現在 `git status` 中，同時相容一般儲存庫與 `git worktree`。
-- **輸出格式**：在互動終端機會自動美化 Markdown（標題、粗體、清單與程式碼區塊）；導向檔案或管線時保留原始 Markdown，方便存檔。
-
----
-
-## 六、退出碼對照表
-
-`--timeout-ms` 以單次子程序計算，預設為 `300000` 毫秒（5 分鐘）。
-
-| 退出碼 | 意義說明 |
+| 代碼 | 意思 |
 | --- | --- |
-| `0` | 成功（`team relay` / `retry` / `send` 已取得審查結論；`team status` 查詢完成） |
-| `1` | 接力、審查失敗、達到 `handoff_limit` 上限或查無指定任務 |
-| `2` | 指令用法或參數錯誤（例如不支援的 AI 名稱、超出範圍的輪數） |
-| `124` | 執行逾時 |
-| `125` | 找不到程式、無法啟動或通訊失敗 |
-| `126` | AI CLI 登入驗證失敗（請先登入對應 CLI） |
-| `127` | 觸及用量或速率限制（可用 `team retry --reviewer <其他AI>` 換手） |
-| `130` | 使用者按 `Ctrl+C` 取消 |
+| 0 | 順利完成 |
+| 1 | 有角色沒辦法回答 |
+| 2 | 指令寫錯、還沒有角色、名單有問題，或找不到可以用的 AI |
+| 3 | 達到 `max_turns`，還有人等著說話 |
+| 130 | 被 Ctrl+C 停止，包括創第一個角色時離開 |
 
----
+## 八、資料放在哪裡
+
+| 位置 | 內容 |
+| --- | --- |
+| `.crossplay/team.ini` | 角色名單 |
+| `.crossplay/chat.jsonl` | 現在的對話，每行一則訊息 |
+| `.crossplay/old/` | 用 `/new` 收起來的舊對話 |
+| 家目錄的 `.crossplayrc` | 你的名字，以及你在每個專案同意過的權限 |
+
+`.crossplay` 資料夾裡有自己的 `.gitignore`，所以對話不會被 Git 存進專案。
+
+除了各家的命令列工具，`crossplay` 不會把資料傳到其他地方。對話和檔案內容會由那些工具傳給各家的 AI，和你平常直接使用時一樣。
+
+## 九、常見問題
+
+**我在 Codex 裡選的模型沒有生效。** 為了不啟用外部服務，`crossplay` 不會讀 Codex 的個人設定檔 `config.toml`。想指定模型請寫在名單裡，例如 `ai = codex gpt-6-astra`。
+
+**出現「不能用現在這個模型」。** 有些模型不開放給你的帳號或方案。在名單裡換一個模型，或把模型名稱刪掉，改用預設的模型。
+
+**出現「用量到上限了」。** 等額度恢復，或在名單裡加上 `backup`。想省額度的話，可以把 `effort` 改成 `low`、少用 `@大家`，或把 `max_turns` 調小。
+
+**角色一直互相聊天，停不下來。** 按 Esc。角色之間聊到 `max_turns` 次也會自動停。
+
+**改了名單以後 `crossplay say` 不能用。** 權限改變後要重新確認。先執行一次 `crossplay`，看過名單，輸入 `y`。
+
+**畫面上出現奇怪的符號。** 請改用 Windows Terminal，或其他支援 UTF-8 的終端機。
+
+**工具不在 PATH 裡。** 用環境變數指定位置：`CROSSPLAY_CLAUDE`、`CROSSPLAY_CODEX`、`CROSSPLAY_AGY`、`CROSSPLAY_OPENCODE`、`CROSSPLAY_GROK`。
+
+## 十、給想改程式的人
+
+程式碼都在 `src`，分成四層，下面的不會用到上面的：
+
+| 層 | 檔案 | 工作 |
+| --- | --- | --- |
+| 畫面 | `main.c` `tui.c` `create.c` `setup.c` `view.c` `editor.c` `keys.c` `terminal*.c` | 指令、聊天室畫面、創角色的題目、存名單和確認權限 |
+| 聊天室 | `room.c` `prompt.c` `chat.c` `team.c` `home.c` | 輪到誰說話、要告訴 AI 什麼、對話紀錄、角色名單 |
+| AI | `turn.c` `ai.c` `ai_*.c` | 執行各家的工具，把輸出整理成同一種格式 |
+| 基礎 | `process*.c` `files*.c` `json.c` `text.c` `buffer.c` | 執行程式、檔案、JSON、文字 |
+
+想加入新的 AI，寫一個 `ai_名稱.c`，裡面有兩個函式：一個決定要用什麼參數執行，一個讀懂它印出來的事件。再把它加進 `ai.c` 最上面的表格就好。
+
+測試用假的 AI（`tests/mock_ai.c`），不需要帳號，也不會用到額度：
+
+```shell
+# macOS、Linux 和 WSL
+ctest --test-dir build --output-on-failure
+
+# Windows，用 Visual Studio
+ctest --test-dir build -C Release --output-on-failure
+
+# Windows，用 MinGW 和 Ninja
+ctest --test-dir build-windows --output-on-failure
+```
+
+`tests/events` 裡是 Claude Code、Codex、Antigravity 和 OpenCode 真實輸出的紀錄（刪短過），用來檢查程式有沒有讀對。
+
+### 實際測過的版本
+
+2026 年 12 月在 Windows 11 上，用真的帳號測過 Claude Code 2.1.331、Codex 0.153.4、Antigravity CLI 1.5.25 和 OpenCode 2.6.6，也測過用 Ollama 執行的本機模型。
+
+還沒有測過的部分：
+
+- Grok 1.0.34 只確認過參數和「還沒登入」的訊息，沒有用真的帳號聊過。
+- Linux（WSL）只用假的 AI 測過。
+- macOS 和 Visual Studio 還沒有試過真的對話。
+
+各家工具的輸出格式之後可能會改，遇到問題請先執行 `crossplay check`。
 
 ## 參考資料
 
-- [Codex JSON 事件契約](https://developers.openai.com/blog/eval-skills)
-- [Claude Code 指令參考](https://code.claude.com/docs/en/cli-reference)
+- [Grok Bot 介紹](https://docs.grok.com/grok-bot/overview)、[Grok Bot 的群組聊天](https://docs.grok.com/grok-bot/chat-and-collaboration)
+- [Claude Code 命令列參考](https://code.claude.com/docs/en/cli-reference)
+- [Codex 命令列工具](https://learn.chatgpt.com/docs/codex/cli)
+- [Antigravity 的 headless 模式](https://antigravity.google/docs/cli/headless/)、[沙箱](https://antigravity.google/docs/sandbox/)、[權限](https://antigravity.google/docs/permissions/)
+- [OpenCode 命令列工具](https://opencode.ai/docs/cli/)、[權限](https://opencode.ai/docs/permissions/)
