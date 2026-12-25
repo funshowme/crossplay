@@ -1,0 +1,22 @@
+#ifndef CROSSPLAY_SETUP_H
+#define CROSSPLAY_SETUP_H
+
+#include "team.h"
+
+typedef enum {
+    SETUP_READY,
+    SETUP_EMPTY,        /* the human still has to make the first character */
+    SETUP_REFUSED       /* the project cannot be used, and the human was told why */
+} Setup;
+
+/* Looks who is in the team.ini of a project, and makes sure that the human agreed to what
+   they may do. Without "ask" there is nobody who can answer, so then a project without
+   characters is refused too. The caller frees the team. */
+Setup setup_project(const char *folder, bool ask, Team *team);
+
+/* Saves a character that the human just made, and everything that is still missing around it.
+   Making a character also means agreeing to what it may do. "team" is who was there before.
+   On failure it adds an explanation. */
+bool setup_add(const char *folder, const Team *team, const Member *member, Buffer *problem);
+
+#endif

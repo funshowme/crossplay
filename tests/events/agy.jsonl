@@ -1,0 +1,13 @@
+{"event":"init","conversation_id":"conversation-1","init":{"permission_mode":"request-review"}}
+{"event":"step_update","step_update":{"conversation_id":"conversation-1","step_index":0,"state":"DONE","step_type":"user_input"}}
+{"event":"step_update","step_update":{"conversation_id":"conversation-1","step_index":1,"state":"DONE","step_type":"agent_response"}}
+{"event":"step_update","step_update":{"conversation_id":"conversation-1","step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"write_file","tool_info":{"name":"write_file","parameters":{"Path":"C:\\work\\demo\\agyed.txt"}}}}
+{"event":"step_update","step_update":{"conversation_id":"conversation-1","step_index":2,"state":"DONE","step_type":"tool","tool_name":"write_file","tool_info":{"name":"write_file","parameters":{"Path":"C:\\work\\demo\\agyed.txt"}}}}
+{"event":"step_update","step_update":{"conversation_id":"conversation-1","step_index":3,"state":"DONE","step_type":"agent_response"}}
+{"event":"step_update","step_update":{"conversation_id":"conversation-1","step_index":4,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"python --version"}}}}
+{"event":"step_update","step_update":{"conversation_id":"conversation-1","step_index":4,"state":"ERROR","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"python --version"},"error":{"type":"TOOL_ERROR","message":"permission check failed for unsandboxed \"python --version\": Permission denied for unsandboxed(python --version). Matches user-configured deny rule."}}}}
+{"event":"step_update","step_update":{"conversation_id":"conversation-1","step_index":5,"state":"ACTIVE","step_type":"agent_response","text_delta":"creating [agyed.tx"}}
+{"event":"step_update","step_update":{"conversation_id":"conversation-1","step_index":5,"state":"ACTIVE","step_type":"agent_response","text_delta":"t](file:///C"}}
+{"event":"step_update","step_update":{"conversation_id":"conversation-1","step_index":5,"state":"ACTIVE","step_type":"agent_response","text_delta":":/work/demo"}}
+{"event":"step_update","step_update":{"conversation_id":"conversation-1","step_index":5,"state":"DONE","step_type":"agent_response","text_delta":"\n"}}
+{"event":"result","result":{"conversation_id":"conversation-1","status":"SUCCESS","response":"creating [agyed.txt](file:///C:/work/demo/agyed.txt) worked, but running `python --version` was blocked by a permission deny rule.\n","num_turns":1}}

@@ -1,0 +1,160 @@
+#include "prompt.h"
+
+#include <string.h>
+
+enum {
+    HISTORY_BYTES = 24 * 1024,
+    SMALL_HISTORY_BYTES = 6 * 1024,     /* small models at home forget the start of long texts */
+    SHOWN_COMMANDS = 5
+};
+
+const char prompt_silent[] =
+    "你剛剛沒有留下任何文字，所以聊天室裡沒有人知道結果。請直接用一到三句話告訴大家你做了什麼、"
+    "結果如何，或是卡在哪裡。先不要再做別的事。需要隊友接手時才寫 @名字。";
+
+const char prompt_check[] = "這是連線測試。請只回覆 OK 兩個字母，不要使用任何工具，也不要說別的。";
+
+static const char rules[] =
+    "# 聊天規則\n"
+    "1. 你的回覆會原封不動貼到聊天室，所以只寫你要說的話。開頭不要寫自己的名字，也不要替別人發言。\n"
+    "2. 用角色的口吻，像在群組裡聊天一樣說話，通常一到五句就好。程式碼寫進檔案，不要整段貼出來。\n"
+    "3. 需要某位隊友接著做事或回答時，寫 @名字，並說清楚要對方做什麼。被 @ 到的人才會接著說話，"
+    "所以只找真正需要的人，盡量一次找一位。\n"
+    "4. 只是提到、感謝或同意某位隊友時，直接寫名字，不要加 @，否則對方會被叫起來白白多說一次。\n"
+    "5. 事情做完了，或需要真人決定時，直接說出結論或問題，不要 @ 任何隊友。對話會停下來等真人回答。\n"
+    "6. 你可以有自己的看法。覺得隊友說得不對，就說出理由。\n"
+    "7. 只說真的做過的事。沒有測試就說沒有測試，不確定就說不確定。\n"
+    "8. 除非真人要求，不要刪除檔案，不要 git commit 或 push，也不要動 .crossplay 資料夾。\n"
+    "9. 使用真人說話的語言。中文一律用繁體中文（台灣用語）。\n"
+    "10. 你的個人設定檔（例如 CLAUDE.md、AGENTS.md）如果規定每次開頭怎麼稱呼使用者，"
+    "那是一對一聊天用的，在這個聊天室不必照做。\n";
+
+void prompt_message(Buffer *out, const Message *message)
+{
+    if (message->name == NULL) {
+        buffer_format(out, "（聊天室通知：%s）\n", message->text);
+    } else {
+        buffer_format(out, "[%s] %s\n", message->name, message->text);
+    }
+    if (message->changed.count != 0) {
+        buffer_text(out, "（改了檔案：");
+        for (size_t i = 0; i < message->changed.count; i++) {
+            buffer_format(out, "%s%s", i == 0 ? "" : "、", message->changed.items[i]);
+        }
+        buffer_text(out, "）\n");
+    }
+    if (message->ran.count != 0) {
+        /* The last commands are usually the ones that checked the result. */
+        size_t count = message->ran.count;
+        size_t first = count > SHOWN_COMMANDS ? count - SHOWN_COMMANDS : 0;
+        buffer_format(out, "（執行了 %u 個指令%s", (unsigned)count,
+                      first == 0 ? "：" : "，最後幾個是：");
+        for (size_t i = first; i < count; i++) {
+            buffer_format(out, "%s%s", i == first ? "" : "；", message->ran.items[i]);
+        }
+        buffer_text(out, "）\n");
+    }
+}
+
+/* An AI already knows its own answers. What a backup AI said for the same character is new. */
+static bool said_by(const Message *message, const char *name, const Ai *ai)
+{
+    return ai != NULL && message->ai != NULL && strcmp(message->ai, ai->id) == 0
+        && strcmp(message->name, name) == 0;
+}
+
+/* Adds the newest messages that fit, but always the last one. */
+static void add_history(Buffer *out, const Chat *chat, size_t from, const char *name, const Ai *ai,
+                        size_t most, bool has_files)
+{
+    Buffer text = {0};
+    size_t first = chat->count;
+    size_t size = 0;
+    while (first > from) {
+        buffer_clear(&text);
+        prompt_message(&text, &chat->messages[first - 1]);
+        if (first != chat->count && size + text.size > most) {
+            break;
+        }
+        size += text.size;
+        first--;
+    }
+    buffer_free(&text);
+    if (first > from) {
+        buffer_text(out, has_files ? "（更早的對話省略了，需要時可以讀 .crossplay/chat.jsonl）\n\n"
+                                   : "（更早的對話省略了）\n\n");
+    }
+    for (size_t i = first; i < chat->count; i++) {
+        if (!said_by(&chat->messages[i], name, ai)) {
+            prompt_message(out, &chat->messages[i]);
+            buffer_text(out, "\n");
+        }
+    }
+}
+
+static void add_teammates(Buffer *out, const Team *team, size_t self, const char *before,
+                          const char *between)
+{
+    bool first = true;
+    for (size_t i = 0; i < team->count; i++) {
+        const Member *member = &team->members[i];
+        if (i != self) {
+            buffer_format(out, "%s@%s（%s，%s）", first ? before : between, member->name,
+                          member->role, team_can(member));
+            first = false;
+        }
+    }
+}
+
+static void add_character(Buffer *out, const Team *team, size_t index)
+{
+    const Member *member = &team->members[index];
+    buffer_format(out, "名字：%s\n職務：%s\n", member->name, member->role);
+    if (member->persona != NULL && *member->persona != '\0') {
+        buffer_format(out, "個性：%s\n", member->persona);
+    }
+    buffer_format(out, "權限：你%s。", team_can(member));
+    if (member->can == CAN_READ) {
+        bool helper = false;
+        for (size_t i = 0; i < team->count; i++) {
+            helper |= team->members[i].can != CAN_READ;
+        }
+        if (helper) {
+            buffer_text(out, "需要動手做時，請有權限的隊友幫忙。");
+        } else {
+            buffer_format(out, "現在沒有人可以動手改檔案，需要時請告訴%s。", team->me);
+        }
+    }
+    buffer_text(out, "\n");
+}
+
+void prompt_first(Buffer *out, const Team *team, size_t index, const Chat *chat)
+{
+    const Member *member = &team->members[index];
+    bool has_files = member->ai->program != NULL;
+    buffer_text(out,
+        "這裡是終端機裡的一間聊天室。一位真人和幾個 AI 角色在同一個專案資料夾裡一起工作、互相聊天，"
+        "每個角色背後是不同公司的 AI。你扮演其中一個角色，請全程用這個角色的身分說話。\n\n"
+        "# 你的角色\n");
+    add_character(out, team, index);
+    buffer_format(out, "\n# 聊天室裡的其他人\n%s：真人，是這個專案的主人，事情由%s決定", team->me, team->me);
+    add_teammates(out, team, index, "\n", "\n");
+    buffer_format(out, "\n\n%s\n# 到目前為止的對話\n", rules);
+    add_history(out, chat, 0, member->name, NULL,
+                has_files ? HISTORY_BYTES : SMALL_HISTORY_BYTES, has_files);
+    buffer_format(out, "# 現在輪到你\n請以「%s」的身分接著說話。\n", member->name);
+}
+
+void prompt_next(Buffer *out, const Team *team, size_t index, const Chat *chat, size_t seen,
+                 const Ai *ai)
+{
+    const Member *member = &team->members[index];
+    buffer_text(out, "聊天室有新訊息：\n\n");
+    add_history(out, chat, seen, member->name, ai, HISTORY_BYTES, true);
+    buffer_text(out, "# 現在輪到你\n");
+    add_character(out, team, index);
+    add_teammates(out, team, index, "可以找的隊友：", "、");
+    buffer_text(out, team->count > 1 ? "。\n" : "");
+    buffer_text(out, "照原本的聊天規則回覆：只寫你要說的話，保持簡短和角色的口吻。"
+                     "真的需要隊友接手才寫 @名字；做完了或要真人決定，就不要 @ 隊友。\n");
+}

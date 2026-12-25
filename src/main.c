@@ -1,223 +1,363 @@
-#include "runner.h"
-#include "relay.h"
-#include "ui.h"
+#include "home.h"
+#include "prompt.h"
+#include "room.h"
+#include "setup.h"
+#include "terminal.h"
+#include "text.h"
+#include "tui.h"
+#include "view.h"
 
-#include <errno.h>
 #include <signal.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include "win_utf.h"
+#endif
+
+/* Exit codes, also described in the README. */
+enum {
+    EXIT_FAILED = 1,        /* somebody could not answer */
+    EXIT_USAGE = 2,
+    EXIT_PAUSED = 3,        /* max_turns was reached */
+    EXIT_STOPPED = 130
+};
+
+static const char usage[] =
+    "Crossplay：讓不同公司的 AI 扮演角色，在終端機裡一起聊天、一起工作。\n"
+    "\n"
+    "用法：\n"
+    "  crossplay             打開目前資料夾的聊天室，第一次會請你先創一個角色\n"
+    "  crossplay say 訊息    說一句話，等大家回答完就結束，適合寫在腳本裡\n"
+    "  crossplay check       請每個 AI 回一句話，確認都能使用\n"
+    "  crossplay log         印出全部的對話\n"
+    "\n"
+    "選項：\n"
+    "  --cwd 資料夾          使用別的專案資料夾\n"
+    "  --help                顯示這段說明\n"
+    "  --version             顯示版本\n";
+
+static volatile sig_atomic_t was_interrupted;
 
 #ifdef _WIN32
-#include <fcntl.h>
-#include <io.h>
-#include <windows.h>
-static volatile LONG was_interrupted;
-
-static BOOL WINAPI interrupt_handler(DWORD event)
+static BOOL WINAPI on_event(DWORD event)
 {
-    if (event != CTRL_C_EVENT && event != CTRL_BREAK_EVENT) {
-        return FALSE;
-    }
-    InterlockedExchange(&was_interrupted, 1);
+    (void)event;
+    was_interrupted = 1;
     return TRUE;
 }
 
-static bool interrupted(void)
+static void catch_signals(void)
 {
-    return InterlockedCompareExchange(&was_interrupted, 0, 0) != 0;
+    SetConsoleCtrlHandler(on_event, TRUE);
 }
 #else
-static volatile sig_atomic_t was_interrupted, terminating;
-
-static void interrupt_handler(int signal_number)
+static void on_signal(int number)
 {
-    if (signal_number == SIGTERM) terminating = 1;
+    (void)number;
     was_interrupted = 1;
 }
 
+static void catch_signals(void)
+{
+    struct sigaction action = {.sa_handler = on_signal};
+    sigemptyset(&action.sa_mask);
+    sigaction(SIGINT, &action, NULL);
+    sigaction(SIGTERM, &action, NULL);
+    sigaction(SIGHUP, &action, NULL);
+    signal(SIGPIPE, SIG_IGN);
+}
+#endif
+
 static bool interrupted(void)
 {
-    return was_interrupted != 0 || terminating;
-}
-#endif
-
-static void clear_cancel(void)
-{
-#ifdef _WIN32
-    InterlockedExchange(&was_interrupted, 0);
-#else
-    was_interrupted = 0;
-#endif
+    return was_interrupted != 0;
 }
 
-static int usage(FILE *stream)
+static View output_view(void)
 {
-    fputs("Usage: team run [--cwd DIRECTORY] [--timeout-ms N] -- PROGRAM [ARG ...]\n"
-          "       team relay --cwd REPO [--editor AGENT] [--reviewer AGENT] [--max-rounds N] [--timeout-ms N] --task TASK -- PATH [PATH ...]\n"
-          "       team status --cwd REPO [--run ID]\n"
-          "       team retry --cwd REPO [--run ID] [--reviewer AGENT] [--timeout-ms N]\n"
-          "       team send --cwd REPO [--run ID] [--editor AGENT] [--reviewer AGENT] [--max-rounds N] [--timeout-ms N] --message TEXT\n"
-          "       team ui --cwd REPO [--run ID] [--render-once] [--width N] [--height N]\n"
-          "       AGENT: codex | claude | agy | opencode\n",
-          stream);
-    return stream == stdout ? 0 : 2;
+    View view = {0};
+    if (terminal_colors(TO_OUTPUT)) {
+        int height;
+        terminal_size(&view.width, &height);
+        view.width--;
+        view.color = true;
+    }
+    return view;
+}
+
+static void print_message(const Room *room, size_t index, View view)
+{
+    Buffer text = {0};
+    view_message(&text, &room->team, &room->chat.messages[index], view);
+    terminal_write(TO_OUTPUT, text.data, text.size);
+    buffer_free(&text);
+}
+
+static int say(Room *room, const char *text)
+{
+    View view = output_view();
+    View status = {.color = terminal_colors(TO_ERROR)};
+    bool stopped = false;
+    int speaker = -1;
+    room_say(room, text);
+    size_t printed = room->chat.count;
+    while (room_active(room)) {
+        if (interrupted() && !stopped) {
+            stopped = true;
+            room_stop(room);
+        }
+        if (!room_step(room)) {
+            process_sleep(20);
+        }
+        if (room->speaker >= 0 && room->speaker != speaker) {
+            Buffer line = {0};
+            buffer_text(&line, status.color ? view_dim : "");
+            buffer_format(&line, "… %s正在回答\n", room->team.members[room->speaker].name);
+            buffer_text(&line, status.color ? view_plain : "");
+            terminal_write(TO_ERROR, line.data, line.size);
+            buffer_free(&line);
+        }
+        speaker = room->speaker;
+        while (printed < room->chat.count) {
+            print_message(room, printed++, view);
+        }
+    }
+    return stopped ? EXIT_STOPPED : room->failures != 0 ? EXIT_FAILED
+        : room_paused(room) ? EXIT_PAUSED : 0;
+}
+
+/* Asks all AIs of the team at the same time for a tiny answer. */
+static int check(Room *room)
+{
+    struct {
+        const Ai *ai;
+        const char *model;
+        const Member *member;
+        Turn turn;
+    } tests[MAX_MEMBERS * 2];
+    size_t count = 0;
+    for (size_t i = 0; i < room->team.count * 2; i++) {
+        const Member *member = &room->team.members[i / 2];
+        const Ai *ai = i % 2 == 0 ? member->ai : member->backup;
+        const char *model = i % 2 == 0 ? member->model : member->backup_model;
+        bool known = ai == NULL;
+        for (size_t j = 0; j < count && !known; j++) {
+            bool same_model = model == NULL ? tests[j].model == NULL
+                : tests[j].model != NULL && strcmp(model, tests[j].model) == 0;
+            known = tests[j].ai == ai && same_model && ai->program != NULL;
+        }
+        if (!known) {
+            tests[count].ai = ai;
+            tests[count].model = model;
+            tests[count++].member = member;
+        }
+    }
+    terminal_print(TO_OUTPUT, "正在請 %u 個 AI 各回一句話，大約需要半分鐘…\n", (unsigned)count);
+    for (size_t i = 0; i < count; i++) {
+        Ask ask = {
+            .prompt = prompt_check,
+            .model = tests[i].model,
+            .effort = tests[i].member->effort,
+            .command = tests[i].member->command,
+            .can = CAN_READ
+        };
+        turn_start(&tests[i].turn, tests[i].ai, &ask, room->folder, 3 * 60 * 1000);
+    }
+    size_t left = count;
+    size_t failed = 0;
+    bool done[MAX_MEMBERS * 2] = {false};
+    while (left != 0) {
+        for (size_t i = 0; i < count; i++) {
+            Turn *turn = &tests[i].turn;
+            if (interrupted()) {
+                turn_stop(turn);
+            }
+            turn_poll(turn);
+            if (turn->working || done[i]) {
+                continue;
+            }
+            done[i] = true;
+            left--;
+            Buffer line = {0};
+            bool ok = turn->reply.failure == FAIL_NONE;
+            failed += !ok;
+            buffer_format(&line, "  %s %s%s%s", ok ? "可以用" : "不能用", tests[i].ai->name,
+                          tests[i].model == NULL ? "" : " ",
+                          tests[i].model == NULL ? "" : tests[i].model);
+            if (!ok) {
+                buffer_text(&line, "：");
+                room_explain(&line, tests[i].ai, tests[i].member, turn->reply.failure);
+                if (turn->reply.error.size != 0) {
+                    buffer_format(&line, "\n         原始訊息：%s", turn->reply.error.data);
+                }
+            }
+            buffer_text(&line, "\n");
+            terminal_write(TO_OUTPUT, line.data, line.size);
+            buffer_free(&line);
+        }
+        process_sleep(20);
+    }
+    for (size_t i = 0; i < count; i++) {
+        turn_free(&tests[i].turn);
+    }
+    return interrupted() ? EXIT_STOPPED : failed != 0 ? EXIT_FAILED : 0;
+}
+
+static int print_log(const Room *room)
+{
+    View view = output_view();
+    view.time = true;
+    for (size_t i = 0; i < room->chat.count; i++) {
+        print_message(room, i, view);
+    }
+    if (room->chat.count == 0) {
+        terminal_print(TO_ERROR, "還沒有任何對話。\n");
+    }
+    return 0;
+}
+
+/* The AIs can read the folder they work in, so do not start in one with everything in it. */
+static bool is_too_big(const char *folder)
+{
+    char *home = home_folder();
+    char *full = home == NULL ? NULL : folder_resolve(home);
+    size_t length = strlen(folder);
+    bool result = length <= 3 || (full != NULL && text_same(full, folder, length + 1));
+    free(full);
+    free(home);
+    return result;
+}
+
+/* Says why the chat screen is gone, if that needs an explanation. Returns the exit code. */
+static int explain_end(TuiResult result)
+{
+    if (result == TUI_CANCELED) {
+        terminal_print(TO_ERROR, "已經離開，沒有存任何東西。\n");
+        return EXIT_STOPPED;
+    }
+    if (result == TUI_UNUSABLE) {
+        terminal_print(TO_ERROR, "這個終端機沒辦法顯示聊天室，請改用 Windows Terminal。"
+                       "已經有角色的話，也可以用 crossplay say。\n");
+        return EXIT_USAGE;
+    }
+    return 0;
+}
+
+/* Makes sure that there is somebody to talk to, and that the human agreed to what they may do.
+   Returns 0 when the chat room can open, and otherwise the exit code. */
+static int prepare(const char *folder, bool chat)
+{
+    Team team;
+    Setup setup = setup_project(folder, chat, &team);
+    if (setup == SETUP_EMPTY) {
+        TuiResult result = tui_create(folder, &team, interrupted);
+        if (result != TUI_DONE) {
+            team_free(&team);
+            return explain_end(result);
+        }
+        /* The questions take a while. Look again, in case somebody else changed the file. */
+        team_free(&team);
+        setup = setup_project(folder, chat, &team);
+    }
+    team_free(&team);
+    return setup == SETUP_READY ? 0 : EXIT_USAGE;
+}
+
+static int run(const char *command, const char *text, const char *cwd)
+{
+    char *folder = folder_resolve(cwd == NULL ? "." : cwd);
+    if (folder == NULL) {
+        terminal_print(TO_ERROR, "找不到資料夾：%s\n", cwd == NULL ? "." : cwd);
+        return EXIT_USAGE;
+    }
+    if (cwd == NULL && is_too_big(folder)) {
+        terminal_print(TO_ERROR, "這裡是你的家目錄或整個磁碟，AI 會看到很多不相關的檔案。\n"
+                       "請先用 cd 進到專案資料夾，或用 --cwd 指定資料夾。\n");
+        free(folder);
+        return EXIT_USAGE;
+    }
+    bool chat = command == NULL;
+    if (chat && !terminal_interactive()) {
+        terminal_print(TO_ERROR, "聊天室要在終端機視窗裡打開。寫在腳本裡請用 crossplay say。\n");
+        free(folder);
+        return EXIT_USAGE;
+    }
+    Room room;
+    Buffer problem = {0};
+    int result = prepare(folder, chat);
+    if (result != 0) {
+        free(folder);
+        return result;
+    }
+    if (!room_open(&room, folder, &problem)) {
+        terminal_print(TO_ERROR, "%s\n", problem.data);
+        buffer_free(&problem);
+        free(folder);
+        return EXIT_USAGE;
+    }
+    buffer_free(&problem);
+    free(folder);
+    if (chat) {
+        result = explain_end(tui_run(&room, interrupted));
+    } else if (strcmp(command, "say") == 0) {
+        result = say(&room, text);
+    } else if (strcmp(command, "check") == 0) {
+        result = check(&room);
+    } else {
+        result = print_log(&room);
+    }
+    room_close(&room);
+    return result;
 }
 
 static int command_main(int argc, char **argv)
 {
-    if (argc == 2 && strcmp(argv[1], "--help") == 0) {
-        return usage(stdout);
-    }
-    if (argc < 2) {
-        return usage(stderr);
-    }
-    bool run = strcmp(argv[1], "run") == 0;
-    bool relay = strcmp(argv[1], "relay") == 0;
-    bool status = strcmp(argv[1], "status") == 0;
-    bool retry = strcmp(argv[1], "retry") == 0;
-    bool send = strcmp(argv[1], "send") == 0;
-    bool ui = strcmp(argv[1], "ui") == 0;
-    bool once = false;
-    int width = 0, height = 0;
-    if (!run && !relay && !status && !retry && !send && !ui) {
-        return usage(stderr);
-    }
-
-    RunOptions options = {.timeout_ms = 300000, .interrupted = interrupted};
-    const char *task = NULL;
-    const char *run_id = NULL;
-    AgentKind editor = AGENT_CODEX;
-    AgentKind reviewer = AGENT_CLAUDE;
-    const char *message = NULL;
-    unsigned max_rounds = 1;
-    bool override_editor = false;
-    bool override_reviewer = false;
-    int index = 2;
-    while (index < argc && strcmp(argv[index], "--") != 0) {
-        const char *name = argv[index++];
-        if (ui && strcmp(name, "--render-once") == 0) {
-            once = true;
-            continue;
+    const char *command = NULL;
+    const char *cwd = NULL;
+    Buffer text = {0};
+    bool valid = true;
+    for (int i = 1; i < argc && valid; i++) {
+        const char *word = argv[i];
+        if (command == NULL && (strcmp(word, "--help") == 0 || strcmp(word, "-h") == 0)) {
+            terminal_write(TO_OUTPUT, usage, strlen(usage));
+            return 0;
         }
-        if (index == argc) {
-            return usage(stderr);
+        if (command == NULL && strcmp(word, "--version") == 0) {
+            terminal_print(TO_OUTPUT, "crossplay %s\n", CROSSPLAY_VERSION);
+            return 0;
         }
-        const char *value = argv[index++];
-        if (strcmp(name, "--cwd") == 0) {
-            options.cwd = value;
-        } else if (ui && (!strcmp(name, "--width") || !strcmp(name, "--height"))) {
-            bool horizontal = !strcmp(name, "--width");
-            unsigned long n = strtoul(value, NULL, 10);
-            if (value[strspn(value, "0123456789")] || n < (horizontal ? 60u : 14u)
-                || n > (horizontal ? 300u : 120u)) return usage(stderr);
-            if (horizontal) width = (int)n; else height = (int)n;
-        } else if (relay && strcmp(name, "--task") == 0) {
-            task = value;
-        } else if (send && strcmp(name, "--message") == 0) {
-            if (!value[strspn(value, " \t\r\n")] || strlen(value) > 16384) {
-                return usage(stderr);
-            }
-            message = value;
-        } else if ((relay || send) && strcmp(name, "--max-rounds") == 0) {
-            unsigned long n = strtoul(value, NULL, 10);
-            if (value[strspn(value, "0123456789")] || n < 1 || n > 10) {
-                return usage(stderr);
-            }
-            max_rounds = (unsigned)n;
-        } else if ((relay || send) && strcmp(name, "--editor") == 0) {
-            override_editor = true;
-            if (!agent_kind_parse(value, &editor)) {
-                return usage(stderr);
-            }
-        } else if ((relay || retry || send) && strcmp(name, "--reviewer") == 0) {
-            if (!agent_kind_parse(value, &reviewer)) {
-                return usage(stderr);
-            }
-            override_reviewer = true;
-        } else if ((status || retry || send || ui) && strcmp(name, "--run") == 0 && *value != '\0') {
-            run_id = value;
-        } else if (!ui && !status && strcmp(name, "--timeout-ms") == 0) {
-            errno = 0;
-            unsigned long long ms = strtoull(value, NULL, 10);
-            if (!*value || value[strspn(value, "0123456789")] != '\0'
-                || errno == ERANGE || ms == 0 || ms > UINT64_MAX) {
-                return usage(stderr);
-            }
-            options.timeout_ms = (uint64_t)ms;
+        if (strcmp(word, "--cwd") == 0) {
+            valid = i + 1 < argc && *argv[i + 1] != '\0';
+            cwd = argv[++i];
+        } else if (command == NULL) {
+            valid = strcmp(word, "say") == 0 || strcmp(word, "check") == 0
+                || strcmp(word, "log") == 0;
+            command = word;
         } else {
-            return usage(stderr);
+            valid = strcmp(command, "say") == 0;
+            buffer_format(&text, "%s%s", text.size == 0 ? "" : " ", word);
         }
     }
-    if ((run || relay) && (index + 1 >= argc || argv[index + 1][0] == '\0')) {
-        return usage(stderr);
+    const char *message = buffer_string(&text);
+    if (command != NULL && strcmp(command, "say") == 0) {
+        valid &= message[strspn(message, " \t\r\n")] != '\0';
     }
-    if (!run && (options.cwd == NULL || options.cwd[0] == '\0')) {
-        return usage(stderr);
+    if (!valid) {
+        terminal_write(TO_ERROR, usage, strlen(usage));
+        buffer_free(&text);
+        return EXIT_USAGE;
     }
-    if ((send && !message) || (relay && task == NULL) || ((status || retry || send || ui) && index != argc)) {
-        return usage(stderr);
-    }
-
-#ifdef _WIN32
-    if (!SetConsoleCtrlHandler(interrupt_handler, TRUE)
-        || _setmode(_fileno(stdout), _O_BINARY) == -1
-        || _setmode(_fileno(stderr), _O_BINARY) == -1) {
-        return 125;
-    }
-#else
-    struct sigaction action = {0};
-    action.sa_handler = interrupt_handler;
-    sigemptyset(&action.sa_mask);
-    if (sigaction(SIGINT, &action, NULL) != 0
-        || sigaction(SIGTERM, &action, NULL) != 0
-        || signal(SIGPIPE, SIG_IGN) == SIG_ERR) {
-        return 125;
-    }
-#endif
-    if (ui) return run_ui(&options, run_id, once, width, height, clear_cancel);
-    if (status) {
-        return run_status(&options, run_id);
-    }
-    if (retry || send) {
-        return run_continue(&options, run_id, message, override_editor ? &editor : NULL,
-                            override_reviewer ? &reviewer : NULL, max_rounds);
-    }
-    options.args = &argv[index + 1];
-    return relay ? run_relay(&options, editor, reviewer, task, options.args, max_rounds) : run_process(&options);
+    catch_signals();
+    int result = run(command, message, cwd);
+    buffer_free(&text);
+    return result;
 }
 
 #ifdef _WIN32
-int wmain(int argc, wchar_t **wide_argv)
+int wmain(int argc, wchar_t **wide)
 {
-    char **argv = calloc((size_t)argc + 1, sizeof(*argv));
-    if (argv == NULL) {
-        return 125;
-    }
-
-    int result = 125;
-    int index = 0;
-    for (; index < argc; index++) {
-        int length = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide_argv[index],
-                                         -1, NULL, 0, NULL, NULL);
-        if (length == 0) {
-            break;
-        }
-        argv[index] = malloc((size_t)length);
-        if (argv[index] == NULL
-            || WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide_argv[index],
-                                   -1, argv[index], length, NULL, NULL) == 0) {
-            break;
-        }
-    }
-    if (index == argc) {
-        result = command_main(argc, argv);
-    }
-    for (int i = 0; i < argc; i++) {
-        free(argv[i]);
-    }
-    free(argv);
-    return result;
+    char **argv = win_arguments(argc, wide);
+    return argv == NULL ? EXIT_USAGE : command_main(argc, argv);
 }
 #else
 int main(int argc, char **argv)

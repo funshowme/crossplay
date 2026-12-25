@@ -1,106 +1,88 @@
 cmake_minimum_required(VERSION 3.20)
-project(terminal_ai_team VERSION 0.1.0 LANGUAGES C)
+project(crossplay VERSION 0.2.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 
-add_executable(team src/main.c src/runner.c src/relay.c src/agent.c src/json.c src/review_output.c
-    src/buffer.c src/run_store.c src/ui.c src/ui_view.c src/ui_terminal.c)
-
-if(WIN32)
-    target_sources(team PRIVATE src/process_windows.c src/run_files_windows.c)
-    target_compile_definitions(team PRIVATE _WIN32_WINNT=0x0601)
-    if(MINGW)
-        target_link_options(team PRIVATE -municode)
-    endif()
+if(MSVC)
+    add_compile_options(/W4 /utf-8)
+    add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
 else()
-    target_sources(team PRIVATE src/process_posix.c src/run_files_posix.c)
-    target_compile_definitions(team PRIVATE _POSIX_C_SOURCE=200809L)
+    add_compile_options(-Wall -Wextra -Wpedantic)
+endif()
+if(MINGW)
+    # The programs start with wmain, which receives arguments in every language.
+    set(unicode_main -municode)
+endif()
+
+# Everything except main.c is a library, so that the tests can use it too.
+add_library(crossplay_core STATIC
+    # Helpers
+    src/buffer.c src/text.c src/json.c
+    # The AIs
+    src/ai.c src/ai_claude.c src/ai_codex.c src/ai_agy.c src/ai_opencode.c src/turn.c
+    # The chat room
+    src/team.c src/chat.c src/prompt.c src/room.c src/home.c
+    # The terminal
+    src/terminal.c src/view.c src/keys.c src/editor.c src/create.c src/setup.c src/tui.c)
+target_include_directories(crossplay_core PUBLIC src)
+if(WIN32)
+    target_sources(crossplay_core PRIVATE
+        src/files_windows.c src/process_windows.c src/terminal_windows.c)
+    target_compile_definitions(crossplay_core PUBLIC _WIN32_WINNT=0x0601)
+else()
+    target_sources(crossplay_core PRIVATE
+        src/files_posix.c src/process_posix.c src/terminal_posix.c)
+    target_compile_definitions(crossplay_core PUBLIC _XOPEN_SOURCE=700)
     if(APPLE)
-        target_compile_definitions(team PRIVATE _DARWIN_C_SOURCE)
+        target_compile_definitions(crossplay_core PUBLIC _DARWIN_C_SOURCE)
     endif()
 endif()
 
-function(enable_warnings target)
-    if(MSVC)
-        target_compile_options(${target} PRIVATE /W4 /utf-8)
-    else()
-        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
-    endif()
-endfunction()
-
-enable_warnings(team)
-install(TARGETS team RUNTIME DESTINATION bin)
+add_executable(crossplay src/main.c)
+target_link_libraries(crossplay PRIVATE crossplay_core ${unicode_main})
+target_compile_definitions(crossplay PRIVATE CROSSPLAY_VERSION="${PROJECT_VERSION}")
+install(TARGETS crossplay RUNTIME DESTINATION bin)
 
 include(CTest)
 if(BUILD_TESTING)
-    add_executable(review_output_test tests/review_output.c src/review_output.c)
-    target_include_directories(review_output_test PRIVATE src)
-    enable_warnings(review_output_test)
+    set(work "${CMAKE_CURRENT_BINARY_DIR}/test-files")
+    add_test(NAME clean COMMAND "${CMAKE_COMMAND}" -E rm -rf "${work}")
+    add_test(NAME create COMMAND "${CMAKE_COMMAND}" -E make_directory "${work}")
+    set_tests_properties(clean PROPERTIES FIXTURES_SETUP empty)
+    set_tests_properties(create PROPERTIES FIXTURES_REQUIRED empty FIXTURES_SETUP files)
+
+    foreach(name text team create ai process room tui)
+        add_executable(test_${name} tests/test_${name}.c)
+        target_link_libraries(test_${name} PRIVATE crossplay_core)
+    endforeach()
+    add_executable(mock_ai tests/mock_ai.c)
+    target_link_libraries(mock_ai PRIVATE crossplay_core ${unicode_main})
+    target_link_libraries(test_process PRIVATE ${unicode_main})
+    # This one also contains main.c.
+    target_compile_definitions(test_tui PRIVATE CROSSPLAY_VERSION="${PROJECT_VERSION}")
+
+    add_test(NAME text COMMAND test_text)
+    add_test(NAME team COMMAND test_team)
+    add_test(NAME create_character COMMAND test_create "$<TARGET_FILE:mock_ai>")
+    add_test(NAME ai COMMAND test_ai "${CMAKE_CURRENT_SOURCE_DIR}/tests/events")
+    add_test(NAME process COMMAND test_process "$<TARGET_FILE:test_process>" "${work}/process")
+    add_test(NAME room COMMAND test_room "$<TARGET_FILE:mock_ai>" "${work}/room")
+    add_test(NAME tui COMMAND test_tui "$<TARGET_FILE:mock_ai>" "${work}/tui")
+    set_tests_properties(process room tui PROPERTIES FIXTURES_REQUIRED files TIMEOUT 60)
+
+    set(cases usage talk untrusted exit_codes check home)
     if(NOT WIN32)
-        target_compile_definitions(review_output_test PRIVATE _POSIX_C_SOURCE=200809L)
+        list(APPEND cases interrupt)
+        add_executable(test_terminal tests/test_terminal.c)
+        target_link_libraries(test_terminal PRIVATE crossplay_core)
+        add_test(NAME terminal COMMAND test_terminal)
     endif()
-    add_test(NAME review_output COMMAND review_output_test "${CMAKE_CURRENT_BINARY_DIR}/review-output.test")
-    find_package(Git REQUIRED)
-    add_executable(mock_agent tests/mock_agent.c)
-    add_executable(mock_relay tests/mock_relay.c)
-    enable_warnings(mock_agent)
-    enable_warnings(mock_relay)
-    if(NOT WIN32)
-        target_compile_definitions(mock_agent PRIVATE _POSIX_C_SOURCE=200809L)
-        target_compile_definitions(mock_relay PRIVATE _POSIX_C_SOURCE=200809L)
-    endif()
-    foreach(case stream cancel exit timeout missing)
-        add_test(NAME process_${case} COMMAND "${CMAKE_COMMAND}"
-            "-DTEAM=$<TARGET_FILE:team>" "-DMOCK=$<TARGET_FILE:mock_agent>"
-            "-DCASE=${case}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/process.cmake")
-        set_tests_properties(process_${case} PROPERTIES TIMEOUT 15)
-    endforeach()
-    set(relay_cases success auth quota timeout missing no_diff no_terminal_event unsafe review_auth)
-    list(APPEND relay_cases codex_unicode_override claude_unicode_override)
-    if(NOT WIN32)
-        list(APPEND relay_cases interrupt)
-    endif()
-    foreach(case IN LISTS relay_cases)
-        add_test(NAME relay_${case} COMMAND "${CMAKE_COMMAND}"
-            "-DTEAM=$<TARGET_FILE:team>" "-DMOCK=$<TARGET_FILE:mock_relay>"
-            "-DGIT=${GIT_EXECUTABLE}" "-DCASE=${case}"
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/relay.cmake")
-        set_tests_properties(relay_${case} PROPERTIES TIMEOUT 20)
-    endforeach()
-    set(status_cases empty after_success retry_review_failure retry_rejects unicode_repo worktree)
-    if(NOT WIN32)
-        list(APPEND status_cases retry_review_cancel)
-    endif()
-    foreach(case IN LISTS status_cases)
-        add_test(NAME status_${case} COMMAND "${CMAKE_COMMAND}"
-            "-DTEAM=$<TARGET_FILE:team>" "-DMOCK=$<TARGET_FILE:mock_relay>"
-            "-DGIT=${GIT_EXECUTABLE}" "-DCASE=${case}"
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/status_retry.cmake")
-        set_tests_properties(status_${case} PROPERTIES TIMEOUT 25)
-    endforeach()
-    set(multi_cases agy_opencode opencode_claude claude_codex retry_switch_reviewer
-                    invalid_agent_and_legacy agy_opencode_unicode)
-    foreach(case IN LISTS multi_cases)
-        add_test(NAME multi_${case} COMMAND "${CMAKE_COMMAND}"
-            "-DTEAM=$<TARGET_FILE:team>" "-DMOCK=$<TARGET_FILE:mock_relay>"
-            "-DGIT=${GIT_EXECUTABLE}" "-DCASE=${case}"
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/multi_cli.cmake")
-        set_tests_properties(multi_${case} PROPERTIES TIMEOUT 25)
-    endforeach()
-    foreach(case handoff_pass handoff_limit invalid_handoff followup send_reject retry_handoff)
-        add_test(NAME rounds_${case} COMMAND "${CMAKE_COMMAND}"
-            "-DTEAM=$<TARGET_FILE:team>" "-DMOCK=$<TARGET_FILE:mock_relay>"
-            "-DGIT=${GIT_EXECUTABLE}" "-DCASE=${case}"
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/handoff_send.cmake")
-        set_tests_properties(rounds_${case} PROPERTIES TIMEOUT 30)
-    endforeach()
-    foreach(case empty invalid timeline selection unicode)
-        add_test(NAME ui_${case} COMMAND "${CMAKE_COMMAND}"
-            "-DTEAM=$<TARGET_FILE:team>" "-DMOCK=$<TARGET_FILE:mock_relay>"
-            "-DGIT=${GIT_EXECUTABLE}" "-DCASE=${case}"
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/ui.cmake")
-        set_tests_properties(ui_${case} PROPERTIES TIMEOUT 30)
+    foreach(case IN LISTS cases)
+        add_test(NAME cli_${case} COMMAND "${CMAKE_COMMAND}"
+            "-DCROSSPLAY=$<TARGET_FILE:crossplay>" "-DMOCK=$<TARGET_FILE:mock_ai>" "-DCASE=${case}"
+            "-DVERSION=${PROJECT_VERSION}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli.cmake")
+        set_tests_properties(cli_${case} PROPERTIES TIMEOUT 60)
     endforeach()
 endif()

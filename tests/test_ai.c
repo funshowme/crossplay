@@ -1,0 +1,224 @@
+/* The command line for every AI and what is understood from its output.
+   The files in tests/events were recorded from the real programs and then shortened. */
+
+#include "ai.h"
+#include "check.h"
+#include "files.h"
+
+#include <stdlib.h>
+
+/* The arguments after the program name, with a space between them. */
+static void check_command(const char *ai, Ask ask, const char *expected, const char *input)
+{
+    Launch launch;
+    Buffer line = {0};
+    launch_ask(&launch, ai_find(ai), &ask);
+    for (size_t i = 1; i < launch.count; i++) {
+        buffer_format(&line, "%s%s", i == 1 ? "" : " ", launch.args[i]);
+    }
+    CHECK_TEXT(buffer_string(&line), expected);
+    CHECK_TEXT(buffer_string(&launch.input), input);
+    buffer_free(&line);
+    launch_free(&launch);
+}
+
+static void test_commands(void)
+{
+    Ask first = {.prompt = "嗨", .can = CAN_READ};
+    Ask more = {.prompt = "嗨", .session = "s1", .model = "m1", .effort = "high", .can = CAN_EDIT};
+    check_command("claude", first, "-p --output-format stream-json --verbose --strict-mcp-config "
+                  "--disable-slash-commands --permission-prompts none --tools Read,Glob,Grep", "嗨");
+    check_command("claude", more, "-p --output-format stream-json --verbose --strict-mcp-config "
+                  "--disable-slash-commands --permission-prompts none "
+                  "--tools Read,Glob,Grep,Edit,Write --permission-mode acceptEdits "
+                  "--model m1 --effort high --resume s1", "嗨");
+    check_command("codex", first, "--ask-for-approval never exec --json --skip-git-repo-check "
+                  "-c sandbox_mode=\"read-only\" -c windows.sandbox=\"unelevated\" "
+                  "--ignore-user-config -c features.plugins=false -c features.apps=false -", "嗨");
+    check_command("codex", more, "--ask-for-approval never exec resume --json --skip-git-repo-check "
+                  "-c sandbox_mode=\"workspace-write\" -c windows.sandbox=\"unelevated\" "
+                  "--ignore-user-config -c features.plugins=false -c features.apps=false "
+                  "-c model_reasoning_effort=\"high\" -m m1 s1 -", "嗨");
+    check_command("agy", first, "--input-format stream-json --output-format stream-json --settings "
+                  "{\"permissions\":{\"deny\":[\"mcp(*)\",\"execute_url(*)\",\"command(*)\","
+                  "\"write_file(*)\"]}}",
+                  "{\"event\":\"user\",\"message\":{\"content\":\"嗨\"}}\n");
+    check_command("agy", more, "--input-format stream-json --output-format stream-json --settings "
+                  "{\"permissions\":{\"deny\":[\"mcp(*)\",\"execute_url(*)\",\"command(*)\"]}} "
+                  "--mode accept-edits "
+                  "--model m1 --effort high --conversation s1",
+                  "{\"event\":\"user\",\"message\":{\"content\":\"嗨\"}}\n");
+    check_command("opencode", more, "run --standalone --format json --auto --model m1 --session s1",
+                  "嗨");
+    check_command("grok", first, "--output-format streaming-messages-json --no-auto-update "
+                  "--deny MCPTool(*) --tools read_file,grep,list_dir --prompt-file", "嗨");
+    check_command("grok", more, "--output-format streaming-messages-json --no-auto-update "
+                  "--deny MCPTool(*) --permission-mode acceptEdits --disallowed-tools run_terminal_cmd "
+                  "--model m1 --effort high --resume s1 --prompt-file", "嗨");
+    first.command = "\"C:\\my tools\\ask.exe\" --model  small \"a b\"";
+    check_command("custom", first, "--model small a b", "嗨");
+}
+
+/* A quick way to give an AI some events and look at the result. */
+static Reply read_events(const char *ai, const char *text)
+{
+    Reply reply = {.folder = "C:\\work\\demo"};
+    char *copy = copy_text(text);
+    for (char *line = copy; *line != '\0';) {
+        char *end = line + strcspn(line, "\n");
+        bool more = *end == '\n';
+        *end = '\0';
+        Json event = json_parse(line);
+        CHECK(event.begin != NULL);
+        ai_find(ai)->event(&reply, event);
+        line = end + more;
+    }
+    free(copy);
+    return reply;
+}
+
+static Reply read_recording(const char *folder, const char *ai)
+{
+    Buffer path = {0};
+    Buffer text = {0};
+    buffer_format(&path, "%s/%s.jsonl", folder, ai);
+    CHECK(file_read(path.data, &text) == FILE_OK);
+    Reply reply = read_events(ai, buffer_string(&text));
+    buffer_free(&path);
+    buffer_free(&text);
+    return reply;
+}
+
+static void check_reply(Reply *reply, const char *session, const char *text,
+                        const char *changed, const char *ran)
+{
+    CHECK(reply->finished && reply->failure == FAIL_NONE);
+    CHECK_TEXT(reply->session, session);
+    CHECK_TEXT(buffer_string(&reply->text), text);
+    CHECK_TEXT(reply->changed.count == 0 ? "" : reply->changed.items[0], changed);
+    CHECK(reply->changed.count <= 1);
+    Buffer all = {0};
+    for (size_t i = 0; i < reply->ran.count; i++) {
+        buffer_format(&all, "%s%s", i == 0 ? "" : " | ", reply->ran.items[i]);
+    }
+    CHECK_TEXT(buffer_string(&all), ran);
+    buffer_free(&all);
+    reply_free(reply);
+}
+
+static void test_recordings(const char *folder)
+{
+    Reply reply = read_recording(folder, "claude");
+    check_reply(&reply, "session-1",
+                "I created clauto.txt containing \"ok\" in the working folder, and "
+                "`python --version` ran successfully and printed Python 3.12.2, so nothing was "
+                "blocked.", "clauto.txt", "python --version");
+    reply = read_recording(folder, "codex");
+    check_reply(&reply, "thread-1", "I read notes.txt, created made.txt containing `ok`, and "
+                "remembered “pineapple.”", "", "Get-Content -LiteralPath notes.txt | "
+                "Set-Content -LiteralPath made.txt -Value 'ok' -NoNewline");
+    /* The deny rules stopped the command, and the link to a local file became a plain name. */
+    reply = read_recording(folder, "agy");
+    check_reply(&reply, "conversation-1", "creating agyed.txt worked, but running "
+                "`python --version` was blocked by a permission deny rule.", "agyed.txt",
+                "python --version（沒有成功）");
+    reply = read_recording(folder, "opencode");
+    check_reply(&reply, "ses_1", "我成功建立了 `ocauto.txt`（內容為 ok），也成功執行 "
+                "`python --version`（顯示 Python 3.12.2），沒有任何步驟被阻擋。", "ocauto.txt",
+                "python --version");
+}
+
+static void test_details(void)
+{
+    /* What is shown while the AI works. */
+    Reply reply = read_events("claude",
+        "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"1\","
+        "\"name\":\"Read\",\"input\":{\"file_path\":\"C:\\\\work\\\\demo\\\\src\\\\a.c\"}}]}}");
+#ifdef _WIN32
+    CHECK_TEXT(buffer_string(&reply.status), "正在讀取 src/a.c");
+#else
+    CHECK_TEXT(buffer_string(&reply.status), "正在讀取 src\\a.c");
+#endif
+    CHECK(!reply.finished);
+    reply_free(&reply);
+
+    /* A failed edit did not change the file. */
+    reply = read_events("claude",
+        "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"1\","
+        "\"name\":\"Edit\",\"input\":{\"file_path\":\"a.c\"}}]}}\n"
+        "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\","
+        "\"tool_use_id\":\"1\",\"is_error\":true}]}}");
+    CHECK(reply.changed.count == 0);
+    reply_free(&reply);
+
+    /* Codex puts a command with special characters between quotes: C:\a.exe "$x" */
+    reply = read_events("codex",
+        "{\"type\":\"item.completed\",\"item\":{\"type\":\"command_execution\",\"command\":"
+        "\"\\\"C:\\\\\\\\powershell.exe\\\" -Command "
+        "\\\"C:\\\\\\\\a.exe \\\\\\\"\\\\$x\\\\\\\"\\\"\",\"exit_code\":0}}\n"
+        "{\"type\":\"item.completed\",\"item\":{\"type\":\"command_execution\",\"command\":"
+        "\"bash -lc 'grep \\\\. a.c'\",\"exit_code\":0}}");
+    CHECK(reply.ran.count == 2);
+    CHECK_TEXT(reply.ran.items[0], "C:\\a.exe \"$x\"");
+    CHECK_TEXT(reply.ran.items[1], "grep \\. a.c");
+    reply_free(&reply);
+
+    /* An id that looks like an option is never used. */
+    reply = read_events("codex", "{\"type\":\"thread.started\",\"thread_id\":\"--bad\"}");
+    CHECK(reply.session == NULL);
+    reply_free(&reply);
+
+    /* Words before a tool call are a remark. The answer comes after it. */
+    reply = read_events("opencode",
+        "{\"type\":\"step_start\",\"sessionID\":\"s\"}\n"
+        "{\"type\":\"text\",\"part\":{\"text\":\"先看看\"}}\n"
+        "{\"type\":\"step_finish\",\"part\":{\"reason\":\"tool-calls\"}}\n"
+        "{\"type\":\"step_start\"}\n"
+        "{\"type\":\"text\",\"part\":{\"text\":\"第一段\"}}\n"
+        "{\"type\":\"text\",\"part\":{\"text\":\"第二段\"}}\n"
+        "{\"type\":\"step_finish\",\"part\":{\"reason\":\"stop\"}}");
+    CHECK_TEXT(buffer_string(&reply.text), "第一段\n第二段");
+    reply_free(&reply);
+}
+
+static void check_failure(const char *ai, const char *events, Failure failure, const char *error)
+{
+    Reply reply = read_events(ai, events);
+    CHECK(!reply.finished);
+    CHECK(reply.failure == failure);
+    CHECK_TEXT(buffer_string(&reply.error), error);
+    reply_free(&reply);
+}
+
+static void test_failures(void)
+{
+    check_failure("claude", "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,"
+                  "\"result\":\"Invalid API key · Please run /login\"}", FAIL_LOGIN,
+                  "Invalid API key · Please run /login");
+    check_failure("claude", "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,"
+                  "\"result\":\"You've hit your limit · resets 3am\"}", FAIL_QUOTA,
+                  "You've hit your limit · resets 3am");
+    check_failure("codex", "{\"type\":\"error\",\"message\":\"Reconnecting... 1/5\"}\n"
+                  "{\"type\":\"turn.failed\",\"error\":{\"message\":\"{\\\"error\\\":{\\\"message\\\":"
+                  "\\\"The 'x' model is not supported when using Codex with a ChatGPT account.\\\"}}\"}}",
+                  FAIL_MODEL, "The 'x' model is not supported when using Codex with a ChatGPT "
+                  "account.");
+    check_failure("agy", "{\"event\":\"result\",\"result\":{\"status\":\"ERROR\",\"error\":"
+                  "{\"message\":\"RESOURCE_EXHAUSTED: try later\"}}}", FAIL_QUOTA,
+                  "RESOURCE_EXHAUSTED: try later");
+    check_failure("opencode", "{\"type\":\"error\",\"error\":{\"name\":\"APIError\",\"data\":"
+                  "{\"message\":\"status 401\"}}}", FAIL_LOGIN, "status 401");
+    check_failure("grok", "{\"type\":\"error\",\"message\":\"Not signed in.\"}", FAIL_LOGIN,
+                  "Not signed in.");
+    check_failure("codex", "{\"type\":\"turn.failed\",\"error\":{\"message\":\"took 14290 ms\"}}",
+                  FAIL_OTHER, "took 14290 ms");
+}
+
+int main(int argc, char **argv)
+{
+    test_commands();
+    test_recordings(argc > 1 ? argv[1] : "tests/events");
+    test_details();
+    test_failures();
+    return check_failures != 0;
+}

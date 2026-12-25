@@ -1,0 +1,104 @@
+#ifndef CROSSPLAY_AI_H
+#define CROSSPLAY_AI_H
+
+#include "buffer.h"
+#include "json.h"
+
+/* What a member may do in the project folder. */
+typedef enum { CAN_READ, CAN_EDIT, CAN_RUN } Can;
+
+/* A request for one reply. NULL means "not set" and keeps the AI's own default. */
+typedef struct {
+    const char *prompt;
+    const char *session;    /* continue this earlier conversation */
+    const char *model;
+    const char *effort;     /* low, medium or high */
+    const char *command;    /* only for "custom": the program to run */
+    Can can;
+} Ask;
+
+typedef enum {
+    FAIL_NONE,
+    FAIL_MISSING,       /* the program is not installed */
+    FAIL_LOGIN,
+    FAIL_QUOTA,
+    FAIL_MODEL,         /* the account cannot use this model */
+    FAIL_TIMEOUT,
+    FAIL_STOPPED,       /* the human pressed stop */
+    FAIL_OTHER
+} Failure;
+
+/* What came back so far. */
+typedef struct {
+    const char *folder;     /* the project; files in it are shown with short paths */
+    char *session;
+    Buffer text;            /* stays empty when the AI only worked and said nothing */
+    Buffer status;          /* one line about what the AI is doing now */
+    List changed;           /* files it wrote */
+    List ran;               /* commands it ran */
+    Buffer error;           /* the AI's own explanation of a problem */
+    Failure failure;
+    bool finished;          /* the AI said that its answer is complete */
+    bool new_step;          /* used by the OpenCode reader */
+    List waiting;           /* used by the Claude reader: tools without a result yet */
+} Reply;
+
+/* The program, arguments and stdin that carry out an Ask. */
+typedef struct {
+    char *args[32];
+    size_t count;
+    Buffer input;
+    bool input_file;        /* put the input into a file and add its path as the last argument */
+    const char *variable;   /* one environment variable to set, or NULL */
+    const char *value;
+} Launch;
+
+/* One kind of AI. Each ai_*.c file fills in how to talk to one command-line program. */
+typedef struct {
+    const char *id;         /* the word used in team.ini */
+    const char *name;
+    const char *program;
+    const char *variable;   /* environment variable with the path of another program */
+    const char *login;      /* how the human signs in */
+    bool guarded;           /* checks commands itself, so "run" is a reasonable default */
+    void (*prepare)(Launch *launch, const Ask *ask);
+    void (*event)(Reply *reply, Json event);    /* NULL when the output is plain text */
+} Ai;
+
+enum { AI_COUNT = 6 };
+extern const Ai ais[AI_COUNT];
+
+/* Returns NULL for an unknown word. */
+const Ai *ai_find(const char *id);
+bool ai_installed(const Ai *ai);
+
+void launch_ask(Launch *launch, const Ai *ai, const Ask *ask);
+void launch_add(Launch *launch, const char *argument);
+void launch_free(Launch *launch);
+
+/* The AI's readers report what they see through these. */
+typedef enum { TOOL_STARTED, TOOL_DONE, TOOL_FAILED } ToolState;
+
+void reply_session(Reply *reply, Json id);
+void reply_text(Reply *reply, Json text);
+/* A remark before the real answer. It is only shown as the current status. */
+void reply_remark(Reply *reply, Json text);
+void reply_tool(Reply *reply, Json name, Json input, ToolState state);
+void reply_changed(Reply *reply, const char *path, ToolState state);
+void reply_ran(Reply *reply, const char *command, ToolState state);
+void reply_error(Reply *reply, const char *message);
+void reply_error_json(Reply *reply, Json message);
+void reply_free(Reply *reply);
+
+void claude_prepare(Launch *launch, const Ask *ask);
+void claude_event(Reply *reply, Json event);
+void codex_prepare(Launch *launch, const Ask *ask);
+void codex_event(Reply *reply, Json event);
+void agy_prepare(Launch *launch, const Ask *ask);
+void agy_event(Reply *reply, Json event);
+void opencode_prepare(Launch *launch, const Ask *ask);
+void opencode_event(Reply *reply, Json event);
+/* Grok prints the same events as Claude. */
+void grok_prepare(Launch *launch, const Ask *ask);
+
+#endif

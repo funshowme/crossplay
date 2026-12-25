@@ -1,7 +1,6 @@
 #include "json.h"
 
 #include <stdint.h>
-#include <stdlib.h>
 #include <string.h>
 
 static const char *space(const char *p)
@@ -181,12 +180,27 @@ Json json_member(Json object, const char *key)
     return (Json){0};
 }
 
-/* Protocol enums and keys are emitted as plain ASCII by both CLIs. */
-bool json_is(Json value, const char *literal)
+/* The AIs write their event names as plain ASCII, so there is nothing to unescape. */
+bool json_is(Json value, const char *text)
 {
-    size_t length = strlen(literal);
-    return value.begin != NULL && (size_t)(value.end - value.begin) == length
-        && memcmp(value.begin, literal, length) == 0;
+    size_t length = strlen(text);
+    return value.begin != NULL && *value.begin == '"'
+        && (size_t)(value.end - value.begin) == length + 2
+        && memcmp(value.begin + 1, text, length) == 0;
+}
+
+bool json_true(Json value)
+{
+    return value.begin != NULL && *value.begin == 't';
+}
+
+size_t json_number(Json value)
+{
+    size_t number = 0;
+    for (const char *p = value.begin; p != NULL && p < value.end && digit(*p); p++) {
+        number = number * 10 + (size_t)(*p - '0');
+    }
+    return number;
 }
 
 Json json_items(Json array)
@@ -205,16 +219,6 @@ Json json_next(Json *items)
     const char *delimiter = space(end);
     items->begin = *delimiter == ',' ? space(delimiter + 1) : delimiter;
     return (Json){begin, end};
-}
-
-bool json_empty_array(Json value)
-{
-    return value.begin != NULL && *value.begin == '[' && *space(value.begin + 1) == ']';
-}
-
-bool json_has_string(Json value)
-{
-    return value.begin != NULL && *value.begin == '"';
 }
 
 static char *utf8(char *out, uint32_t code)
@@ -239,13 +243,10 @@ static char *utf8(char *out, uint32_t code)
 
 char *json_string(Json value)
 {
-    if (!json_has_string(value)) {
+    if (value.begin == NULL || *value.begin != '"') {
         return NULL;
     }
-    char *text = malloc((size_t)(value.end - value.begin));
-    if (text == NULL) {
-        return NULL;
-    }
+    char *text = must_realloc(NULL, (size_t)(value.end - value.begin));
     char *out = text;
     const char *end = value.end - 1;
     for (const char *p = value.begin + 1; p < end; p++) {
@@ -273,4 +274,22 @@ char *json_string(Json value)
     }
     *out = '\0';
     return text;
+}
+
+void json_add_string(Buffer *out, const char *text)
+{
+    buffer_text(out, "\"");
+    for (const char *p = text; *p != '\0'; p++) {
+        unsigned char byte = (unsigned char)*p;
+        if (byte == '"' || byte == '\\') {
+            buffer_format(out, "\\%c", byte);
+        } else if (byte == '\n') {
+            buffer_text(out, "\\n");
+        } else if (byte < 32) {
+            buffer_format(out, "\\u%04x", byte);
+        } else {
+            buffer_add(out, p, 1);
+        }
+    }
+    buffer_text(out, "\"");
 }
