@@ -43,8 +43,10 @@ endfunction()
 
 # Agrees to what the members may do, like a human who answers "y" in the chat room.
 function(agree rights)
-    file(TO_NATIVE_PATH "${project}" folder)
-    string(REPLACE "\\" "\\\\" folder "${folder}")
+    set(folder "${project}")
+    if(CMAKE_HOST_WIN32)
+        string(REPLACE "/" "\\\\" folder "${folder}")    # two backslashes stand for one in JSON
+    endif()
     file(APPEND "$ENV{HOME}/.crossplayrc"
          "{\"folder\":\"${folder}\",\"rights\":\"${rights}\"}\n")
 endfunction()
