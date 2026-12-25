@@ -2,11 +2,11 @@
 #include "process.h"
 
 #include <errno.h>
-#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/select.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -87,8 +87,15 @@ void terminal_stop(void)
 
 int terminal_read(char *bytes, size_t capacity, unsigned milliseconds)
 {
-    struct pollfd input = {.fd = STDIN_FILENO, .events = POLLIN};
-    int ready = poll(&input, 1, (int)milliseconds);
+    /* Not poll, because the manual of macOS says that it does not support terminals. */
+    fd_set input;
+    FD_ZERO(&input);
+    FD_SET(STDIN_FILENO, &input);
+    struct timeval wait = {
+        .tv_sec = (time_t)(milliseconds / 1000),
+        .tv_usec = (suseconds_t)(milliseconds % 1000 * 1000)
+    };
+    int ready = select(STDIN_FILENO + 1, &input, NULL, NULL, &wait);
     if (ready == 0 || (ready < 0 && errno == EINTR)) {
         return 0;
     }

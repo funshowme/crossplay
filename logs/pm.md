@@ -34,4 +34,6 @@
 - 已經有名單的資料夾照舊使用。用 Sean 之前試玩的資料夾複製一份測過，不用重新確認，`team.ini` 也沒有變。
 - 新增兩組自動測試：`test_create` 檢查每一題的答案，`test_tui` 用假的終端機照人的方式操作整個程式。
 - Windows（MinGW）15 項自動測試全部通過。Linux（WSL）沒有 CMake，所以手動編譯：7 個 C 測試加上記憶體檢查，另外用腳本跑過 `tests/cli.cmake` 的同樣 7 種情況，全部通過。兩邊也都用模擬終端機走過創角色、聊天和 `/add`。
-- 尚未測試：用真的 AI 走一次新的創角色流程（只確認過會列出電腦上有裝的 AI）、macOS、Visual Studio。
+- 新版推上 GitHub 的 `feat/role-play-chat-room` 分支，`main` 還是舊版。GitHub 的自動測試在 Windows（Visual Studio）和 Linux 都通過。第一次在 Linux 有 6 項指令測試失敗，原因是測試腳本改寫了路徑裡的空格，已經修好。
+- 在 macOS 上改用 `select` 等待按鍵，因為系統說明寫 `poll` 不支援終端機。新增 `test_terminal`，用真的偽終端測 Linux 和 macOS 的按鍵。
+- 尚未測試：用真的 AI 走一次新的創角色流程（只確認過會列出電腦上有裝的 AI）、在 macOS 上實際操作聊天室。
