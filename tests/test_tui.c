@@ -377,11 +377,21 @@ static void test_changed_roster(void)
     CHECK(shown("  壞人") && shown("要使用這份名單嗎？") && !shown("跟大家打聲招呼"));
 }
 
+/* Lets the pretend AI go on that is waiting for "go-1", then the one for "go-2", and so on. */
+static void let_go(void)
+{
+    static int count;
+    Buffer name = {0};
+    buffer_format(&name, "mock/go-%d", ++count);
+    write_text(name.data, "go");
+    buffer_free(&name);
+}
+
 /* Somebody can join while another one is still working. */
 static void test_busy(void)
 {
     begin("busy", "claude");
-    write_text("mock/claude-1.txt", "!sleep 1500\n我說完了");
+    write_text("mock/claude-1.txt", "!wait go-1\n我說完了");
     static const Step steps[] = {
         {"大家要怎麼稱呼你？", "Sam" ENTER, NULL},
         {"角色叫什麼名字？", "小艾" ENTER, NULL},
@@ -396,6 +406,7 @@ static void test_busy(void)
         {"小吉的職務", ENTER, NULL},
         {"小吉的個性", ENTER, NULL},
         {"小吉能做什麼？", ENTER, NULL},
+        {"加入了聊天室", "", let_go},
         {"  我說完了", "/quit" ENTER, NULL},
         {NULL, NULL, NULL}
     };
@@ -403,17 +414,19 @@ static void test_busy(void)
     CHECK(contains(".crossplay/chat.jsonl", "小吉（隊員，Claude）加入了聊天室。"));
 
     /* An answer can also arrive between two questions. Esc only stops the questions. */
-    write_text("mock/claude-2.txt", "!sleep 500\n先說完這個");
-    write_text("mock/claude-3.txt", "!sleep 700\n沒有被打斷");
+    write_text("mock/claude-2.txt", "!wait go-2\n先說完這個");
+    write_text("mock/claude-3.txt", "!wait go-3\n沒有被打斷");
     static const Step between[] = {
         {"傳給 小艾", "慢慢來" ENTER, NULL},
         {"● 小艾 正在想…", "/add 阿德" ENTER, NULL},
         {"› 阿德", ENTER, NULL},
+        {"由哪一家 AI 扮演阿德？", "", let_go},
         {"  先說完這個", ESCAPE, NULL},
         {"── 取消了，沒有加角色 ──", "繼續" ENTER, NULL},
         {"● 小艾 正在想…", "/add 阿德" ENTER, NULL},
         {"› 阿德", ENTER, NULL},
         {"由哪一家 AI 扮演阿德？", ESCAPE, NULL},
+        {"── 取消了，沒有加角色 ──", "", let_go},
         {"  沒有被打斷", "/quit" ENTER, NULL},
         {NULL, NULL, NULL}
     };

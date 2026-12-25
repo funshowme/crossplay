@@ -163,6 +163,22 @@ static void fail(const char *message)
     exit(1);
 }
 
+/* Waits until the test puts this file into the folder. Unlike "!sleep" this keeps the order of
+   things the same on a slow computer. */
+static void wait_for(const char *name)
+{
+    char *folder = process_getenv("MOCK_FOLDER");
+    Buffer path = {0};
+    Buffer text = {0};
+    buffer_format(&path, "%s/%s", folder, name);
+    for (int i = 0; i < 2000 && file_read(path.data, &text) != FILE_OK; i++) {
+        process_sleep(10);
+    }
+    buffer_free(&path);
+    buffer_free(&text);
+    free(folder);
+}
+
 /* Carries out the script of this call. Returns the exit code. */
 static int play(char *script)
 {
@@ -182,6 +198,8 @@ static int play(char *script)
             use_tool(true, value);
         } else if (strncmp(line, "!run", 4) == 0) {
             use_tool(false, value);
+        } else if (strncmp(line, "!wait", 5) == 0) {
+            wait_for(value);
         } else if (strncmp(line, "!sleep", 6) == 0) {
             process_sleep((unsigned)atoi(value));
         } else if (strncmp(line, "!stderr", 7) == 0) {
