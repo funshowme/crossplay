@@ -12,15 +12,25 @@ enum {
     FINISH_MS = 10000       /* time to exit after the answer is complete */
 };
 
-static void write_input_file(Turn *turn, Launch *launch, const char *folder)
+static bool write_input_file(Turn *turn, Launch *launch, const char *folder)
 {
     static unsigned number;
     Buffer path = {0};
-    buffer_format(&path, "%s/.crossplay/prompt-%u.txt", folder, ++number);
-    file_write(path.data, buffer_string(&launch->input), launch->input.size);
+    FileResult result;
+    /* A crash can leave such a file behind. Nothing that is already there is replaced. */
+    do {
+        buffer_clear(&path);
+        buffer_format(&path, "%s/.crossplay/prompt-%u.txt", folder, ++number);
+        result = file_create(path.data, buffer_string(&launch->input), launch->input.size);
+    } while (result == FILE_EXISTS);
+    if (result != FILE_OK) {
+        buffer_free(&path);
+        return false;
+    }
     launch_add(launch, path.data);
     buffer_clear(&launch->input);
     turn->input_file = path.data;
+    return true;
 }
 
 static void remove_input_file(Turn *turn)
@@ -45,8 +55,13 @@ void turn_start(Turn *turn, const Ai *ai, const Ask *ask, const char *folder, ui
         return;
     }
     free(path);
-    if (launch.input_file) {
-        write_input_file(turn, &launch, folder);
+    if (launch.input_file && !write_input_file(turn, &launch, folder)) {
+        turn->input_failed = true;
+        turn->reply.failure = FAIL_OTHER;
+        buffer_text(&turn->reply.error, "沒辦法把訊息寫進 .crossplay 資料夾，"
+                    "請確認磁碟還有空間，而且你可以在那裡建立檔案");
+        launch_free(&launch);
+        return;
     }
     if (launch.variable != NULL) {
         process_setenv(launch.variable, launch.value);

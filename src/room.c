@@ -395,7 +395,7 @@ static bool try_again(Room *room)
     const Member *member = &room->team.members[index];
     const Reply *reply = &room->turn.reply;
     Failure failure = reply->failure;
-    if (failure == FAIL_STOPPED || failure == FAIL_TIMEOUT
+    if (failure == FAIL_STOPPED || failure == FAIL_TIMEOUT || room->turn.input_failed
         || reply->changed.count != 0 || reply->ran.count != 0) {
         return false;
     }

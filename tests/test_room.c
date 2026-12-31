@@ -462,6 +462,52 @@ static void test_grok(const char *mock)
     end();
 }
 
+/* When the prompt cannot be saved, nobody may be asked to read it. */
+static void test_unsaved_prompt(const char *mock)
+{
+    process_setenv("CROSSPLAY_GROK", mock);
+    begin("unsaved", "me = Sam\n[甲]\nai = grok\nbackup = claude\n");
+    /* A program that crashed left this behind. It must stay as it is. */
+    char name[64];
+    for (int i = 1; i <= 20; i++) {
+        snprintf(name, sizeof(name), ".crossplay/prompt-%d.txt", i);
+        write_text(name, "old");
+    }
+    say("嗨");
+    for (int i = 1; i <= 20; i++) {
+        snprintf(name, sizeof(name), ".crossplay/prompt-%d.txt", i);
+        CHECK(contains(name, "old"));
+    }
+    CHECK_TEXT(room.chat.messages[1].text, "收到。");
+    CHECK(contains("mock/grok-1.input", "[Sam] 嗨"));
+
+    /* There is no .crossplay in this folder, so the file cannot be written. */
+    char *other = path_of("mock");
+    Turn turn;
+    Ask ask = {.prompt = "嗨"};
+    turn_start(&turn, ai_find("grok"), &ask, other, 5000);
+    CHECK(!turn.working && turn.input_failed);
+    CHECK(turn.reply.failure == FAIL_OTHER);
+    CHECK(strstr(buffer_string(&turn.reply.error), "沒辦法把訊息寫進 .crossplay") != NULL);
+    while (turn.working) {
+        turn_poll(&turn);
+    }
+    CHECK(!contains("mock/grok-2.args", "--prompt-file"));
+    turn_free(&turn);
+
+    /* The reason is shown. Another try or the backup would only hide it, and Grok still
+       remembers the conversation. */
+    free(room.folder);
+    room.folder = other;
+    say("還在嗎");
+    CHECK(room.chat.count == 4 && room.failures == 1);
+    CHECK_TEXT(room.chat.messages[room.chat.count - 1].text,
+               "甲沒辦法回答：Grok 發生問題。\n原始訊息：沒辦法把訊息寫進 .crossplay 資料夾，"
+               "請確認磁碟還有空間，而且你可以在那裡建立檔案");
+    CHECK_TEXT(room.memory[0][0].session, "grok-session-1");
+    end();
+}
+
 /* How many archives of the last few seconds have this text. Their names have the time in them. */
 static int count_archives(time_t from, const char *text)
 {
@@ -607,6 +653,7 @@ int main(int argc, char **argv)
     test_silent();
     test_missing();
     test_grok(argv[1]);
+    test_unsaved_prompt(argv[1]);
     test_archive();
     test_join();
     test_custom(argv[1]);
