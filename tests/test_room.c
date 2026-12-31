@@ -442,6 +442,14 @@ static void test_linked_chat(void)
     buffer_free(&text);
     buffer_free(&problem);
     team_free(&team);
+
+    /* The link can also appear while the room is open. */
+    file_remove(path);
+    open_room();
+    CHECK(symlink("../mine.txt", path) == 0);
+    say("嗨");
+    CHECK(!room.chat.saved && !contains("mine.txt", "嗨"));
+    end();
     free(path);
 }
 #endif

@@ -7,6 +7,9 @@
 #undef main
 #undef wmain
 #include "check.h"
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 #define ENTER "\r"
 #define ESCAPE "\x1b"
@@ -603,6 +606,33 @@ static void test_long_status(void)
     columns = 100;
 }
 
+#ifndef _WIN32
+/* An empty team.ini could lead to a file of the human. */
+static void test_linked_roster(void)
+{
+    begin("linked", "claude");
+    use_roster("");
+    write_text("mine.txt", "# mine\n");
+    char *path = path_of(".crossplay/team.ini");
+    file_remove(path);
+    CHECK(symlink("../mine.txt", path) == 0);
+    static const Step steps[] = {
+        {"角色叫什麼名字？", "甲" ENTER, NULL},
+        {"哪一家 AI", "1" ENTER, NULL},
+        {"職務是什麼？", ENTER, NULL},
+        {"個性和說話方式是什麼？", ENTER, NULL},
+        {"能做什麼？", ENTER, NULL},
+        {"沒辦法存", "\x03", NULL},
+        {NULL, NULL, NULL}
+    };
+    play(steps);
+    Buffer text = read_text("mine.txt");
+    CHECK_TEXT(text.data, "# mine\n");
+    buffer_free(&text);
+    free(path);
+}
+#endif
+
 /* test_tui MOCK FOLDER */
 int main(int argc, char **argv)
 {
@@ -627,6 +657,9 @@ int main(int argc, char **argv)
     test_too_big();
     test_unknown_command();
     test_long_status();
+#ifndef _WIN32
+    test_linked_roster();
+#endif
     buffer_free(&output);
     free(folder);
     free(work);

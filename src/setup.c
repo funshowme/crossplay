@@ -177,9 +177,11 @@ bool setup_add(const char *folder, const Team *team, const Member *member, Buffe
         buffer_text(problem, "讀不到，所以沒辦法存。");
     } else if (team_parse(&changed, old.data, problem)) {
         team_free(&changed);
-        /* A file that is there already only gets longer, so that no change of the human is lost. */
+        /* A file that is there already only gets longer, so that no change of the human is lost.
+           Without members nobody has agreed to it, so it must not be a link to another file. */
         ok = result == FILE_MISSING ? write_new(folder, roster, &added)
-                                    : file_append(roster, added.data, added.size);
+            : (team->count != 0 || !file_is_link(roster))
+                && file_append(roster, added.data, added.size);
         buffer_text(problem, "沒辦法存，請確認你可以在這個資料夾裡建立檔案。");
     }
     if (ok) {

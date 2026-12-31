@@ -167,7 +167,8 @@ void chat_add(Chat *chat, Message message)
     add_field(&line, "text", message.text);
     buffer_text(&line, "}\n");
     char *path = path_of(chat, "chat.jsonl");
-    chat->saved &= file_append(path, line.data, line.size);
+    /* A link could lead to a file outside of the project. */
+    chat->saved &= !file_is_link(path) && file_append(path, line.data, line.size);
     free(path);
     buffer_free(&line);
     keep(chat, message);
