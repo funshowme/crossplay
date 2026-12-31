@@ -71,9 +71,13 @@ static void add_history(Buffer *out, const Chat *chat, size_t from, const char *
     size_t first = chat->count;
     size_t size = 0;
     while (first > from) {
+        if (said_by(&chat->messages[first - 1], name, ai)) {
+            first--;
+            continue;
+        }
         buffer_clear(&text);
         prompt_message(&text, &chat->messages[first - 1]);
-        if (first != chat->count && size + text.size > most) {
+        if (size != 0 && size + text.size > most) {
             break;
         }
         size += text.size;

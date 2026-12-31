@@ -2,6 +2,7 @@
    when an AI fails. See mock_ai.c for the "!" lines in the answers. */
 
 #include "check.h"
+#include "prompt.h"
 #include "room.h"
 
 #include <stdlib.h>
@@ -668,6 +669,44 @@ static void test_own_program(const char *mock)
     end();
 }
 
+static void test_prompt_history(void)
+{
+    Team team;
+    Buffer problem = {0};
+    CHECK(team_parse(&team, "me = Sam\n[小克]\nai = claude\n", &problem));
+    char *big = must_realloc(NULL, 26000);
+    memset(big, 'x', 25999);
+    big[25999] = '\0';
+
+    /* A huge self-reply is skipped by said_by and must not crowd out an earlier interruption. */
+    Message messages[4] = {
+        {.name = "Sam", .text = "問題"},
+        {.name = "Sam", .text = "重要補充"},
+        {.name = "小克", .ai = "claude", .session = "s1", .seen = 1, .text = big},
+        {.name = "Sam", .text = "繼續"}
+    };
+    Chat chat = {.messages = messages, .count = 4};
+    Buffer out = {0};
+    prompt_next(&out, &team, 0, &chat, 1, ai_find("claude"));
+    CHECK(strstr(buffer_string(&out), "[Sam] 重要補充") != NULL);
+    CHECK(strstr(buffer_string(&out), "更早的對話省略了") == NULL);
+
+    /* Always keep the newest message that is not skipped, even when it is larger than the limit. */
+    Message trailing[2] = {
+        {.name = "Sam", .text = big},
+        {.name = "小克", .ai = "claude", .session = "s1", .seen = 0, .text = "收到"}
+    };
+    Chat chat2 = {.messages = trailing, .count = 2};
+    buffer_clear(&out);
+    prompt_next(&out, &team, 0, &chat2, 0, ai_find("claude"));
+    CHECK(strstr(buffer_string(&out), "[Sam] xxxx") != NULL);
+
+    buffer_free(&out);
+    free(big);
+    team_free(&team);
+    buffer_free(&problem);
+}
+
 static void test_timeout(void)
 {
     begin("timeout", team_of_three);
@@ -724,6 +763,7 @@ int main(int argc, char **argv)
     test_join();
     test_custom(argv[1]);
     test_own_program(argv[1]);
+    test_prompt_history();
     test_timeout();
     free(folder);
     free(work);
