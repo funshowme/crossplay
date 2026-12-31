@@ -367,12 +367,14 @@ static bool is_letter(char c)
     return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_';
 }
 
-int team_mention(const Team *team, const char *text, size_t *length)
+int team_mention(const Team *team, const char *text, const char *end, char before,
+                 size_t *length)
 {
+    size_t limit = (size_t)(end - text);
     size_t at = at_sign(text);
     int found = MENTION_NOBODY;
     size_t longest = 0;
-    if (at == 0) {
+    if (at == 0 || at > limit || is_letter(before) || before == '.') {
         return found;
     }
     /* Members come first, so their names win over the names of the AIs. */
@@ -398,8 +400,8 @@ int team_mention(const Team *team, const char *text, size_t *length)
         }
         size_t size = strlen(name);
         /* "@Bob" is not in "@Bobby". Chinese text has no spaces, so there the name just ends. */
-        if (size > longest && text_same(text + at, name, size)
-            && !(is_letter(name[size - 1]) && is_letter(text[at + size]))) {
+        if (size > longest && at + size <= limit && text_same(text + at, name, size)
+            && !(is_letter(name[size - 1]) && at + size < limit && is_letter(text[at + size]))) {
             longest = size;
             found = who;
         }
@@ -412,40 +414,39 @@ size_t team_mentions(const Team *team, const char *text, int speaker, size_t fou
 {
     size_t count = 0;
     Fence fence = {0};
-    bool code = false;
-    bool line_start = true;
-    char before = '\0';
-    for (const char *p = text; *p != '\0';) {
-        if (line_start) {
-            const char *end = p + strcspn(p, "\n");
-            code = false;
-            if (text_fence(&fence, p, end) || fence.mark != 0) {
-                p = end + (*end == '\n');
-                before = '\n';
-                continue;
-            }
+    const char *p = text;
+    while (*p != '\0') {
+        const char *end = p + strcspn(p, "\n");
+        const char *next = end + (*end == '\n');
+        if (text_fence(&fence, p, end) || fence.mark != 0) {
+            p = next;
+            continue;
         }
-        if (*p == '`') {
-            /* A single quote mark without a partner on the line is not code. */
-            code = !code && strcspn(p + 1, "`") < strcspn(p + 1, "\n");
-        }
-        size_t length = 1;
-        /* "me@codex.com" is an address, not a mention. */
-        if (!code && at_sign(p) != 0 && !is_letter(before) && before != '.') {
-            int who = team_mention(team, p, &length);
-            for (size_t i = 0; i < team->count; i++) {
-                bool meant = who == MENTION_ALL || who == (int)i;
-                for (size_t j = 0; j < count; j++) {
-                    meant &= found[j] != i;
+        char before = '\0';
+        while (p < end) {
+            size_t length = 1;
+            if (*p == '`') {
+                size_t ticks = 0;
+                size_t span = text_code(p, end, &ticks);
+                length = span != 0 ? span : ticks;
+            } else {
+                int who = team_mention(team, p, end, before, &length);
+                if (who != MENTION_NOBODY) {
+                    for (size_t i = 0; i < team->count; i++) {
+                        bool meant = who == MENTION_ALL || who == (int)i;
+                        for (size_t j = 0; j < count; j++) {
+                            meant &= found[j] != i;
+                        }
+                        if (meant && (int)i != speaker) {
+                            found[count++] = i;
+                        }
+                    }
                 }
-                if (meant && (int)i != speaker) {
-                    found[count++] = i;
-                }
             }
+            p += length;
+            before = p[-1];
         }
-        line_start = *p == '\n';
-        p += length;
-        before = p[-1];
+        p = next;
     }
     return count;
 }

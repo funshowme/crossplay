@@ -273,6 +273,33 @@ bool text_fence(Fence *fence, const char *line, const char *end)
     return true;
 }
 
+size_t text_code(const char *text, const char *end, size_t *ticks)
+{
+    size_t count = 0;
+    while (text + count < end && text[count] == '`') {
+        count++;
+    }
+    *ticks = count;
+    if (count == 0) {
+        return 0;
+    }
+    for (const char *p = text + count; p < end;) {
+        if (*p != '`') {
+            p++;
+            continue;
+        }
+        size_t close = 0;
+        while (p + close < end && p[close] == '`') {
+            close++;
+        }
+        if (close == count) {
+            return (size_t)(p + close - text);
+        }
+        p += close;
+    }
+    return 0;
+}
+
 bool text_same(const char *a, const char *b, size_t length)
 {
     for (size_t i = 0; i < length; i++) {

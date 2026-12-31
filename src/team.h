@@ -48,9 +48,11 @@ bool team_has(const Team *team, const char *name);
 /* What the member may do, as a short Chinese phrase. */
 const char *team_can(const Member *member);
 
-/* Who is meant by the "@..." at the start of the text: the index of a member or one of these. */
+/* Who is meant by the "@..." at the start of the text: the index of a member or one of these.
+   "before" is the character in front of it, because "me@codex.com" is an address. */
 enum { MENTION_NOBODY = -1, MENTION_ME = -2, MENTION_ALL = -3 };
-int team_mention(const Team *team, const char *text, size_t *length);
+int team_mention(const Team *team, const char *text, const char *end, char before,
+                 size_t *length);
 /* Collects the members mentioned in a message, in order. Code and the speaker are left out.
    Use MENTION_NOBODY as the speaker for a message from the human. */
 size_t team_mentions(const Team *team, const char *text, int speaker, size_t found[MAX_MEMBERS]);

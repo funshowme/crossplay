@@ -96,9 +96,16 @@ static void add_inline(Cells *cells, const Team *team, const char *text, const c
         if (*p == '\\' && p + 1 < end && strchr("*`_[]\\#", p[1]) != NULL) {
             add_plain(cells, p + 1, 1, style);
             p += 2;
-        } else if (*p == '`' && (close = find(p + 1, end, "`")) != NULL && close > p + 1) {
-            add_plain(cells, p + 1, (size_t)(close - p - 1), CODE);
-            p = close + 1;
+        } else if (*p == '`') {
+            size_t ticks = 0;
+            size_t span = text_code(p, end, &ticks);
+            if (span != 0) {
+                add_plain(cells, p + ticks, span - ticks * 2, CODE);
+                p += span;
+            } else {
+                add_plain(cells, p, ticks, style);
+                p += ticks;
+            }
         } else if (*p == '*' && p + 1 < end && p[1] == '*'
                    && (close = find(p + 2, end, "**")) != NULL && close > p + 2) {
             add_inline(cells, team, p + 2, close, style | BOLD);
@@ -114,7 +121,8 @@ static void add_inline(Cells *cells, const Team *team, const char *text, const c
             p = stop + 1;
         } else {
             size_t length = 0;
-            int who = team_mention(team, p, &length);
+            char before = p == text ? '\0' : p[-1];
+            int who = team_mention(team, p, end, before, &length);
             if (who == MENTION_NOBODY) {
                 Glyph glyph = text_glyph(p);
                 length = (size_t)glyph.bytes;

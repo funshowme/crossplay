@@ -41,6 +41,9 @@ typedef struct {
 
 /* Updates the fence and returns true for an opening or closing line. */
 bool text_fence(Fence *fence, const char *line, const char *end);
+/* Length of an inline `code` span at the start of "text", or 0 when it is not closed before "end".
+   Sets "ticks" to the number of leading backticks. */
+size_t text_code(const char *text, const char *end, size_t *ticks);
 
 /* Whether a line may be broken between these two characters. */
 bool text_can_break(Glyph before, Glyph after);

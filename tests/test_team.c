@@ -166,6 +166,9 @@ static void test_mentions(void)
     check_mentions(&team, 0, "@Sam 你決定", "");
     check_mentions(&team, human, "寫信到 me@codex.com 或 a.@bob", "");
     check_mentions(&team, human, "看 `@阿德` 這個字", "");
+    check_mentions(&team, human, "看 ``@阿德`` 和 ``a ` @小克``", "");
+    check_mentions(&team, human, "兩個 `` 符號 @阿德", "1");
+    check_mentions(&team, human, "```@阿德``` @小克", "0");
     check_mentions(&team, human, "一個 ` 符號 @阿德", "1");
     check_mentions(&team, human, "```\n@阿德\n```\n@小克", "0");
     check_mentions(&team, human, "   ~~~ini\r\n@阿德\r\n ~~~~ \t\r\n@小克", "0");
@@ -175,8 +178,9 @@ static void test_mentions(void)
     check_mentions(&team, human, "- 範例：\n    ```\n    @阿德\n    ```\n@小克", "0");
     check_mentions(&team, human, "(@小克) \"@阿德\"", "01");
     size_t length = 0;
-    CHECK(team_mention(&team, "@Sam 好", &length) == MENTION_ME && length == 4);
-    CHECK(team_mention(&team, "Sam", &length) == MENTION_NOBODY);
+    const char *sam = "@Sam 好";
+    CHECK(team_mention(&team, sam, sam + strlen(sam), ' ', &length) == MENTION_ME && length == 4);
+    CHECK(team_mention(&team, sam + 1, sam + strlen(sam), ' ', &length) == MENTION_NOBODY);
     team_free(&team);
 }
 

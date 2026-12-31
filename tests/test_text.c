@@ -218,6 +218,22 @@ static void test_view(void)
     CHECK(strstr(text, "**") == NULL && strstr(text, "`") == NULL);
     free(text);
 
+    /* Mentions follow the same rules as team_mentions: addresses and code are left alone. */
+    text = render(&team, (Message){.name = "Sam",
+                                   .text = "me@codex.com a.@阿德 ``@阿德`` ``a ` b``"}, color);
+    CHECK(strstr(text, "\x1b[1;35m") == NULL);
+    CHECK(strstr(text, "\x1b[36m@阿德\x1b[0m") != NULL);
+    CHECK(strstr(text, "\x1b[36ma ` b\x1b[0m") != NULL);
+    free(text);
+
+    Team stars;
+    CHECK(team_parse(&stars, "me = Sam\n[A**]\nai = claude\n[A]\nai = codex\n", &problem));
+    text = render(&stars, (Message){.name = "Sam", .text = "**hi @A**"}, color);
+    CHECK(strstr(text, "**") == NULL);
+    CHECK(strstr(text, "\x1b[1;35m@A\x1b[0m") != NULL);
+    free(text);
+    team_free(&stars);
+
     Buffer members = {0};
     view_members(&members, &team, plain);
     CHECK_TEXT(members.data, "  小克  隊長  Claude，只能看檔案\n"
