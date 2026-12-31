@@ -154,7 +154,7 @@ static void add_status(Buffer *out, const Tui *tui)
     view_color(out, (size_t)room->speaker, tui->color);
     buffer_format(out, "● %s", who.data);
     buffer_text(out, tui->color ? view_plain : "");
-    if (left > 0) {
+    if (left >= text_width("…", strlen("…"))) {
         const Buffer *status = &room->turn.reply.status;
         buffer_text(out, " ");
         text_fit(out, status->size == 0 ? "正在想…" : status->data, left);

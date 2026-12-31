@@ -587,14 +587,15 @@ static void test_long_status(void)
     write_text("mock/claude.txt", "!hang\n嗨");
     static const Step steps[] = {
         {"傳給 ", "@大家 你好" ENTER, NULL},
-        {"● 產品經理甲乙 ", ESCAPE, NULL},
-        {"停下來。", "/quit" ENTER, NULL},
+        {"● ", ESCAPE, NULL},
+        {"※ ", "/quit" ENTER, NULL},
         {NULL, NULL, NULL}
     };
     char *chat = path_of(".crossplay/chat.jsonl");
-    static const int widths[] = {100, 80, 40, 30, 20};
-    for (size_t i = 0; i < 5; i++) {
-        columns = widths[i];
+    static const int widths[] = {100, 80, 40, 30, 20, 19, 18, 17, 16, 15};
+    for (size_t i = 0; i < 20; i++) {
+        columns = widths[i % 10];
+        text_wide_symbols(i >= 10);     /* as in the old console of Windows */
         CHECK(play(steps) == 0);
         CHECK(shown("接下來：") == (columns >= 80));
         for (const char *p = buffer_string(&output); (p = strstr(p, "● ")) != NULL; p++) {
@@ -603,6 +604,7 @@ static void test_long_status(void)
         file_remove(chat);
     }
     free(chat);
+    text_wide_symbols(false);
     columns = 100;
 }
 
