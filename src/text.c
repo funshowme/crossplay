@@ -237,6 +237,42 @@ const char *text_trim(const char *text, size_t *length)
     return text;
 }
 
+bool text_fence(Fence *fence, const char *line, const char *end)
+{
+    const char *p = line;
+    /* Any number of spaces, because a block can be part of a list. */
+    while (p < end && *p == ' ') {
+        p++;
+    }
+    if (p == end || (*p != '`' && *p != '~')) {
+        return false;
+    }
+    char mark = *p;
+    size_t length = 0;
+    while (p < end && *p == mark) {
+        length++;
+        p++;
+    }
+    if (fence->mark == 0) {
+        if (length < 3 || (mark == '`' && memchr(p, '`', (size_t)(end - p)) != NULL)) {
+            return false;
+        }
+        *fence = (Fence){mark, length};
+    } else {
+        if (mark != fence->mark || length < fence->length) {
+            return false;
+        }
+        while (p < end && (*p == ' ' || *p == '\t' || *p == '\r')) {
+            p++;
+        }
+        if (p != end) {
+            return false;
+        }
+        *fence = (Fence){0};
+    }
+    return true;
+}
+
 bool text_same(const char *a, const char *b, size_t length)
 {
     for (size_t i = 0; i < length; i++) {

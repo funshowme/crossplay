@@ -220,6 +220,24 @@ static void test_notices(void)
     end();
 }
 
+static void test_code_blocks(void)
+{
+    begin("code", team_of_three);
+    write_text("mock/claude-1.txt", "[小克] 範例\n```ini\n[小克]\nai = claude\n[Sam]\n```\n"
+               "說完了\n[阿德] 多說的話");
+    write_text("mock/claude-2.txt", "~~~~\n[阿德]\n~~~\n[Sam]\n@阿德");
+    write_text("mock/claude-3.txt", "```code```\n[Sam] 多說的話");
+    say("一");
+    say("二");
+    say("三");
+    end();
+    open_room();
+    check_chat("Sam: 一\n小克: 範例\n```ini\n[小克]\nai = claude\n[Sam]\n```\n說完了\n"
+               "Sam: 二\n小克: ~~~~\n[阿德]\n~~~\n[Sam]\n@阿德\n"
+               "Sam: 三\n小克: ```code```\n");
+    end();
+}
+
 static void test_order(void)
 {
     begin("order", team_of_three);
@@ -535,6 +553,7 @@ int main(int argc, char **argv)
     test_chain();
     test_saved_sessions();
     test_notices();
+    test_code_blocks();
     test_order();
     test_listener();
     test_limit();

@@ -202,17 +202,19 @@ static size_t list_mark(const char *text, const char *end)
 static void put_text(Buffer *out, const Team *team, const char *text, View view)
 {
     Cells cells = {0};
-    bool fence = false;
+    Fence fence = {0};
     while (*text != '\0') {
         const char *end = text + strcspn(text, "\n");
         const char *next = *end == '\n' ? end + 1 : end;
+        if (text_fence(&fence, text, end)) {
+            text = next;
+            continue;
+        }
         const char *body = text + strspn(text, " ");
         int spaces = body - text > 8 ? 8 : (int)(body - text);
         size_t mark = list_mark(body, end);
         size_t hashes = strspn(body, "#");
-        if (strncmp(body, "```", 3) == 0) {
-            fence = !fence;
-        } else if (fence) {
+        if (fence.mark != 0) {
             add_plain(&cells, text, (size_t)(end - text), CODE);
             put_paragraph(out, &cells, 4, 0, view);
         } else if (hashes >= 1 && hashes <= 6 && body[hashes] == ' ') {

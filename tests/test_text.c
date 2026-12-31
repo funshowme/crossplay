@@ -204,6 +204,8 @@ static void test_view(void)
                                 .text = "# 標題\n- 第一點，內容比一行還要長\n```c\nint  x;\n```\n`a*b*c`"},
                narrow, "小克 · 隊長（Claude）\n  標題\n  • 第一點，內容比一\n    行還要長\n"
                "    int  x;\n  a*b*c\n\n");
+    check_view(&team, (Message){.name = "Sam", .text = "~~~ini\n# title\n~~~~\n# end"},
+               narrow, "Sam\n    # title\n  end\n\n");
     check_view(&team, (Message){.name = "阿德", .ai = "agy", .text = "[說明](https://a.b)"},
                (View){.width = 60}, "阿德 · 隊員（Antigravity 代打）\n  說明 (https://a.b)\n\n");
     check_view(&team, (Message){.text = "第一行\n第二行"}, narrow, "※ 第一行\n  第二行\n\n");

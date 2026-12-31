@@ -411,19 +411,17 @@ int team_mention(const Team *team, const char *text, size_t *length)
 size_t team_mentions(const Team *team, const char *text, int speaker, size_t found[MAX_MEMBERS])
 {
     size_t count = 0;
-    bool fence = false;
+    Fence fence = {0};
     bool code = false;
     bool line_start = true;
     char before = '\0';
     for (const char *p = text; *p != '\0';) {
         if (line_start) {
-            const char *body = p + strspn(p, " ");
+            const char *end = p + strcspn(p, "\n");
             code = false;
-            if (strncmp(body, "```", 3) == 0) {
-                fence = !fence;
-                p = body + 3;
-                line_start = false;
-                before = '`';
+            if (text_fence(&fence, p, end) || fence.mark != 0) {
+                p = end + (*end == '\n');
+                before = '\n';
                 continue;
             }
         }
@@ -433,7 +431,7 @@ size_t team_mentions(const Team *team, const char *text, int speaker, size_t fou
         }
         size_t length = 1;
         /* "me@codex.com" is an address, not a mention. */
-        if (!fence && !code && at_sign(p) != 0 && !is_letter(before) && before != '.') {
+        if (!code && at_sign(p) != 0 && !is_letter(before) && before != '.') {
             int who = team_mention(team, p, &length);
             for (size_t i = 0; i < team->count; i++) {
                 bool meant = who == MENTION_ALL || who == (int)i;

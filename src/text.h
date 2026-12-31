@@ -33,6 +33,15 @@ const char *text_trim(const char *text, size_t *length);
 /* Compares two parts of text. Capital and small ASCII letters are the same. */
 bool text_same(const char *a, const char *b, size_t length);
 
+/* A code block closes with the same mark repeated at least as many times. */
+typedef struct {
+    char mark;
+    size_t length;
+} Fence;
+
+/* Updates the fence and returns true for an opening or closing line. */
+bool text_fence(Fence *fence, const char *line, const char *end);
+
 /* Whether a line may be broken between these two characters. */
 bool text_can_break(Glyph before, Glyph after);
 

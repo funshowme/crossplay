@@ -168,6 +168,11 @@ static void test_mentions(void)
     check_mentions(&team, human, "看 `@阿德` 這個字", "");
     check_mentions(&team, human, "一個 ` 符號 @阿德", "1");
     check_mentions(&team, human, "```\n@阿德\n```\n@小克", "0");
+    check_mentions(&team, human, "   ~~~ini\r\n@阿德\r\n ~~~~ \t\r\n@小克", "0");
+    check_mentions(&team, human, "````\n```\n@阿德\n~~~~\n@Bob\n````\n@小克", "0");
+    check_mentions(&team, human, "~~~\n~~~more\n@阿德", "");
+    check_mentions(&team, human, "```code```\n@小克", "0");
+    check_mentions(&team, human, "- 範例：\n    ```\n    @阿德\n    ```\n@小克", "0");
     check_mentions(&team, human, "(@小克) \"@阿德\"", "01");
     size_t length = 0;
     CHECK(team_mention(&team, "@Sam 好", &length) == MENTION_ME && length == 4);

@@ -217,6 +217,21 @@ static void begin(Room *room, bool by_backup)
     buffer_free(&prompt);
 }
 
+static bool speaker_label(const Team *team, const char *line)
+{
+    if (*line != '[') {
+        return false;
+    }
+    for (size_t i = 0; i <= team->count; i++) {
+        const char *name = i == team->count ? team->me : team->members[i].name;
+        size_t size = strlen(name);
+        if (strncmp(line + 1, name, size) == 0 && line[size + 1] == ']') {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* Some models repeat their own name, or go on and play the others too. Keep only their own part. */
 static char *own_words(const Room *room, const Member *member, const char *text)
 {
@@ -228,17 +243,17 @@ static char *own_words(const Room *room, const Member *member, const char *text)
         skip = text[size] == ':' ? size + 1 : strncmp(text + size, "：", 3) == 0 ? size + 3 : 0;
     }
     const char *start = text + skip + strspn(text + skip, " \n");
-    size_t length = strlen(start);
-    for (size_t i = 0; i <= room->team.count; i++) {
-        Buffer label = {0};
-        buffer_format(&label, "\n[%s]", i == room->team.count ? room->team.me
-                                                             : room->team.members[i].name);
-        const char *other = strstr(start, label.data);
-        if (other != NULL && (size_t)(other - start) < length) {
-            length = (size_t)(other - start);
+    Fence fence = {0};
+    const char *line = start;
+    while (*line != '\0') {
+        const char *end = line + strcspn(line, "\n");
+        if (!text_fence(&fence, line, end) && fence.mark == 0 && line != start
+            && speaker_label(&room->team, line)) {
+            break;
         }
-        buffer_free(&label);
+        line = end + (*end == '\n');
     }
+    size_t length = (size_t)(line - start);
     start = text_trim(start, &length);
     return length == 0 ? copy_text(text) : copy_bytes(start, length);
 }
