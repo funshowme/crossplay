@@ -9,7 +9,7 @@ enum {
     MAX_LINE = 32 * 1024 * 1024,
     MAX_PROBLEMS = 4096,
     QUIET_MS = 500,         /* wait for late output after the program exited */
-    FINISH_MS = 10000       /* time to exit after the answer is complete */
+    FINISH_MS = 10000       /* the longest wait for the exit or for the end of the output */
 };
 
 static bool write_input_file(Turn *turn, Launch *launch, const char *folder)
@@ -243,9 +243,14 @@ bool turn_poll(Turn *turn)
     }
     int exit_code = 0;
     int status = process_status(&turn->process, &exit_code);
-    bool quiet = now - turn->quiet_since >= QUIET_MS;
-    /* Something the AI started may keep the output open, so do not wait for the end of it. */
-    if (status != 0 && ((turn->ended[0] && turn->ended[1]) || quiet)) {
+    if (status != 0 && turn->exited == 0) {
+        turn->exited = now;
+    }
+    /* Something the AI started may keep the output open or even go on printing, so do not
+       wait for the end of it. */
+    bool done = (turn->ended[0] && turn->ended[1]) || now - turn->quiet_since >= QUIET_MS
+        || now - turn->exited >= FINISH_MS || turn->stopped != FAIL_NONE;
+    if (status != 0 && done) {
         finish(turn, exit_code);
         return true;
     }

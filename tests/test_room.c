@@ -405,6 +405,24 @@ static void test_problems(void)
 }
 
 #ifndef _WIN32
+/* Something the AI started may outlive it and never be quiet. */
+static void test_noise(void)
+{
+    begin("noise", "me = Sam\n[甲]\nai = claude\n");
+    write_text("mock/claude.txt", "!noise\n!sleep 60000");
+    room_say(&room, "啟動伺服器");
+    uint64_t start = process_now_ms();
+    while (process_now_ms() - start < 300) {
+        room_step(&room);
+        process_sleep(5);
+    }
+    room_stop(&room);
+    run();
+    CHECK(process_now_ms() - start < 3000);
+    CHECK_TEXT(room.chat.messages[1].text, "已經請甲停下來。");
+    end();
+}
+
 /* The chat of a downloaded project could be a link to a file of the human. */
 static void test_linked_chat(void)
 {
@@ -753,6 +771,7 @@ int main(int argc, char **argv)
     test_backup();
     test_problems();
 #ifndef _WIN32
+    test_noise();
     test_linked_chat();
 #endif
     test_silent();

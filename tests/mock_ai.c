@@ -213,6 +213,13 @@ static int play(char *script)
 #ifndef _WIN32
         } else if (strncmp(line, "!interrupt", 10) == 0) {
             kill(getppid(), SIGINT);    /* as if the human pressed Ctrl+C */
+        } else if (strncmp(line, "!noise", 6) == 0 && fork() == 0) {
+            /* A server that was started in the background and keeps printing. */
+            setsid();
+            for (int i = 0; i < 100 && write(STDOUT_FILENO, "tick\n", 5) == 5; i++) {
+                process_sleep(50);
+            }
+            _exit(0);
 #endif
         }
         line = end + (more ? skip : 0);
