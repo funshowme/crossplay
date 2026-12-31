@@ -68,9 +68,15 @@ static void test_text(void)
     text_wide_symbols(false);
 
     check_fit("  one\n two  three ", 20, "one two three");
+    check_fit("a   bcde", 6, "a bcde");
+    check_fit("a\n\t  b", 3, "a b");
     check_fit("中文字很長", 6, "中文…");
     check_fit("abcdef", 6, "abcdef");
     check_fit("abcdefg", 6, "abcde…");
+    text_wide_symbols(true);
+    check_fit("一二三四", 5, "一…");
+    check_fit("一二三四", 6, "一二…");
+    text_wide_symbols(false);
 }
 
 static void type(Editor *editor, const char *text)

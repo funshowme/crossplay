@@ -170,22 +170,51 @@ void text_clean(Buffer *out, const char *text, size_t length)
     }
 }
 
-void text_fit(Buffer *out, const char *text, int columns)
+static bool is_space(uint32_t code)
 {
-    size_t length = strlen(text);
-    text = text_trim(text, &length);
-    bool cut = text_width(text, length) > columns;
+    return code == ' ' || code == '\t' || code == '\r' || code == '\n';
+}
+
+/* Whether text still needs more than "columns" after white space is collapsed. */
+static bool exceeds_width(const char *text, size_t length, int columns)
+{
     int used = 0;
     bool space = false;
     for (size_t i = 0; i < length;) {
         Glyph glyph = text_glyph(text + i);
-        if (glyph.code < 128 && strchr(" \t\r\n", (int)glyph.code) != NULL) {
+        if (is_space(glyph.code)) {
             space = true;
             i++;
             continue;
         }
         int width = glyph.width + (space ? 1 : 0);
-        if (used + width > columns - (cut ? 1 : 0)) {
+        if (width > columns - used) {
+            return true;
+        }
+        used += width;
+        space = false;
+        i += (size_t)glyph.bytes;
+    }
+    return false;
+}
+
+void text_fit(Buffer *out, const char *text, int columns)
+{
+    size_t length = strlen(text);
+    text = text_trim(text, &length);
+    bool cut = exceeds_width(text, length, columns);
+    int limit = cut ? columns - text_width("…", strlen("…")) : columns;
+    int used = 0;
+    bool space = false;
+    for (size_t i = 0; i < length;) {
+        Glyph glyph = text_glyph(text + i);
+        if (is_space(glyph.code)) {
+            space = true;
+            i++;
+            continue;
+        }
+        int width = glyph.width + (space ? 1 : 0);
+        if (width > limit - used) {
             buffer_text(out, "…");
             return;
         }
