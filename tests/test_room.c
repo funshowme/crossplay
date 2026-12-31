@@ -49,10 +49,22 @@ static bool contains(const char *name, const char *text)
     return found;
 }
 
+static void read_team(Team *team)
+{
+    Buffer text = read_text(".crossplay/team.ini");
+    Buffer problem = {0};
+    CHECK(team_parse(team, text.data, &problem));
+    buffer_free(&problem);
+    buffer_free(&text);
+}
+
 static void open_room(void)
 {
+    Team team;
+    read_team(&team);
     Buffer problem = {0};
-    CHECK(room_open(&room, folder, &problem));
+    CHECK(room_open(&room, folder, &team, &problem));
+    CHECK(team.count == 0 && team.me == NULL);
     CHECK_TEXT(buffer_string(&problem), "");
     buffer_free(&problem);
 }
@@ -353,7 +365,11 @@ static void test_problems(void)
     /* Only one window may use a room. */
     Room other;
     Buffer problem = {0};
-    CHECK(!room_open(&other, folder, &problem));
+    Team team;
+    read_team(&team);
+    CHECK(!room_open(&other, folder, &team, &problem));
+    CHECK(team.count != 0 && team.me != NULL);
+    team_free(&team);
     CHECK_TEXT(buffer_string(&problem),
                "這個資料夾的聊天室已經在另一個視窗開著了，請先關掉那一個。");
     buffer_free(&problem);

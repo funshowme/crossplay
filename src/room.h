@@ -35,8 +35,9 @@ typedef struct {
     bool on_backup[MAX_MEMBERS];        /* the first AI cannot be used for now */
 } Room;
 
-/* Opens the room of a project that already has a .crossplay/team.ini. */
-bool room_open(Room *room, const char *folder, Buffer *problem);
+/* Takes over the approved team on success. On failure the caller still owns it
+   and must call team_free. */
+bool room_open(Room *room, const char *folder, Team *team, Buffer *problem);
 void room_close(Room *room);
 
 void room_say(Room *room, const char *text);

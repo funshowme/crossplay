@@ -49,56 +49,32 @@ static void restore_memory(Room *room)
     }
 }
 
-bool room_open(Room *room, const char *folder, Buffer *problem)
+bool room_open(Room *room, const char *folder, Team *team, Buffer *problem)
 {
     *room = (Room){.speaker = -1};
     char *lock = room_path(folder, "lock");
-    char *roster = room_path(folder, "team.ini");
-    char *data = room_path(folder, "");
-    Buffer text = {0};
-    bool locked = false;
-    bool ok = false;
     FileResult result = file_lock(lock, &room->lock);
+    free(lock);
     if (result != FILE_OK) {
         buffer_text(problem, result == FILE_BUSY
                     ? "這個資料夾的聊天室已經在另一個視窗開著了，請先關掉那一個。"
                     : "無法使用 .crossplay 資料夾，請確認你可以在這裡建立檔案。");
-        goto done;
+        return false;
     }
-    locked = true;
-    if (file_read(roster, &text) != FILE_OK) {
-        buffer_text(problem, "讀不到 .crossplay/team.ini。");
-        goto done;
-    }
-    buffer_text(problem, ".crossplay/team.ini ");
-    if (!team_parse(&room->team, buffer_string(&text), problem)) {
-        goto done;
-    }
-    buffer_clear(problem);
-    if (room->team.count == 0) {
-        buffer_text(problem, ".crossplay/team.ini 裡還沒有任何角色。");
-        team_free(&room->team);
-        goto done;
-    }
-    if (!chat_open(&room->chat, data)) {
+    char *data = room_path(folder, "");
+    bool ok = chat_open(&room->chat, data);
+    free(data);
+    if (!ok) {
         buffer_text(problem, "讀不到 .crossplay/chat.jsonl。");
         chat_close(&room->chat);
-        team_free(&room->team);
-        goto done;
+        file_unlock(room->lock);
+        return false;
     }
     room->folder = copy_text(folder);
+    room->team = *team;
+    *team = (Team){0};
     restore_memory(room);
-    ok = true;
-
-done:
-    if (!ok && locked) {
-        file_unlock(room->lock);
-    }
-    buffer_free(&text);
-    free(data);
-    free(roster);
-    free(lock);
-    return ok;
+    return true;
 }
 
 static void forget_all(Room *room)

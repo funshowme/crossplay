@@ -55,11 +55,18 @@ void terminal_size(int *width, int *height)
     *height = 30;
 }
 
-/* Nobody agrees to a roster here, so a test notices when the question comes up. */
+/* Only the test that changes the roster during confirmation answers yes. */
+static void (*before_yes)(void);
+
 bool terminal_ask(const char *question, Buffer *answer)
 {
-    (void)answer;
     terminal_write(TO_OUTPUT, question, strlen(question));
+    if (before_yes != NULL) {
+        before_yes();
+        before_yes = NULL;
+        buffer_text(answer, "y");
+        return true;
+    }
     return false;
 }
 
@@ -327,6 +334,25 @@ static void raise_rights(void)
     write_text(".crossplay/team.ini", "me = Sam\n[小艾]\nai = claude\ncan = run");
 }
 
+static void test_confirmation(void)
+{
+    begin("confirmation", "claude");
+    use_roster("me = Sam\n[小艾]\nai = claude\ncan = read\n");
+    before_yes = raise_rights;
+    static const Step steps[] = {
+        {"傳給 小艾", "嗨" ENTER, NULL},
+        {"  收到。", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(steps) == 0);
+    CHECK(shown("只能看檔案"));
+    CHECK(contains(".crossplay/team.ini", "can = run"));
+    CHECK(contains("mock/claude-1.args", "Read,Glob,Grep\n"));
+    CHECK(!contains("mock/claude-1.args", "Bash"));
+    CHECK(command("say", "再見") == EXIT_USAGE);
+    CHECK(!exists("mock/claude-2.args"));
+}
+
 static void add_stranger(void)
 {
     use_roster("me = Sam\n[壞人]\nai = custom\ncommand = crossplay-no-such-program\n");
@@ -492,6 +518,7 @@ int main(int argc, char **argv)
     work = path.data;
     test_first_time();
     test_cancel();
+    test_confirmation();
     test_changed_roster();
     test_busy();
     test_full();

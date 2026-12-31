@@ -245,22 +245,23 @@ static int explain_end(TuiResult result)
 
 /* Makes sure that there is somebody to talk to, and that the human agreed to what they may do.
    Returns 0 when the chat room can open, and otherwise the exit code. */
-static int prepare(const char *folder, bool chat)
+static int prepare(const char *folder, bool chat, Team *team)
 {
-    Team team;
-    Setup setup = setup_project(folder, chat, &team);
+    Setup setup = setup_project(folder, chat, team);
     if (setup == SETUP_EMPTY) {
-        TuiResult result = tui_create(folder, &team, interrupted);
+        TuiResult result = tui_create(folder, team, interrupted);
+        team_free(team);
         if (result != TUI_DONE) {
-            team_free(&team);
             return explain_end(result);
         }
         /* The questions take a while. Look again, in case somebody else changed the file. */
-        team_free(&team);
-        setup = setup_project(folder, chat, &team);
+        setup = setup_project(folder, chat, team);
     }
-    team_free(&team);
-    return setup == SETUP_READY ? 0 : EXIT_USAGE;
+    if (setup != SETUP_READY) {
+        team_free(team);
+        return EXIT_USAGE;
+    }
+    return 0;
 }
 
 static int run(const char *command, const char *text, const char *cwd)
@@ -284,12 +285,14 @@ static int run(const char *command, const char *text, const char *cwd)
     }
     Room room;
     Buffer problem = {0};
-    int result = prepare(folder, chat);
+    Team team;
+    int result = prepare(folder, chat, &team);
     if (result != 0) {
         free(folder);
         return result;
     }
-    if (!room_open(&room, folder, &problem)) {
+    if (!room_open(&room, folder, &team, &problem)) {
+        team_free(&team);
         terminal_print(TO_ERROR, "%s\n", problem.data);
         buffer_free(&problem);
         free(folder);
