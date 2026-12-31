@@ -503,6 +503,27 @@ static void test_nobody(void)
     CHECK(!exists(".crossplay"));
 }
 
+static void test_too_big(void)
+{
+    begin("Home", "claude");
+    process_setenv("HOME", folder);
+    process_setenv("USERPROFILE", folder);
+    CHECK(is_too_big(folder));
+#ifdef _WIN32
+    CHECK(is_too_big("C:\\") && !is_too_big("C:\\a"));
+#else
+    CHECK(is_too_big("/") && !is_too_big("/ai") && !is_too_big("/a"));
+#endif
+#if !defined(_WIN32) && !defined(__APPLE__)
+    begin("home", "claude");
+    char *other = copy_text(folder);
+    begin("Home", "claude");
+    process_setenv("HOME", folder);
+    CHECK(!is_too_big(other));
+    free(other);
+#endif
+}
+
 /* test_tui MOCK FOLDER */
 int main(int argc, char **argv)
 {
@@ -523,6 +544,7 @@ int main(int argc, char **argv)
     test_busy();
     test_full();
     test_nobody();
+    test_too_big();
     buffer_free(&output);
     free(folder);
     free(work);

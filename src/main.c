@@ -221,8 +221,16 @@ static bool is_too_big(const char *folder)
 {
     char *home = home_folder();
     char *full = home == NULL ? NULL : folder_resolve(home);
-    size_t length = strlen(folder);
-    bool result = length <= 3 || (full != NULL && text_same(full, folder, length + 1));
+#ifdef _WIN32
+    bool result = strlen(folder) <= 3;      /* C:\ */
+#else
+    bool result = strcmp(folder, "/") == 0;
+#endif
+#if defined(_WIN32) || defined(__APPLE__)
+    result |= full != NULL && text_same(full, folder, strlen(folder) + 1);
+#else
+    result |= full != NULL && strcmp(full, folder) == 0;
+#endif
     free(full);
     free(home);
     return result;
