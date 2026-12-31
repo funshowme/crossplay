@@ -91,6 +91,22 @@ static void test_links(void)
     CHECK(file_create(broken, "bad", 3) == FILE_EXISTS);
     CHECK(file_move(from, link) == FILE_EXISTS);
     CHECK(file_move(from, broken) == FILE_EXISTS);
+    CHECK(!file_write(link, "bad", 3));
+    CHECK(!file_write(broken, "bad", 3));
+    CHECK(file_is_link(link) && file_is_link(broken) && !file_is_link(target));
+    FileLock lock;
+    CHECK(file_lock(broken, &lock) == FILE_ERROR);
+    char *nothing = path_of("nothing.txt");
+    CHECK(is_missing(nothing));
+    free(nothing);
+    /* Reading what a link leads to is fine, but not from something that never ends. */
+    check_file(link, "keep");
+    char *zero = path_of("zero.txt");
+    Buffer text = {0};
+    CHECK(symlink("/dev/zero", zero) == 0);
+    CHECK(file_read(zero, &text) == FILE_ERROR && text.size == 0);
+    buffer_free(&text);
+    free(zero);
     check_file(target, "keep");
     check_file(from, "chat");
     free(target);

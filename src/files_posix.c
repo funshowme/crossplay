@@ -11,9 +11,15 @@
 
 FileResult file_read(const char *path, Buffer *text)
 {
-    int file = open(path, O_RDONLY | O_CLOEXEC);
+    /* Something like /dev/zero never ends, and a pipe may never have a writer. */
+    int file = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
     if (file < 0) {
         return errno == ENOENT || errno == ENOTDIR ? FILE_MISSING : FILE_ERROR;
+    }
+    struct stat info;
+    if (fstat(file, &info) != 0 || !S_ISREG(info.st_mode)) {
+        close(file);
+        return FILE_ERROR;
     }
     char bytes[4096];
     ssize_t count;
@@ -53,7 +59,7 @@ static bool put(int file, const char *data, size_t size)
 
 bool file_write(const char *path, const char *data, size_t size)
 {
-    return put(open_new(path, O_TRUNC), data, size);
+    return put(open_new(path, O_TRUNC | O_NOFOLLOW), data, size);
 }
 
 bool file_append(const char *path, const char *data, size_t size)
@@ -90,6 +96,12 @@ void file_remove(const char *path)
     unlink(path);
 }
 
+bool file_is_link(const char *path)
+{
+    struct stat info;
+    return lstat(path, &info) == 0 && S_ISLNK(info.st_mode);
+}
+
 bool folder_create(const char *path)
 {
     struct stat info;
@@ -105,7 +117,7 @@ char *folder_resolve(const char *path)
 
 FileResult file_lock(const char *path, FileLock *lock)
 {
-    int file = open(path, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+    int file = open_new(path, O_NOFOLLOW);
     if (file < 0) {
         return FILE_ERROR;
     }

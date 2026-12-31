@@ -122,6 +122,13 @@ void file_remove(const char *path)
     free(wide);
 }
 
+bool file_is_link(const char *path)
+{
+    /* Files in a cloud folder look almost like links here, so do not guess. */
+    (void)path;
+    return false;
+}
+
 bool folder_create(const char *path)
 {
     wchar_t *wide = win_to_wide(path);

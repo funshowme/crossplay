@@ -98,7 +98,7 @@ bool chat_open(Chat *chat, const char *folder)
     *chat = (Chat){.folder = copy_text(folder), .saved = true};
     Buffer text = {0};
     char *path = path_of(chat, "chat.jsonl");
-    FileResult result = file_read(path, &text);
+    FileResult result = file_is_link(path) ? FILE_ERROR : file_read(path, &text);
     for (char *line = text.data; line != NULL && *line != '\0';) {
         char *end = line + strcspn(line, "\n");
         bool whole = *end == '\n';

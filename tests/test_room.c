@@ -8,6 +8,7 @@
 #include <time.h>
 #ifndef _WIN32
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 static char *work;          /* a folder that is empty when the tests start */
@@ -398,6 +399,30 @@ static void test_problems(void)
     end();
 }
 
+#ifndef _WIN32
+/* The chat of a downloaded project could be a link to a file of the human. */
+static void test_linked_chat(void)
+{
+    begin("linked", "me = Sam\n[甲]\nai = claude\n");
+    end();
+    write_text("mine.txt", "no line break");
+    char *path = path_of(".crossplay/chat.jsonl");
+    CHECK(symlink("../mine.txt", path) == 0);
+    Room other;
+    Team team;
+    Buffer problem = {0};
+    read_team(&team);
+    CHECK(!room_open(&other, folder, &team, &problem));
+    CHECK_TEXT(buffer_string(&problem), "讀不到 .crossplay/chat.jsonl。");
+    Buffer text = read_text("mine.txt");
+    CHECK_TEXT(text.data, "no line break");
+    buffer_free(&text);
+    buffer_free(&problem);
+    team_free(&team);
+    free(path);
+}
+#endif
+
 /* Who only works and says nothing is asked once what came out of it. */
 static void test_silent(void)
 {
@@ -674,6 +699,9 @@ int main(int argc, char **argv)
     test_limit();
     test_backup();
     test_problems();
+#ifndef _WIN32
+    test_linked_chat();
+#endif
     test_silent();
     test_missing();
     test_grok(argv[1]);
