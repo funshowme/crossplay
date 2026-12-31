@@ -75,20 +75,42 @@ bool file_append(const char *path, const char *data, size_t size)
     return put(open_file(path, FILE_APPEND_DATA, FILE_SHARE_READ, OPEN_ALWAYS, TRIES), data, size);
 }
 
-bool file_move(const char *from, const char *to)
+/* Says why something new could not get its name. */
+static FileResult last_result(void)
+{
+    DWORD error = GetLastError();
+    return error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS ? FILE_EXISTS : FILE_ERROR;
+}
+
+FileResult file_create(const char *path, const char *data, size_t size)
+{
+    HANDLE file = open_file(path, GENERIC_WRITE, 0, CREATE_NEW, TRIES);
+    if (file == INVALID_HANDLE_VALUE) {
+        return last_result();
+    }
+    if (!put(file, data, size)) {
+        file_remove(path);
+        return FILE_ERROR;
+    }
+    return FILE_OK;
+}
+
+FileResult file_move(const char *from, const char *to)
 {
     wchar_t *source = win_to_wide(from);
     wchar_t *target = win_to_wide(to);
     int tries = TRIES;
-    bool ok = false;
+    FileResult result = FILE_ERROR;
     if (source != NULL && target != NULL) {
+        bool ok;
         do {
             ok = MoveFileW(source, target);
         } while (!ok && try_again(&tries));
+        result = ok ? FILE_OK : last_result();
     }
     free(source);
     free(target);
-    return ok;
+    return result;
 }
 
 void file_remove(const char *path)

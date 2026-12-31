@@ -5,6 +5,7 @@
 #include "room.h"
 
 #include <stdlib.h>
+#include <time.h>
 
 static char *work;          /* a folder that is empty when the tests start */
 static char *folder;        /* the project of the current test */
@@ -461,6 +462,50 @@ static void test_grok(const char *mock)
     end();
 }
 
+/* How many archives of the last few seconds have this text. Their names have the time in them. */
+static int count_archives(time_t from, const char *text)
+{
+    int count = 0;
+    for (time_t now = from; now <= time(NULL); now++) {
+        char start[64];
+        strftime(start, sizeof(start), "chat-%Y%m%d-%H%M%S", localtime(&now));
+        for (int i = 1; i <= 9; i++) {
+            char name[128];
+            char number[16] = "";
+            if (i > 1) {
+                snprintf(number, sizeof(number), "-%d", i);
+            }
+            snprintf(name, sizeof(name), ".crossplay/old/%s%s.jsonl", start, number);
+            count += contains(name, text);
+        }
+    }
+    return count;
+}
+
+/* Several new conversations in the same second must not replace each other. */
+static void test_archive(void)
+{
+    begin("archive", "me = Sam\n[甲]\nai = claude\n");
+    time_t start = time(NULL);
+    static const char *const words[] = {"第一次", "第二次", "第三次", "第四次"};
+    for (size_t i = 0; i < 4; i++) {
+        chat_add(&room.chat, (Message){.name = copy_text("Sam"), .text = copy_text(words[i])});
+        CHECK(room_restart(&room));
+        CHECK(room.chat.count == 0);
+    }
+    for (size_t i = 0; i < 4; i++) {
+        CHECK(count_archives(start, words[i]) == 1);
+    }
+    /* Without the file there is nothing to put away, and the chat stays. */
+    say("嗨");
+    char *path = path_of(".crossplay/chat.jsonl");
+    file_remove(path);
+    free(path);
+    CHECK(!room_restart(&room));
+    CHECK(room.chat.count == 2);
+    end();
+}
+
 /* A character that the human makes while the others are already talking. */
 static void test_join(void)
 {
@@ -562,6 +607,7 @@ int main(int argc, char **argv)
     test_silent();
     test_missing();
     test_grok(argv[1]);
+    test_archive();
     test_join();
     test_custom(argv[1]);
     test_timeout();

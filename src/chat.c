@@ -193,7 +193,14 @@ bool chat_restart(Chat *chat)
     char *from = path_of(chat, "chat.jsonl");
     Buffer to = {0};
     buffer_format(&to, "%s/chat-%s.jsonl", old, now);
-    bool ok = folder_create(old) && file_move(from, to.data);
+    FileResult result = folder_create(old) ? file_move(from, to.data) : FILE_ERROR;
+    /* An older conversation from the same second keeps its name. */
+    for (unsigned number = 2; result == FILE_EXISTS; number++) {
+        buffer_clear(&to);
+        buffer_format(&to, "%s/chat-%s-%u.jsonl", old, now, number);
+        result = file_move(from, to.data);
+    }
+    bool ok = result == FILE_OK;
     if (ok) {
         forget(chat);
     }
