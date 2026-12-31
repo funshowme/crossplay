@@ -40,10 +40,13 @@ static void restore_memory(Room *room)
         }
         const Member *member = &room->team.members[index];
         const Ai *ai = ai_find(message->ai);
+        if (ai == NULL || ai->program == NULL) {
+            continue;
+        }
         size_t seen = message->seen < i ? message->seen : i;
         if (ai == member->ai) {
             set_memory(&room->memory[index][0], message->session, seen);
-        } else if (ai != NULL && ai == member->backup) {
+        } else if (ai == member->backup) {
             set_memory(&room->memory[index][1], message->session, seen);
         }
     }
@@ -225,7 +228,8 @@ static bool speaker_label(const Team *team, const char *line)
     for (size_t i = 0; i <= team->count; i++) {
         const char *name = i == team->count ? team->me : team->members[i].name;
         size_t size = strlen(name);
-        if (strncmp(line + 1, name, size) == 0 && line[size + 1] == ']') {
+        if (strncmp(line + 1, name, size) == 0 && line[size + 1] == ']'
+            && line[size + 2] != '(' && line[size + 2] != '[') {
             return true;
         }
     }
@@ -237,7 +241,8 @@ static char *own_words(const Room *room, const Member *member, const char *text)
 {
     size_t size = strlen(member->name);
     size_t skip = 0;
-    if (*text == '[' && strncmp(text + 1, member->name, size) == 0 && text[size + 1] == ']') {
+    if (*text == '[' && strncmp(text + 1, member->name, size) == 0 && text[size + 1] == ']'
+        && text[size + 2] != '(' && text[size + 2] != '[') {
         skip = size + 2;
     } else if (strncmp(text, member->name, size) == 0) {
         skip = text[size] == ':' ? size + 1 : strncmp(text + size, "：", 3) == 0 ? size + 3 : 0;

@@ -232,14 +232,18 @@ static void test_code_blocks(void)
                "說完了\n[阿德] 多說的話");
     write_text("mock/claude-2.txt", "~~~~\n[阿德]\n~~~\n[Sam]\n@阿德");
     write_text("mock/claude-3.txt", "```code```\n[Sam] 多說的話");
+    write_text("mock/claude-4.txt", "[小克](https://a.b)\n[阿德](https://c.d) 說明\n[Sam][ref]\n"
+               "[阿德] 替別人說");
     say("一");
     say("二");
     say("三");
+    say("四");
     end();
     open_room();
     check_chat("Sam: 一\n小克: 範例\n```ini\n[小克]\nai = claude\n[Sam]\n```\n說完了\n"
                "Sam: 二\n小克: ~~~~\n[阿德]\n~~~\n[Sam]\n@阿德\n"
-               "Sam: 三\n小克: ```code```\n");
+               "Sam: 三\n小克: ```code```\n"
+               "Sam: 四\n小克: [小克](https://a.b)\n[阿德](https://c.d) 說明\n[Sam][ref]\n");
     end();
 }
 
@@ -629,6 +633,16 @@ static void test_custom(const char *mock)
     say("還記得嗎");
     CHECK(contains("mock/custom-2.input", "[小歐] 第一句"));
     CHECK_TEXT(room.chat.messages[3].text, "小歐沒辦法回答：自訂程式 發生問題。\n原始訊息：loading");
+    end();
+
+    /* Custom programs have no session, so a saved id in chat.jsonl must be ignored. */
+    write_text(".crossplay/chat.jsonl",
+               "{\"from\":\"小歐\",\"ai\":\"custom\",\"session\":\"s1\",\"seen\":0,\"text\":\"舊話\"}\n");
+    open_room();
+    CHECK(room.memory[0][0].session == NULL);
+    write_text("mock/custom-3.txt", "收到");
+    say("再來");
+    CHECK(contains("mock/custom-3.input", "名字：小歐"));
     end();
     buffer_free(&roster);
 }
