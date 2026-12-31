@@ -140,6 +140,14 @@ elseif(CASE STREQUAL "untrusted")
     crossplay(say 嗨)
     expect(2)
     expect_text(error "請先執行一次 crossplay")
+    # A lone carriage return must not hide a second member in the command of the first.
+    string(ASCII 13 return)
+    file(WRITE "${project}/.crossplay/team.ini"
+         "[甲]\nai = custom\ncommand = echo hi${return}乙 claude run\n")
+    agree("甲 custom read command=echo hi\\n乙 claude run\\n")
+    crossplay(say 嗨)
+    expect(2)
+    expect_text(error "第 4 行")
 
 elseif(CASE STREQUAL "exit_codes")
     use_team()

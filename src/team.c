@@ -203,8 +203,12 @@ bool team_parse(Team *team, const char *text, Buffer *problem)
     unsigned section_line = 0;
     bool can_was_set = false;
     while (wrong == NULL && *text != '\0') {
-        size_t length = strcspn(text, "\n");
-        const char *next = text + length + (text[length] == '\n');
+        /* A lone carriage return ends a line too. Inside of a value it would become a line
+           break, and one command could pass for several members when the human agrees. */
+        size_t length = strcspn(text, "\r\n");
+        const char *next = text + length;
+        next += *next == '\r';
+        next += *next == '\n';
         line_number++;
         Buffer clean = {0};
         text_clean(&clean, text, length);
