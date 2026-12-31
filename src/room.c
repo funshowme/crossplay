@@ -34,8 +34,7 @@ static void restore_memory(Room *room)
 {
     for (size_t i = 0; i < room->chat.count; i++) {
         const Message *message = &room->chat.messages[i];
-        int index = message->ai == NULL || message->session == NULL ? -1
-            : room_find(room, message->name);
+        int index = message->ai == NULL ? -1 : room_find(room, message->name);
         if (index < 0) {
             continue;
         }

@@ -97,18 +97,26 @@ static void custom_prepare(Launch *launch, const Ask *ask)
     buffer_text(&launch->input, ask->prompt);
 }
 
-void reply_session(Reply *reply, Json id)
+char *ai_session(Json id)
 {
     char *text = json_string(id);
     /* The id comes back as an argument later, so it must not look like an option. */
     const char letters[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-";
     if (text != NULL && *text != '\0' && *text != '-' && strlen(text) <= 128
         && text[strspn(text, letters)] == '\0') {
-        free(reply->session);
-        reply->session = text;
-        return;
+        return text;
     }
     free(text);
+    return NULL;
+}
+
+void reply_session(Reply *reply, Json id)
+{
+    char *session = ai_session(id);
+    if (session != NULL) {
+        free(reply->session);
+        reply->session = session;
+    }
 }
 
 /* Links to local files only work inside the app of that AI. Keep the name alone. */

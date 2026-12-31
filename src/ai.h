@@ -71,6 +71,8 @@ extern const Ai ais[AI_COUNT];
 /* Returns NULL for an unknown word. */
 const Ai *ai_find(const char *id);
 bool ai_installed(const Ai *ai);
+/* Returns a session id safe to pass as an argument, or NULL. The caller frees it. */
+char *ai_session(Json id);
 
 void launch_ask(Launch *launch, const Ai *ai, const Ask *ask);
 void launch_add(Launch *launch, const char *argument);

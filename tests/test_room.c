@@ -161,6 +161,31 @@ static void test_chain(void)
     end();
 }
 
+static void test_saved_sessions(void)
+{
+    begin("sessions", "me = Sam\n[Ann]\nai = claude\nbackup = agy\n"
+          "[Bob]\nai = codex\n[Cat]\nai = opencode\n[Dan]\nai = grok\n");
+    end();
+    write_text(".crossplay/chat.jsonl",
+               "{\"from\":\"Ann\",\"ai\":\"claude\",\"session\":\"old\",\"text\":\"a\"}\n"
+               "{\"from\":\"Ann\",\"ai\":\"agy\",\"session\":\"backup_1-x\",\"text\":\"b\"}\n"
+               "{\"from\":\"Ann\",\"ai\":\"claude\",\"session\":\"--bad\",\"text\":\"c\"}\n"
+               "{\"from\":\"Bob\",\"ai\":\"codex\",\"session\":\"old\",\"text\":\"d\"}\n"
+               "{\"from\":\"Bob\",\"ai\":\"codex\",\"text\":\"e\"}\n"
+               "{\"from\":\"Cat\",\"ai\":\"opencode\",\"session\":\"a b\",\"text\":\"f\"}\n"
+               "{\"from\":\"Dan\",\"ai\":\"grok\",\"session\":\"\",\"text\":\"g\"}\n");
+    open_room();
+    CHECK(room.chat.messages[2].session == NULL);
+    CHECK_TEXT(room.memory[0][1].session, "backup_1-x");
+    for (size_t i = 0; i < room.team.count; i++) {
+        CHECK(room.memory[i][0].session == NULL);
+    }
+    say("@Ann 嗨");
+    CHECK(!contains("mock/claude-1.args", "--resume"));
+    CHECK(contains("mock/claude-1.input", "[Ann] c"));
+    end();
+}
+
 static void test_order(void)
 {
     begin("order", team_of_three);
@@ -470,6 +495,7 @@ int main(int argc, char **argv)
     folder_create(path.data);
     work = path.data;
     test_chain();
+    test_saved_sessions();
     test_order();
     test_listener();
     test_limit();

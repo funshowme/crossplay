@@ -1,4 +1,5 @@
 #include "chat.h"
+#include "ai.h"
 #include "files.h"
 #include "json.h"
 #include "text.h"
@@ -62,7 +63,7 @@ static void read_line(Chat *chat, const char *line)
         .text = clean_string(json_member(json, "text")),
         .about = clean_string(json_member(json, "about")),
         .ai = json_string(json_member(json, "ai")),
-        .session = json_string(json_member(json, "session")),
+        .session = ai_session(json_member(json, "session")),
         .seen = json_number(json_member(json, "seen"))
     };
     read_list(&message.changed, json_member(json, "changed"));
