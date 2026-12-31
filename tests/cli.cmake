@@ -128,6 +128,18 @@ elseif(CASE STREQUAL "untrusted")
     expect(2)
     expect_text(error "請先執行一次 crossplay")
     expect_no_file("${mock}/claude-2.args")
+    # A backup must not look like the first word of a command.
+    file(WRITE "${project}/.crossplay/team.ini"
+         "[甲]\nai = custom\nbackup = claude\ncommand = crossplay-no-such-program\n")
+    agree("甲 custom read claude command=crossplay-no-such-program\\n")
+    crossplay(say 嗨)
+    expect(0)
+    expect_text(output "代打")
+    file(WRITE "${project}/.crossplay/team.ini"
+         "[甲]\nai = custom\ncommand = claude crossplay-no-such-program\n")
+    crossplay(say 嗨)
+    expect(2)
+    expect_text(error "請先執行一次 crossplay")
 
 elseif(CASE STREQUAL "exit_codes")
     use_team()

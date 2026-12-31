@@ -22,7 +22,8 @@ static char *list_rights(const Team *team)
             buffer_format(&rights, " %s", member->backup->id);
         }
         if (member->command != NULL) {
-            buffer_format(&rights, " %s", member->command);
+            /* Marked, so that a backup cannot pass for the first word of a command. */
+            buffer_format(&rights, " command=%s", member->command);
         }
         buffer_text(&rights, "\n");
     }
