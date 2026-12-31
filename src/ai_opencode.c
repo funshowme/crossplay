@@ -8,18 +8,18 @@ void opencode_prepare(Launch *launch, const Ask *ask)
        Names with "_" are the tools of MCP servers and "external_directory", which stands for
        everything outside of the project. */
     static const char *const rules[] = {
-        [CAN_READ] = "{\"permissions\":["
+        [CAN_READ] = ("{\"permissions\":["
             "{\"action\":\"edit\",\"resource\":\"*\",\"effect\":\"deny\"},"
             "{\"action\":\"shell\",\"resource\":\"*\",\"effect\":\"deny\"},"
             "{\"action\":\"execute\",\"resource\":\"*\",\"effect\":\"deny\"},"
             "{\"action\":\"subagent\",\"resource\":\"*\",\"effect\":\"deny\"},"
-            "{\"action\":\"*_*\",\"resource\":\"*\",\"effect\":\"deny\"}]}",
-        [CAN_EDIT] = "{\"permissions\":["
+            "{\"action\":\"*_*\",\"resource\":\"*\",\"effect\":\"deny\"}]}"),
+        [CAN_EDIT] = ("{\"permissions\":["
             "{\"action\":\"shell\",\"resource\":\"*\",\"effect\":\"deny\"},"
             "{\"action\":\"execute\",\"resource\":\"*\",\"effect\":\"deny\"},"
-            "{\"action\":\"*_*\",\"resource\":\"*\",\"effect\":\"deny\"}]}",
-        [CAN_RUN] = "{\"permissions\":["
-            "{\"action\":\"*_*\",\"resource\":\"*\",\"effect\":\"deny\"}]}"
+            "{\"action\":\"*_*\",\"resource\":\"*\",\"effect\":\"deny\"}]}"),
+        [CAN_RUN] = ("{\"permissions\":["
+            "{\"action\":\"*_*\",\"resource\":\"*\",\"effect\":\"deny\"}]}")
     };
     launch->variable = "OPENCODE_CONFIG_CONTENT";
     launch->value = rules[ask->can];
