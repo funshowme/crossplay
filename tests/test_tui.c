@@ -56,9 +56,11 @@ bool terminal_colors(int stream)
     return false;
 }
 
+static int columns = 100;
+
 void terminal_size(int *width, int *height)
 {
-    *width = 100;
+    *width = columns;
     *height = 30;
 }
 
@@ -569,6 +571,38 @@ static void test_unknown_command(void)
     CHECK(play(steps) == 0);
 }
 
+/* A line that is too long would break into two, and then drawing it again leaves a mess. */
+static void test_long_status(void)
+{
+    begin("long", "claude");
+    use_roster("me = Sam\n[產品經理甲乙]\nai = claude\n[後端工程師甲]\nai = claude\n"
+               "[前端工程師甲]\nai = claude\n[測試工程師甲]\nai = claude\n"
+               "[視覺設計師甲]\nai = claude\n[維運工程師甲]\nai = claude\n");
+    home_allow(folder, "產品經理甲乙 claude read\n後端工程師甲 claude read\n"
+               "前端工程師甲 claude read\n測試工程師甲 claude read\n"
+               "視覺設計師甲 claude read\n維運工程師甲 claude read\n");
+    write_text("mock/claude.txt", "!hang\n嗨");
+    static const Step steps[] = {
+        {"傳給 ", "@大家 你好" ENTER, NULL},
+        {"● 產品經理甲乙 ", ESCAPE, NULL},
+        {"停下來。", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    char *chat = path_of(".crossplay/chat.jsonl");
+    static const int widths[] = {100, 80, 40, 30, 20};
+    for (size_t i = 0; i < 5; i++) {
+        columns = widths[i];
+        CHECK(play(steps) == 0);
+        CHECK(shown("接下來：") == (columns >= 80));
+        for (const char *p = buffer_string(&output); (p = strstr(p, "● ")) != NULL; p++) {
+            CHECK(text_width(p, strcspn(p, "\r")) < columns);
+        }
+        file_remove(chat);
+    }
+    free(chat);
+    columns = 100;
+}
+
 /* test_tui MOCK FOLDER */
 int main(int argc, char **argv)
 {
@@ -592,6 +626,7 @@ int main(int argc, char **argv)
     test_not_saved();
     test_too_big();
     test_unknown_command();
+    test_long_status();
     buffer_free(&output);
     free(folder);
     free(work);

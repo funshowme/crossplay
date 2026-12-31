@@ -14,6 +14,7 @@
 enum {
     OLD_MESSAGES = 6,       /* shown again when a conversation continues */
     INPUT_ROWS = 8,
+    STATUS_WIDTH = 16,      /* at least this much for what somebody is doing */
     SETTLE_MS = 200,        /* a window that is being resized has to stay still this long */
     CONFIRM_MS = 3000,      /* time for the second Ctrl+C */
     BELL_MS = 20000         /* ring when the human had to wait longer than this */
@@ -128,24 +129,40 @@ static void add_status(Buffer *out, const Tui *tui)
 {
     const Room *room = tui->room;
     const char *name = room->team.members[room->speaker].name;
+    /* The line must not break into two. What is less important gets the space that is left. */
+    Buffer who = {0};
     Buffer end = {0};
+    int left = tui->width - 1 - text_width("●  ", strlen("●  "));
+    text_fit(&who, name, left < 1 ? 1 : left);
+    left -= text_width(who.data, who.size);
     buffer_text(&end, " · ");
     add_duration(&end, process_now_ms() - room->turn.started);
-    if (room->waiting != 0) {
-        buffer_text(&end, " · ");
-        add_waiting(&end, room);
+    if (left - text_width(end.data, end.size) < STATUS_WIDTH) {
+        buffer_clear(&end);
     }
-    int left = tui->width - 1 - text_width("●  ", strlen("●  "))
-        - text_width(name, strlen(name)) - text_width(end.data, end.size);
+    left -= text_width(buffer_string(&end), end.size);
+    int dot = text_width(" · ", strlen(" · "));
+    if (room->waiting != 0 && left - dot >= STATUS_WIDTH * 2) {
+        Buffer waiting = {0};
+        size_t before = end.size;
+        add_waiting(&waiting, room);
+        buffer_text(&end, " · ");
+        text_fit(&end, waiting.data, left - dot - STATUS_WIDTH);
+        left -= text_width(end.data + before, end.size - before);
+        buffer_free(&waiting);
+    }
     view_color(out, (size_t)room->speaker, tui->color);
-    buffer_format(out, "● %s", name);
+    buffer_format(out, "● %s", who.data);
     buffer_text(out, tui->color ? view_plain : "");
-    buffer_text(out, " ");
-    const Buffer *status = &room->turn.reply.status;
-    text_fit(out, status->size == 0 ? "正在想…" : status->data, left < 8 ? 8 : left);
+    if (left > 0) {
+        const Buffer *status = &room->turn.reply.status;
+        buffer_text(out, " ");
+        text_fit(out, status->size == 0 ? "正在想…" : status->data, left);
+    }
     buffer_text(out, tui->color ? view_dim : "");
-    buffer_text(out, end.data);
+    buffer_text(out, buffer_string(&end));
     buffer_text(out, tui->color ? view_plain : "");
+    buffer_free(&who);
     buffer_free(&end);
 }
 
