@@ -524,6 +524,22 @@ static void test_too_big(void)
 #endif
 }
 
+/* Only a space may come between "/add" and a name. */
+static void test_unknown_command(void)
+{
+    begin("unknown", "claude");
+    use_roster("me = Sam\n[小艾]\nai = claude\n");
+    home_allow(folder, "小艾 claude read\n");
+    static const Step steps[] = {
+        {"傳給 小艾", "/address" ENTER, NULL},
+        {"沒有這個指令", "/add 小吉" ENTER, NULL},
+        {"› 小吉", ESCAPE, NULL},
+        {"── 取消了，沒有加角色 ──", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(steps) == 0);
+}
+
 /* test_tui MOCK FOLDER */
 int main(int argc, char **argv)
 {
@@ -545,6 +561,7 @@ int main(int argc, char **argv)
     test_full();
     test_nobody();
     test_too_big();
+    test_unknown_command();
     buffer_free(&output);
     free(folder);
     free(work);

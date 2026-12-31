@@ -506,7 +506,7 @@ static void run_command(Tui *tui, const char *command)
                     "想改設定，請編輯 .crossplay/team.ini，再重新執行 crossplay。\n\n");
         draw(tui, text.data);
         buffer_free(&text);
-    } else if (strncmp(command, "/add", 4) == 0) {
+    } else if (strcmp(command, "/add") == 0 || strncmp(command, "/add ", 5) == 0) {
         start_create(tui);
         if (tui->creating) {
             set_editor(tui, command + 4 + strspn(command + 4, " "));
