@@ -141,7 +141,7 @@ static void add_without_file_links(Buffer *out, const char *text)
     buffer_text(out, p);
 }
 
-void reply_text(Reply *reply, Json value)
+static void put_text(Reply *reply, Json value, bool replace)
 {
     char *text = json_string(value);
     if (text == NULL) {
@@ -152,11 +152,25 @@ void reply_text(Reply *reply, Json value)
     size_t length = clean.size;
     const char *trimmed = text_trim(buffer_string(&clean), &length);
     char *body = copy_bytes(trimmed, length);
-    buffer_clear(&reply->text);
+    if (replace) {
+        buffer_clear(&reply->text);
+    } else if (reply->text.size != 0 && length != 0) {
+        buffer_text(&reply->text, "\n");
+    }
     add_without_file_links(&reply->text, body);
     free(body);
     free(text);
     buffer_free(&clean);
+}
+
+void reply_text(Reply *reply, Json value)
+{
+    put_text(reply, value, true);
+}
+
+void reply_add_text(Reply *reply, Json value)
+{
+    put_text(reply, value, false);
 }
 
 static void set_status(Reply *reply, const char *action, const char *target)
@@ -299,7 +313,10 @@ void reply_tool(Reply *reply, Json name, Json input, ToolState state)
     }
     if (tool == NULL || i == count) {
         if (tool != NULL && state == TOOL_STARTED) {
-            set_status(reply, "正在使用工具", tool);
+            Buffer clean = {0};
+            text_clean(&clean, tool, strlen(tool));
+            set_status(reply, "正在使用工具", buffer_string(&clean));
+            buffer_free(&clean);
         }
         free(tool);
         return;

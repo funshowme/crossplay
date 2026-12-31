@@ -175,9 +175,23 @@ static void test_details(void)
         "{\"type\":\"step_finish\",\"part\":{\"reason\":\"tool-calls\"}}\n"
         "{\"type\":\"step_start\"}\n"
         "{\"type\":\"text\",\"part\":{\"text\":\"第一段\"}}\n"
-        "{\"type\":\"text\",\"part\":{\"text\":\"第二段\"}}\n"
+        "{\"type\":\"text\",\"part\":{\"text\":\"\\u001b[31m第二段\\u001b[0m [a.c](file:///a.c)\\u202e\"}}\n"
         "{\"type\":\"step_finish\",\"part\":{\"reason\":\"stop\"}}");
-    CHECK_TEXT(buffer_string(&reply.text), "第一段\n第二段");
+    CHECK_TEXT(buffer_string(&reply.text), "第一段\n第二段 a.c");
+    reply_free(&reply);
+
+    /* Text without a preceding step_start is still cleaned and has no leading blank line. */
+    reply = read_events("opencode",
+        "{\"type\":\"text\",\"part\":{\"text\":\"  \\u001b[31m直接回答\\u001b[0m  \"}}\n"
+        "{\"type\":\"step_finish\",\"part\":{\"reason\":\"stop\"}}");
+    CHECK_TEXT(buffer_string(&reply.text), "直接回答");
+    reply_free(&reply);
+
+    /* Unknown tool names are cleaned before they are shown as the status. */
+    reply = read_events("claude",
+        "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"1\","
+        "\"name\":\"\\u001b[31mmagic\\u001b[0m\\u202e\",\"input\":{}}]}}");
+    CHECK_TEXT(buffer_string(&reply.status), "正在使用工具 magic");
     reply_free(&reply);
 }
 

@@ -1,7 +1,5 @@
 #include "ai.h"
 
-#include <stdlib.h>
-
 void opencode_prepare(Launch *launch, const Ask *ask)
 {
     /* The plan agent of OpenCode can still run commands. These rules take the tools away.
@@ -54,9 +52,7 @@ void opencode_event(Reply *reply, Json event)
             reply_text(reply, text);
             reply->new_step = false;
         } else {
-            char *more = json_string(text);
-            buffer_format(&reply->text, "\n%s", more == NULL ? "" : more);
-            free(more);
+            reply_add_text(reply, text);
         }
     } else if (json_is(type, "tool_use")) {
         Json state = json_member(part, "state");

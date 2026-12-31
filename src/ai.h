@@ -83,6 +83,7 @@ typedef enum { TOOL_STARTED, TOOL_DONE, TOOL_FAILED } ToolState;
 
 void reply_session(Reply *reply, Json id);
 void reply_text(Reply *reply, Json text);
+void reply_add_text(Reply *reply, Json text);
 /* A remark before the real answer. It is only shown as the current status. */
 void reply_remark(Reply *reply, Json text);
 void reply_tool(Reply *reply, Json name, Json input, ToolState state);
