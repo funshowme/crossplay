@@ -73,6 +73,16 @@ static void read_line(Chat *chat, const char *line)
         message_free(&message);
         return;
     }
+    if (message.name == NULL || *message.name == '\0') {
+        /* Keep the words as a notice, without a speaker or a conversation. */
+        free(message.name);
+        free(message.ai);
+        free(message.session);
+        message.name = NULL;
+        message.ai = NULL;
+        message.session = NULL;
+        message.seen = 0;
+    }
     keep(chat, message);
 }
 

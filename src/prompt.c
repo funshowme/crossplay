@@ -60,7 +60,7 @@ void prompt_message(Buffer *out, const Message *message)
 static bool said_by(const Message *message, const char *name, const Ai *ai)
 {
     return ai != NULL && message->ai != NULL && strcmp(message->ai, ai->id) == 0
-        && strcmp(message->name, name) == 0;
+        && message->name != NULL && strcmp(message->name, name) == 0;
 }
 
 /* Adds the newest messages that fit, but always the last one. */

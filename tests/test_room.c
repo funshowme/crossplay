@@ -186,6 +186,28 @@ static void test_saved_sessions(void)
     end();
 }
 
+static void test_notices(void)
+{
+    begin("notices", "me = Sam\n[Ann]\nai = claude\n");
+    end();
+    write_text(".crossplay/chat.jsonl",
+               "{\"from\":\"Ann\",\"ai\":\"claude\",\"session\":\"s1\",\"text\":\"hi\"}\n"
+               "{\"ai\":\"claude\",\"session\":\"s2\",\"text\":\"no name\"}\n"
+               "{\"from\":\"\",\"ai\":\"claude\",\"text\":\"empty\"}\n"
+               "{\"from\":null,\"text\":\"notice\",\"about\":\"Ann\"}\n");
+    open_room();
+    check_chat("Ann: hi\n*: no name\n*: empty\n*: notice\n");
+    for (size_t i = 1; i < room.chat.count; i++) {
+        const Message *message = &room.chat.messages[i];
+        CHECK(message->name == NULL && message->ai == NULL && message->session == NULL);
+    }
+    CHECK_TEXT(room.chat.messages[3].about, "Ann");
+    say("嗨");
+    CHECK(contains("mock/claude-1.args", "--resume\ns1\n"));
+    CHECK(contains("mock/claude-1.input", "（聊天室通知：no name）"));
+    end();
+}
+
 static void test_order(void)
 {
     begin("order", team_of_three);
@@ -496,6 +518,7 @@ int main(int argc, char **argv)
     work = path.data;
     test_chain();
     test_saved_sessions();
+    test_notices();
     test_order();
     test_listener();
     test_limit();
