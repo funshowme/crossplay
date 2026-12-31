@@ -45,7 +45,8 @@ bool process_start(Process *process, const char *folder, char *const args[],
     char *path = process_find(args[0]);
     /* A file never blocks us when the program does not read all of its input. */
     FILE *file = tmpfile();
-    if (path == NULL || file == NULL || fwrite(input, 1, size, file) != size || fseek(file, 0, SEEK_SET) != 0
+    if (path == NULL || file == NULL || fwrite(input, 1, size, file) != size
+        || fseek(file, 0, SEEK_SET) != 0
         || !open_pipe(pipes[0], O_NONBLOCK) || !open_pipe(pipes[1], O_NONBLOCK)
         || !open_pipe(pipes[2], 0)) {
         goto done;
