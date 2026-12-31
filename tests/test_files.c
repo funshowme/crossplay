@@ -60,6 +60,9 @@ static void test_move(void)
     CHECK(is_missing(from));
     check_file(to, "first");
     CHECK(file_write(from, "second", 6));
+    char *folder = path_of("folder");
+    CHECK(folder_create(folder) && file_move(from, folder) == FILE_EXISTS);
+    free(folder);
     CHECK(file_move(from, to) == FILE_EXISTS);
     check_file(from, "second");
     check_file(to, "first");
