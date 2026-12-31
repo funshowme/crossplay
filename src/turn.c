@@ -42,12 +42,33 @@ static void remove_input_file(Turn *turn)
     turn->input_file = NULL;
 }
 
+/* A path in team.ini such as ./bot starts at the project, where the program will run. */
+static void find_in_project(Launch *launch, const char *folder)
+{
+    const char *program = launch->count == 0 ? "" : launch->args[0];
+#ifdef _WIN32
+    bool relative = strpbrk(program, "/\\") != NULL && strchr("/\\", *program) == NULL
+        && program[1] != ':';
+#else
+    bool relative = strchr(program, '/') != NULL && *program != '/';
+#endif
+    if (relative) {
+        Buffer path = {0};
+        buffer_format(&path, "%s/%s", folder, program);
+        free(launch->args[0]);
+        launch->args[0] = path.data;
+    }
+}
+
 void turn_start(Turn *turn, const Ai *ai, const Ask *ask, const char *folder, uint64_t limit_ms)
 {
     *turn = (Turn){.ai = ai, .limit = limit_ms, .started = process_now_ms()};
     turn->reply.folder = folder;
     Launch launch;
     launch_ask(&launch, ai, ask);
+    if (ai->program == NULL) {
+        find_in_project(&launch, folder);
+    }
     char *path = launch.count == 0 ? NULL : process_find(launch.args[0]);
     if (path == NULL) {
         turn->reply.failure = FAIL_MISSING;

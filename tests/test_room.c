@@ -6,6 +6,9 @@
 
 #include <stdlib.h>
 #include <time.h>
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 static char *work;          /* a folder that is empty when the tests start */
 static char *folder;        /* the project of the current test */
@@ -605,6 +608,27 @@ static void test_custom(const char *mock)
     buffer_free(&roster);
 }
 
+/* A path in team.ini starts at the project, no matter where crossplay was started. */
+static void test_own_program(const char *mock)
+{
+    begin("own", "me = Sam\n[小歐]\nai = custom\ncommand = tools/bot.exe chat\n");
+    char *tools = path_of("tools");
+    char *program = path_of("tools/bot.exe");
+    Buffer bytes = {0};
+    CHECK(folder_create(tools));
+    CHECK(file_read(mock, &bytes) == FILE_OK && file_write(program, bytes.data, bytes.size));
+#ifndef _WIN32
+    CHECK(chmod(program, 0700) == 0);
+#endif
+    say("嗨");
+    CHECK_TEXT(room.chat.messages[1].text, "收到。");
+    CHECK(contains("mock/custom-1.args", "chat\n"));
+    buffer_free(&bytes);
+    free(program);
+    free(tools);
+    end();
+}
+
 static void test_timeout(void)
 {
     begin("timeout", team_of_three);
@@ -657,6 +681,7 @@ int main(int argc, char **argv)
     test_archive();
     test_join();
     test_custom(argv[1]);
+    test_own_program(argv[1]);
     test_timeout();
     free(folder);
     free(work);
