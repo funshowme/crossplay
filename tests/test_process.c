@@ -301,6 +301,14 @@ static void test_npm_program(const char *folder)
     CHECK(read_all(&process, &output, &problems, NULL) == 7);
     CHECK_TEXT(buffer_string(&output), "[100% \"sure\" & ok]here:");
     process_close(&process);
+
+    /* Some installers put quotes around a folder with spaces. */
+    buffer_clear(&list);
+    buffer_format(&list, "\"%s\\bin\\\";%s", folder, old);
+    process_setenv("PATH", list.data);
+    char *found = process_find("npm-tool");
+    CHECK(found != NULL && strstr(found, "npm-tool.cmd") != NULL);
+    free(found);
     process_setenv("PATH", old);
     free(old);
     buffer_free(&list);

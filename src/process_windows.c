@@ -126,6 +126,11 @@ static wchar_t *find_program(const wchar_t *name)
     for (wchar_t *folder = list; folder != NULL && *folder != L'\0' && found == NULL;) {
         size_t length = wcscspn(folder, L";");
         wchar_t *next = folder + length + (folder[length] == L';');
+        /* Some installers put quotes around a folder with spaces. */
+        if (length >= 2 && *folder == L'"' && folder[length - 1] == L'"') {
+            folder++;
+            length -= 2;
+        }
         while (length != 0 && (folder[length - 1] == L'\\' || folder[length - 1] == L'/')) {
             length--;
         }
