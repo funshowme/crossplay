@@ -32,10 +32,17 @@ static const char *mock;
 
 /* These replace the functions of terminal_windows.c and terminal_posix.c. */
 
+static void (*after_write)(void);   /* something that happens once, after the next output */
+
 void terminal_write(int stream, const char *text, size_t length)
 {
     (void)stream;
     buffer_add(&output, text, length);
+    if (after_write != NULL) {
+        void (*happen)(void) = after_write;
+        after_write = NULL;
+        happen();
+    }
 }
 
 bool terminal_interactive(void)
@@ -503,6 +510,28 @@ static void test_nobody(void)
     CHECK(!exists(".crossplay"));
 }
 
+/* Nothing can be added to a folder, no matter who runs the tests. */
+static void block_chat(void)
+{
+    char *path = path_of(".crossplay/chat.jsonl");
+    file_remove(path);
+    CHECK(folder_create(path));
+    free(path);
+}
+
+/* A script has to know when the answer was not saved. */
+static void test_not_saved(void)
+{
+    begin("not-saved", "claude");
+    use_roster("me = Sam\n[小艾]\nai = claude\n");
+    home_allow(folder, "小艾 claude read\n");
+    CHECK(command("say", "嗨") == 0);
+    CHECK(!shown("沒辦法寫進"));
+    after_write = block_chat;
+    CHECK(command("say", "再見") == EXIT_FAILED);
+    CHECK(shown("小艾：收到。") && shown("對話沒辦法寫進 .crossplay/chat.jsonl"));
+}
+
 static void test_too_big(void)
 {
     begin("Home", "claude");
@@ -560,6 +589,7 @@ int main(int argc, char **argv)
     test_busy();
     test_full();
     test_nobody();
+    test_not_saved();
     test_too_big();
     test_unknown_command();
     buffer_free(&output);

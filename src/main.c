@@ -16,7 +16,7 @@
 
 /* Exit codes, also described in the README. */
 enum {
-    EXIT_FAILED = 1,        /* somebody could not answer */
+    EXIT_FAILED = 1,        /* somebody could not answer, or it was not saved */
     EXIT_USAGE = 2,
     EXIT_PAUSED = 3,        /* max_turns was reached */
     EXIT_STOPPED = 130
@@ -122,7 +122,10 @@ static int say(Room *room, const char *text)
             print_message(room, printed++, view);
         }
     }
-    return stopped ? EXIT_STOPPED : room->failures != 0 ? EXIT_FAILED
+    if (!room->chat.saved) {
+        terminal_print(TO_ERROR, "對話沒辦法寫進 .crossplay/chat.jsonl，所以沒有存起來。\n");
+    }
+    return stopped ? EXIT_STOPPED : room->failures != 0 || !room->chat.saved ? EXIT_FAILED
         : room_paused(room) ? EXIT_PAUSED : 0;
 }
 
