@@ -431,7 +431,7 @@ static int pick(int limit)
 static void draw_something(Screen *s)
 {
     static const char *const words[] = {
-        "Hello!", "中文，測試。", "x😺y", "👍🏽", "A\xcc\x81" "b", "─╭│", "👩‍💻", " ",
+        "Hello!", "中文，測試。", "x😺y", "👍🏽", ("A\xcc\x81" "b"), "─╭│", "👩‍💻", " ",
         "字\xcc\x81", "🎲 😀 中文", "→…", "あいう", "a\n\tb", "\xcc\x81", "e\xcc\x88!"
     };
     Area part;

@@ -10,7 +10,8 @@
    again, and only the characters that became different are sent to the terminal. The first
    column and the first row are 0. */
 
-/* What a color is used for. The colors themselves are in screen.c. */
+/* What a color is used for. The colors themselves are in screen.c. The look of a text is one of
+   them, and the last two can be added to it. */
 enum {
     COLOR_BASE,         /* behind the chat */
     COLOR_SIDE,         /* behind the column on the left and everything that pops up */
@@ -25,10 +26,10 @@ enum {
     COLOR_BAD,
     COLOR_CODE,
     COLOR_MEMBER,       /* the first of eight, one for every member */
-    COLOR_COUNT = COLOR_MEMBER + 8
+    COLOR_COUNT = COLOR_MEMBER + 8,
+    LOOK_BOLD = 64,
+    LOOK_UNDER = 128
 };
-/* The look of a text is a color, and these can be added to it. */
-enum { LOOK_BOLD = 64, LOOK_UNDER = 128 };
 
 typedef struct {
     int x;

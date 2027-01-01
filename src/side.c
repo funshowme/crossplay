@@ -318,7 +318,7 @@ void side_draw_line(Screen *screen, Area area, const Room *room,
         screen_zone(screen, (Area){end - 1 - add_width, area.y, add_width, 1}, DO_ADD);
         end -= add_width + 2;
     }
-    int widths[MAX_MEMBERS];
+    int widths[MAX_MEMBERS] = {0};      /* nobody is in an empty team */
     Buffer names[MAX_MEMBERS] = {{0}};
     Buffer notes[MAX_MEMBERS] = {{0}};
     size_t last = 0;            /* the one who has to be visible */
