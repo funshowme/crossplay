@@ -158,6 +158,7 @@ void acp_free(Acp *acp)
     free(acp->effort);
     free(acp->folder);
     free(acp->session);
+    free(acp->message_id);
     for (size_t i = 0; i < acp->step_count; i++) {
         free(acp->steps[i].method);
         free(acp->steps[i].key);
@@ -614,6 +615,12 @@ static void update_status_from_text(Reply *reply)
     }
 }
 
+static void set_message_id(Acp *acp, const char *id)
+{
+    free(acp->message_id);
+    acp->message_id = id != NULL && *id != '\0' ? copy_text(id) : NULL;
+}
+
 static void handle_text_chunk(Acp *acp, Reply *reply, Json update)
 {
     Json content = json_member(update, "content");
@@ -631,7 +638,19 @@ static void handle_text_chunk(Acp *acp, Reply *reply, Json update)
         buffer_free(&clean);
         return;
     }
-    if (!acp->has_segment) {
+    char *msg_id = json_string(json_member(update, "messageId"));
+    bool same_msg = msg_id != NULL && *msg_id != '\0' && acp->message_id != NULL
+        && strcmp(msg_id, acp->message_id) == 0;
+    if (acp->has_segment || same_msg) {
+        acp->reset_text = false;
+        acp->has_segment = true;
+        buffer_clear(&acp->pending_text);
+        buffer_add(&reply->text, clean.data, clean.size);
+        if (msg_id != NULL && *msg_id != '\0') {
+            set_message_id(acp, msg_id);
+        }
+        update_status_from_text(reply);
+    } else {
         buffer_add(&acp->pending_text, clean.data, clean.size);
         size_t len = acp->pending_text.size;
         const char *start = text_trim(buffer_string(&acp->pending_text), &len);
@@ -644,13 +663,12 @@ static void handle_text_chunk(Acp *acp, Reply *reply, Json update)
             buffer_add(&reply->text, start,
                        (size_t)(acp->pending_text.data + acp->pending_text.size - start));
             buffer_clear(&acp->pending_text);
+            set_message_id(acp, msg_id);
             acp->has_segment = true;
             update_status_from_text(reply);
         }
-    } else {
-        buffer_add(&reply->text, clean.data, clean.size);
-        update_status_from_text(reply);
     }
+    free(msg_id);
     buffer_free(&clean);
 }
 
@@ -722,13 +740,15 @@ static void run_tool_report(Reply *reply, const AcpTool *tool, Json update, cons
 
 static void handle_tool_update(Acp *acp, Reply *reply, Json update, bool is_new)
 {
+    AcpTool *tool = record_tool(acp, update);
+    if (tool == NULL) {
+        return;
+    }
     if (is_new) {
-        finalize_text(reply);
         acp->reset_text = true;
         acp->has_segment = false;
         buffer_clear(&acp->pending_text);
     }
-    AcpTool *tool = record_tool(acp, update);
     Json status = json_member(update, "status");
     ToolState state;
     if (json_is(status, "completed")) {
@@ -742,23 +762,23 @@ static void handle_tool_update(Acp *acp, Reply *reply, Json update, bool is_new)
     } else {
         return;     /* metadata-only update or unknown status: keep current state */
     }
-    if (tool != NULL && tool->reported) {
+    if (tool->reported) {
         return;
     }
-    if (tool != NULL && tool->refused && state != TOOL_DONE) {
+    if (tool->refused && state != TOOL_DONE) {
         clear_tool_shown(tool, reply);
         if (state == TOOL_FAILED) {
             tool->reported = true;
         }
         return;
     }
-    if (tool != NULL && state != TOOL_STARTED) {
+    if (state != TOOL_STARTED) {
         tool->reported = true;
     }
-    const char *kind = tool != NULL && tool->kind != NULL ? tool->kind : "";
-    const char *target = tool != NULL && tool->target != NULL ? tool->target : "";
+    const char *kind = tool->kind != NULL ? tool->kind : "";
+    const char *target = tool->target != NULL ? tool->target : "";
     clear_tool_shown(tool, reply);
-    if (tool != NULL && state != TOOL_STARTED) {
+    if (state != TOOL_STARTED) {
         /* Its own lines are gone already. Another tool may show the same one and still run. */
         List others = reply->doing;
         reply->doing = (List){0};
@@ -773,10 +793,8 @@ static void handle_tool_update(Acp *acp, Reply *reply, Json update, bool is_new)
     if (!json_is(status, "in_progress")) {
         reply->acted = acted;       /* it only waits, maybe for a permission */
     }
-    if (tool != NULL && state == TOOL_STARTED) {
-        for (size_t i = before; i < reply->doing.count; i++) {
-            list_add(&tool->shown, reply->doing.items[i]);
-        }
+    for (size_t i = before; i < reply->doing.count; i++) {
+        list_add(&tool->shown, reply->doing.items[i]);
     }
 }
 
@@ -817,19 +835,26 @@ static Tokens read_usage(Json usage)
     return base;
 }
 
-static void handle_update(Acp *acp, Reply *reply, Json params)
+/* Whether params carries the exact string sessionId of the active prompt. */
+static bool same_session(const Acp *acp, Json params)
 {
-    if (acp->phase != ACP_PROMPT || acp->replaying) {
-        return;
+    if (acp->phase != ACP_PROMPT || acp->session == NULL) {
+        return false;
     }
     Json sid = json_member(params, "sessionId");
-    if (sid.begin != NULL && *sid.begin == '"' && acp->session != NULL) {
-        char *text = json_string(sid);
-        bool match = text != NULL && strcmp(text, acp->session) == 0;
-        free(text);
-        if (!match) {
-            return;
-        }
+    if (sid.begin == NULL || *sid.begin != '"') {
+        return false;
+    }
+    char *text = json_string(sid);
+    bool match = text != NULL && strcmp(text, acp->session) == 0;
+    free(text);
+    return match;
+}
+
+static void handle_update(Acp *acp, Reply *reply, Json params)
+{
+    if (!same_session(acp, params)) {
+        return;
     }
     Json update = json_member(params, "update");
     Json kind = json_member(update, "sessionUpdate");
@@ -875,9 +900,37 @@ static char *find_option(Json options, const char *kind)
     return NULL;
 }
 
+static void send_permission_outcome(Acp *acp, Json id, const char *chosen)
+{
+    buffer_text(&acp->out, "{\"jsonrpc\":\"2.0\",\"id\":");
+    buffer_add(&acp->out, id.begin, (size_t)(id.end - id.begin));
+    if (chosen != NULL) {
+        buffer_text(&acp->out, ",\"result\":{\"outcome\":{\"outcome\":\"selected\",");
+        add_member_string(&acp->out, "optionId", chosen, false);
+        buffer_text(&acp->out, "}}}\n");
+    } else {
+        buffer_text(&acp->out, ",\"result\":{\"outcome\":{\"outcome\":\"cancelled\"}}}\n");
+    }
+}
+
 static void handle_permission(Acp *acp, Reply *reply, Json id, Json params)
 {
+    if (!same_session(acp, params)) {
+        send_permission_outcome(acp, id, NULL);
+        return;
+    }
     Json tool_call = json_member(params, "toolCall");
+    if (acp->cancelled) {
+        char *tool_id = json_string(json_member(tool_call, "toolCallId"));
+        AcpTool *tool = find_tool(acp, tool_id, false);
+        free(tool_id);
+        if (tool != NULL) {
+            tool->refused = true;
+            clear_tool_shown(tool, reply);
+        }
+        send_permission_outcome(acp, id, NULL);
+        return;
+    }
     AcpTool *tool = record_tool(acp, tool_call);
     char *inline_kind = json_string(json_member(tool_call, "kind"));
     const char *kind = inline_kind != NULL && *inline_kind != '\0' ? inline_kind
@@ -911,21 +964,16 @@ static void handle_permission(Acp *acp, Reply *reply, Json id, Json params)
     bool harmless = is_read_kind(kind);
     free(inline_kind);
 
-    /* Before its answer begins, and after it has ended, nobody wants anything from the AI. */
-    bool answering = acp->phase == ACP_PROMPT && !acp->cancelled;
     Json options = json_member(params, "options");
     char *chosen = NULL;
     bool granted = false;
-    if (answering && allowed) {
+    if (allowed) {
         chosen = find_option(options, "allow_once");
         granted = chosen != NULL;
         reply->acted = reply->acted || (granted && !harmless);
     }
-    if (answering && chosen == NULL) {
+    if (chosen == NULL) {
         chosen = find_option(options, "reject_once");
-        if (chosen == NULL) {
-            chosen = find_option(options, "reject_always");
-        }
     }
     if (tool != NULL) {
         tool->refused = !granted;
@@ -933,16 +981,7 @@ static void handle_permission(Acp *acp, Reply *reply, Json id, Json params)
             clear_tool_shown(tool, reply);
         }
     }
-
-    buffer_text(&acp->out, "{\"jsonrpc\":\"2.0\",\"id\":");
-    buffer_add(&acp->out, id.begin, (size_t)(id.end - id.begin));
-    if (chosen != NULL) {
-        buffer_text(&acp->out, ",\"result\":{\"outcome\":{\"outcome\":\"selected\",");
-        add_member_string(&acp->out, "optionId", chosen, false);
-        buffer_text(&acp->out, "}}}\n");
-    } else {
-        buffer_text(&acp->out, ",\"result\":{\"outcome\":{\"outcome\":\"cancelled\"}}}\n");
-    }
+    send_permission_outcome(acp, id, chosen);
     free(chosen);
 }
 
@@ -1261,12 +1300,29 @@ static void send_next_step_or_prompt(Acp *acp, Reply *reply)
     end_message(acp);
 }
 
+/* ACP session ids are opaque strings. Reject empty, control characters, and overlong ids. */
+static bool valid_session_id(const char *id)
+{
+    if (id == NULL || *id == '\0' || strlen(id) > 256) {
+        return false;
+    }
+    for (const char *p = id; *p != '\0';) {
+        Glyph g = text_glyph(p);
+        if (g.code < 0x20 || (g.code >= 0x7f && g.code < 0xa0)) {
+            return false;
+        }
+        p += g.bytes;
+    }
+    return true;
+}
+
 static void report_session(Reply *reply, const char *session_id)
 {
-    Buffer encoded = {0};
-    json_add_string(&encoded, session_id);
-    reply_session(reply, json_parse(buffer_string(&encoded)));
-    buffer_free(&encoded);
+    if (!valid_session_id(session_id)) {
+        return;
+    }
+    free(reply->session);
+    reply->session = copy_text(session_id);
 }
 
 static void handle_init_result(Acp *acp, Reply *reply, Json result)
@@ -1308,14 +1364,12 @@ static void handle_init_result(Acp *acp, Reply *reply, Json result)
                        "This AI cannot continue an earlier conversation"));
             return;
         }
-        acp->replaying = true;
         next_request(acp, acp->can_resume ? "session/resume" : "session/load");
         add_member_string(&acp->out, "sessionId", acp->want_session, false);
         add_member_string(&acp->out, "cwd", acp->folder, true);
         buffer_text(&acp->out, ",\"mcpServers\":[]");
         end_message(acp);
     } else {
-        acp->replaying = false;
         next_request(acp, "session/new");
         add_member_string(&acp->out, "cwd", acp->folder, false);
         buffer_text(&acp->out, ",\"mcpServers\":[]");
@@ -1325,7 +1379,6 @@ static void handle_init_result(Acp *acp, Reply *reply, Json result)
 
 static void handle_session_result(Acp *acp, Reply *reply, Json result)
 {
-    acp->replaying = false;
     char *sid = json_string(json_member(result, "sessionId"));
     if ((sid == NULL || *sid == '\0') && acp->want_session != NULL) {
         free(sid);
@@ -1370,12 +1423,17 @@ static void handle_prompt_result(Acp *acp, Reply *reply, Json result)
     acp->phase = ACP_DONE;
     acp->waiting_id = 0;
 
-    Json stop = json_member(result, "stopReason");
-    if (json_is(stop, "end_turn")) {
-        reply->finished = true;
+    char *reason = json_string(json_member(result, "stopReason"));
+    if (reason == NULL || *reason == '\0') {
+        free(reason);
+        fail_acp(acp, reply, FAIL_OTHER,
+                 T("AI 沒有正常結束，可能只收到一部分",
+                   "The AI did not finish properly, so part of the answer may be missing"));
         return;
     }
-    if (json_is(stop, "cancelled")) {
+    if (strcmp(reason, "end_turn") == 0) {
+        reply->finished = true;
+    } else if (strcmp(reason, "cancelled") == 0) {
         if (acp->cancelled) {
             reply->failure = FAIL_STOPPED;
         } else if (reply->text.size != 0) {
@@ -1384,37 +1442,27 @@ static void handle_prompt_result(Acp *acp, Reply *reply, Json result)
             fail_acp(acp, reply, FAIL_OTHER,
                      T("AI 取消了這次回答", "The AI cancelled this answer"));
         }
-        return;
-    }
-    if (reply->text.size != 0) {
+    } else if (reply->text.size != 0) {
         reply->finished = true;
-        return;
-    }
-    if (json_is(stop, "max_tokens")) {
+    } else if (strcmp(reason, "max_tokens") == 0) {
         fail_acp(acp, reply, FAIL_OTHER,
                  T("達到長度上限，沒有留下回答",
                    "Reached the token limit without an answer"));
-    } else if (json_is(stop, "max_turn_requests")) {
+    } else if (strcmp(reason, "max_turn_requests") == 0) {
         fail_acp(acp, reply, FAIL_OTHER,
                  T("工具呼叫次數達到上限，沒有留下回答",
                    "Reached the tool-call limit without an answer"));
-    } else if (json_is(stop, "refusal")) {
+    } else if (strcmp(reason, "refusal") == 0) {
         fail_acp(acp, reply, FAIL_OTHER,
                  T("AI 拒絕回答這個問題", "The AI refused to answer"));
     } else {
-        char *reason = json_string(stop);
-        if (reason != NULL && *reason != '\0') {
-            Buffer msg = {0};
-            buffer_format(&msg, T("AI 提前停止（%s），沒有留下回答",
-                                  "The AI stopped early (%s) without an answer"), reason);
-            fail_acp(acp, reply, FAIL_OTHER, msg.data);
-            buffer_free(&msg);
-        } else {
-            fail_acp(acp, reply, FAIL_OTHER,
-                     T("AI 沒有正常結束回答", "The AI stopped unexpectedly"));
-        }
-        free(reason);
+        Buffer msg = {0};
+        buffer_format(&msg, T("AI 提前停止（%s），沒有留下回答",
+                              "The AI stopped early (%s) without an answer"), reason);
+        fail_acp(acp, reply, FAIL_OTHER, msg.data);
+        buffer_free(&msg);
     }
+    free(reason);
 }
 
 static void handle_error_response(Acp *acp, Reply *reply, Json error)

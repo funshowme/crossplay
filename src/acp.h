@@ -41,7 +41,6 @@ typedef struct {
     unsigned waiting_id;    /* id of the pending request, or 0 */
     bool can_resume;        /* agent supports session/resume */
     bool can_load;          /* agent supports session/load */
-    bool replaying;         /* ignoring replayed history during session setup */
     bool reset_text;        /* clear earlier text when new non-empty text arrives */
     bool has_segment;       /* current text segment has visible text */
     bool cancelled;
@@ -54,6 +53,7 @@ typedef struct {
     char *effort;
     char *folder;
     char *session;
+    char *message_id;       /* messageId of the current reply->text, or NULL */
     Buffer pending_text;    /* leading whitespace before deciding to replace reply->text */
     AcpStep steps[4];
     size_t step_count;

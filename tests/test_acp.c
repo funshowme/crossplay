@@ -520,14 +520,14 @@ static void test_permissions(void)
     CHECK(json_is(json_member(outcome, "optionId"), "ro"));
     free(resp);
 
-    /* Execute under CAN_EDIT -> rejected; fallback reject_always when reject_once is absent. */
+    /* Execute under CAN_EDIT -> rejected; never pick reject_always, cancel instead. */
     resp = ask_perm(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":24,\"method\":"
                     "\"session/request_permission\",\"params\":{\"sessionId\":\"s1\","
                     "\"toolCall\":{\"toolCallId\":\"e4\",\"kind\":\"execute\"},"
                     "\"options\":[{\"optionId\":\"ao\",\"name\":\"Allow\",\"kind\":\"allow_once\"},"
                     "{\"optionId\":\"ra\",\"name\":\"Deny\",\"kind\":\"reject_always\"}]}}");
     outcome = json_member(json_member(json_parse(resp), "result"), "outcome");
-    CHECK(json_is(json_member(outcome, "optionId"), "ra"));
+    CHECK(json_is(json_member(outcome, "outcome"), "cancelled"));
     free(resp);
 
     /* Unknown/missing kind -> rejected. */
@@ -1401,6 +1401,208 @@ static void test_only_while_answering(void)
     }
 }
 
+/* Checks sessionId filtering, required stopReason, messageId/toolCallId handling,
+   opaque ACP sessionIds, and refusal without reject_always. */
+static void test_session_and_message_guards(void)
+{
+    Acp acp;
+    Reply reply;
+
+    /* 1. Wrong/missing/non-string sessionId on update and request_permission. */
+    start_at_prompt(&acp, &reply, CAN_EDIT, "/project");
+    tool_says(&acp, &reply, "tool_call",
+              "\"toolCallId\":\"t1\",\"kind\":\"read\","
+              "\"locations\":[{\"path\":\"/project/k.c\"}],\"status\":\"in_progress\"");
+    CHECK(acp.tool_count == 1);
+    CHECK_TEXT(buffer_string(&reply.status), "正在讀取 k.c");
+
+    static const char *const bad_sids[] = {
+        "", "\"sessionId\":null,", "\"sessionId\":123,", "\"sessionId\":\"other\","
+    };
+    for (size_t i = 0; i < sizeof(bad_sids) / sizeof(*bad_sids); i++) {
+        Buffer msg = {0};
+        buffer_format(&msg, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{%s"
+                      "\"update\":{\"sessionUpdate\":\"agent_message_chunk\","
+                      "\"content\":{\"type\":\"text\",\"text\":\"@B hijack\"}}}}", bad_sids[i]);
+        feed(&acp, &reply, msg.data);
+        buffer_clear(&msg);
+        buffer_format(&msg, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{%s"
+                      "\"update\":{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"bad%u\","
+                      "\"kind\":\"execute\",\"rawInput\":{\"command\":\"rm\"}}}}",
+                      bad_sids[i], (unsigned)i);
+        feed(&acp, &reply, msg.data);
+        buffer_clear(&msg);
+        buffer_format(&msg, "{\"jsonrpc\":\"2.0\",\"id\":%u,"
+                      "\"method\":\"session/request_permission\",\"params\":{%s"
+                      "\"toolCall\":{\"toolCallId\":\"t1\",\"kind\":\"edit\","
+                      "\"locations\":[{\"path\":\"/project/a.c\"}]},"
+                      "\"options\":[{\"optionId\":\"ao\",\"kind\":\"allow_once\"},"
+                      "{\"optionId\":\"ro\",\"kind\":\"reject_once\"}]}}",
+                      (unsigned)(90 + i), bad_sids[i]);
+        char *ans = ask_perm(&acp, &reply, msg.data);
+        Json out = json_member(json_member(json_parse(ans), "result"), "outcome");
+        CHECK(json_is(json_member(out, "outcome"), "cancelled"));
+        free(ans);
+        buffer_free(&msg);
+    }
+    CHECK_TEXT(buffer_string(&reply.text), "");
+    CHECK_TEXT(buffer_string(&reply.status), "正在讀取 k.c");
+    CHECK(acp.tool_count == 1 && !reply.acted && !acp.tools[0].refused);
+
+    /* Matching sessionId after end_turn replies cancelled and does not record tools or act. */
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"stopReason\":\"end_turn\"}}");
+    char *late = ask_perm(&acp, &reply,
+        "{\"jsonrpc\":\"2.0\",\"id\":95,\"method\":\"session/request_permission\",\"params\":{"
+        "\"sessionId\":\"s1\",\"toolCall\":{\"toolCallId\":\"late1\",\"kind\":\"edit\","
+        "\"locations\":[{\"path\":\"/project/a.c\"}]},"
+        "\"options\":[{\"optionId\":\"ao\",\"kind\":\"allow_once\"},"
+        "{\"optionId\":\"ro\",\"kind\":\"reject_once\"}]}}");
+    Json late_out = json_member(json_member(json_parse(late), "result"), "outcome");
+    CHECK(json_is(json_member(late_out, "outcome"), "cancelled"));
+    free(late);
+    CHECK(acp.tool_count == 1 && !reply.acted);
+    acp_free(&acp);
+    reply_free(&reply);
+
+    /* 2. Missing, non-string, or empty stopReason fails even when partial text arrived. */
+    static const char *const bad_results[] = {
+        "{}", "{\"stopReason\":7}", "{\"stopReason\":null}", "{\"stopReason\":\"\"}"
+    };
+    for (size_t i = 0; i < sizeof(bad_results) / sizeof(*bad_results); i++) {
+        start_at_prompt(&acp, &reply, CAN_READ, "/project");
+        feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+             "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\","
+             "\"content\":{\"type\":\"text\",\"text\":\"Half answer\"}}}}");
+        Buffer res = {0};
+        buffer_format(&res, "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":%s}", bad_results[i]);
+        feed(&acp, &reply, res.data);
+        CHECK(!reply.finished && reply.failure == FAIL_OTHER);
+        CHECK(strstr(buffer_string(&reply.error), "AI 沒有正常結束，可能只收到一部分") != NULL);
+        buffer_free(&res);
+        acp_free(&acp);
+        reply_free(&reply);
+    }
+
+    /* 3. tool_call without toolCallId is ignored and does not cut text; same messageId joins. */
+    start_at_prompt(&acp, &reply, CAN_READ, "/project");
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+         "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\","
+         "\"content\":{\"type\":\"text\",\"text\":\"Keep \"}}}}");
+    tool_says(&acp, &reply, "tool_call", "\"kind\":\"read\",\"title\":\"no id\"");
+    tool_says(&acp, &reply, "tool_call", "\"toolCallId\":\"\",\"kind\":\"read\"");
+    tool_says(&acp, &reply, "tool_call", "\"toolCallId\":99,\"kind\":\"read\"");
+    CHECK(acp.tool_count == 0);
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+         "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\","
+         "\"content\":{\"type\":\"text\",\"text\":\"this.\"}}}}");
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"stopReason\":\"end_turn\"}}");
+    CHECK(reply.finished && strcmp(buffer_string(&reply.text), "Keep this.") == 0);
+    acp_free(&acp);
+    reply_free(&reply);
+
+    /* Same messageId across a real tool call stays one answer, preserving spaces. */
+    start_at_prompt(&acp, &reply, CAN_READ, "/project");
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+         "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\","
+         "\"messageId\":\"m1\",\"content\":{\"type\":\"text\",\"text\":\"First half \"}}}}");
+    tool_says(&acp, &reply, "tool_call",
+              "\"toolCallId\":\"r1\",\"kind\":\"read\","
+              "\"locations\":[{\"path\":\"/project/a.c\"}],\"status\":\"in_progress\"");
+    tool_ends(&acp, &reply, "r1", "completed");
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+         "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\","
+         "\"messageId\":\"m1\",\"content\":{\"type\":\"text\",\"text\":\"second half\"}}}}");
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"stopReason\":\"end_turn\"}}");
+    CHECK(reply.finished && strcmp(buffer_string(&reply.text), "First half second half") == 0);
+    CHECK(list_has(&reply.read, "a.c"));
+    acp_free(&acp);
+    reply_free(&reply);
+
+    /* Different messageId after a tool call still replaces earlier pre-tool text. */
+    start_at_prompt(&acp, &reply, CAN_READ, "/project");
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+         "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\","
+         "\"messageId\":\"m1\",\"content\":{\"type\":\"text\",\"text\":\"Checking\"}}}}");
+    tool_says(&acp, &reply, "tool_call",
+              "\"toolCallId\":\"r1\",\"kind\":\"read\","
+              "\"locations\":[{\"path\":\"/project/a.c\"}],\"status\":\"completed\"");
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+         "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\","
+         "\"messageId\":\"m2\",\"content\":{\"type\":\"text\",\"text\":\"Done\"}}}}");
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"stopReason\":\"end_turn\"}}");
+    CHECK(reply.finished && strcmp(buffer_string(&reply.text), "Done") == 0);
+    acp_free(&acp);
+    reply_free(&reply);
+
+    /* 4. Opaque ACP sessionIds (such as "a1.7:session") are kept; controls or >256 dropped. */
+    char ok256[257], bad257[258];
+    memset(ok256, 'a', 256);
+    ok256[256] = '\0';
+    memset(bad257, 'b', 257);
+    bad257[257] = '\0';
+    const char *const good_ids[] = {"a1.7:session", "-urn:uuid/1.0#x", ok256};
+    for (size_t i = 0; i < 3; i++) {
+        Ask ask = {.prompt = "Hi", .can = CAN_READ};
+        reply = (Reply){.folder = "/project"};
+        acp_start(&acp, &ask, "/project");
+        free(take_line(&acp));
+        feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1,"
+             "\"agentCapabilities\":{\"loadSession\":true}}}");
+        free(take_line(&acp));
+        Buffer res = {0};
+        buffer_text(&res, "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":");
+        json_add_string(&res, good_ids[i]);
+        buffer_text(&res, "}}");
+        feed(&acp, &reply, res.data);
+        free(take_line(&acp));
+        CHECK(reply.session != NULL && strcmp(reply.session, good_ids[i]) == 0);
+        buffer_free(&res);
+        acp_free(&acp);
+        reply_free(&reply);
+    }
+    const char *const bad_ids[] = {
+        "bad\\nid", "bad\\u001bid", "bad\\u007fid", "bad\\u0085id", bad257
+    };
+    for (size_t i = 0; i < 5; i++) {
+        Ask ask = {.prompt = "Hi", .can = CAN_READ};
+        reply = (Reply){.folder = "/project"};
+        acp_start(&acp, &ask, "/project");
+        free(take_line(&acp));
+        feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1,"
+             "\"agentCapabilities\":{\"loadSession\":true}}}");
+        free(take_line(&acp));
+        Buffer res = {0};
+        buffer_format(&res, "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"%s\"}}",
+                      bad_ids[i]);
+        feed(&acp, &reply, res.data);
+        free(take_line(&acp));
+        CHECK(reply.session == NULL);
+        buffer_free(&res);
+        acp_free(&acp);
+        reply_free(&reply);
+    }
+
+    /* 5. Refusing when only allow_once + reject_always are offered answers cancelled. */
+    start_at_prompt(&acp, &reply, CAN_READ, "/project");
+    tool_says(&acp, &reply, "tool_call",
+              "\"toolCallId\":\"ra1\",\"kind\":\"execute\","
+              "\"rawInput\":{\"command\":\"rm x\"},\"status\":\"pending\"");
+    CHECK_TEXT(buffer_string(&reply.status), "正在執行 rm x");
+    char *ans = ask_perm(&acp, &reply,
+        "{\"jsonrpc\":\"2.0\",\"id\":99,\"method\":\"session/request_permission\",\"params\":{"
+        "\"sessionId\":\"s1\",\"toolCall\":{\"toolCallId\":\"ra1\",\"kind\":\"execute\"},"
+        "\"options\":[{\"optionId\":\"ao\",\"kind\":\"allow_once\"},"
+        "{\"optionId\":\"ra\",\"kind\":\"reject_always\"}]}}");
+    Json out = json_member(json_member(json_parse(ans), "result"), "outcome");
+    CHECK(json_is(json_member(out, "outcome"), "cancelled"));
+    free(ans);
+    CHECK_TEXT(buffer_string(&reply.status), "");
+    tool_ends(&acp, &reply, "ra1", "failed");
+    CHECK(reply.ran.count == 0);
+    acp_free(&acp);
+    reply_free(&reply);
+}
+
 int main(void)
 {
     lang_english = false;
@@ -1419,6 +1621,7 @@ int main(void)
     test_doing();
     test_refused_doing();
     test_only_while_answering();
+    test_session_and_message_guards();
     test_mode_switching_rules();
     return check_failures != 0;
 }
