@@ -1205,12 +1205,12 @@ static void test_mode_switching_rules(void)
                NULL);
 }
 
-/* An update about one tool. */
-static void tool_says(Acp *acp, Reply *reply, const char *update, const char *tool)
+/* An update with these fields. */
+static void sends(Acp *acp, Reply *reply, const char *update, const char *fields)
 {
     Buffer line = {0};
     buffer_format(&line, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
-                  "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"%s\",%s}}}", update, tool);
+                  "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"%s\",%s}}}", update, fields);
     feed(acp, reply, line.data);
     buffer_free(&line);
 }
@@ -1223,24 +1223,24 @@ static void test_doing(void)
     start_at_prompt(&acp, &reply, CAN_RUN, "/project");
 
     /* The command, or the file, may only come with a later update. */
-    tool_says(&acp, &reply, "tool_call",
-              "\"toolCallId\":\"t1\",\"kind\":\"execute\",\"title\":\"Run tests\","
-              "\"status\":\"in_progress\"");
+    sends(&acp, &reply, "tool_call",
+          "\"toolCallId\":\"t1\",\"kind\":\"execute\",\"title\":\"Run tests\","
+          "\"status\":\"in_progress\"");
     CHECK_TEXT(buffer_string(&reply.status), "正在執行 Run tests");
-    tool_says(&acp, &reply, "tool_call_update",
-              "\"toolCallId\":\"t1\",\"rawInput\":{\"command\":\"ctest\"},"
-              "\"status\":\"completed\"");
+    sends(&acp, &reply, "tool_call_update",
+          "\"toolCallId\":\"t1\",\"rawInput\":{\"command\":\"ctest\"},"
+          "\"status\":\"completed\"");
     CHECK_TEXT(buffer_string(&reply.status), "");
     CHECK(reply.doing.count == 0 && reply.ran.count == 1
           && strcmp(reply.ran.items[0], "ctest") == 0);
 
-    tool_says(&acp, &reply, "tool_call",
-              "\"toolCallId\":\"t2\",\"kind\":\"edit\",\"title\":\"Edit file\","
-              "\"status\":\"pending\"");
+    sends(&acp, &reply, "tool_call",
+          "\"toolCallId\":\"t2\",\"kind\":\"edit\",\"title\":\"Edit file\","
+          "\"status\":\"pending\"");
     CHECK_TEXT(buffer_string(&reply.status), "正在修改 Edit file");
-    tool_says(&acp, &reply, "tool_call_update",
-              "\"toolCallId\":\"t2\",\"locations\":[{\"path\":\"/project/a.c\"}],"
-              "\"status\":\"in_progress\"");
+    sends(&acp, &reply, "tool_call_update",
+          "\"toolCallId\":\"t2\",\"locations\":[{\"path\":\"/project/a.c\"}],"
+          "\"status\":\"in_progress\"");
     CHECK_TEXT(buffer_string(&reply.status), "正在修改 a.c");
     CHECK(reply.doing.count == 1);
     tool_ends(&acp, &reply, "t2", "completed");
@@ -1248,12 +1248,12 @@ static void test_doing(void)
     CHECK(reply.doing.count == 0 && list_has(&reply.changed, "a.c"));
 
     /* Two at the same time, and the newer one ends first. */
-    tool_says(&acp, &reply, "tool_call",
-              "\"toolCallId\":\"c1\",\"kind\":\"read\","
-              "\"locations\":[{\"path\":\"/project/r.c\"}],\"status\":\"in_progress\"");
-    tool_says(&acp, &reply, "tool_call",
-              "\"toolCallId\":\"c2\",\"kind\":\"execute\","
-              "\"rawInput\":{\"command\":\"make\"},\"status\":\"in_progress\"");
+    sends(&acp, &reply, "tool_call",
+          "\"toolCallId\":\"c1\",\"kind\":\"read\","
+          "\"locations\":[{\"path\":\"/project/r.c\"}],\"status\":\"in_progress\"");
+    sends(&acp, &reply, "tool_call",
+          "\"toolCallId\":\"c2\",\"kind\":\"execute\","
+          "\"rawInput\":{\"command\":\"make\"},\"status\":\"in_progress\"");
     CHECK_TEXT(buffer_string(&reply.status), "正在執行 make");
     tool_ends(&acp, &reply, "c2", "completed");
     CHECK_TEXT(buffer_string(&reply.status), "正在讀取 r.c");
@@ -1263,12 +1263,12 @@ static void test_doing(void)
     CHECK(reply.doing.count == 0);
 
     /* Two do the same thing. */
-    tool_says(&acp, &reply, "tool_call",
-              "\"toolCallId\":\"d1\",\"kind\":\"execute\","
-              "\"rawInput\":{\"command\":\"make\"},\"status\":\"in_progress\"");
-    tool_says(&acp, &reply, "tool_call",
-              "\"toolCallId\":\"d2\",\"kind\":\"execute\","
-              "\"rawInput\":{\"command\":\"make\"},\"status\":\"in_progress\"");
+    sends(&acp, &reply, "tool_call",
+          "\"toolCallId\":\"d1\",\"kind\":\"execute\","
+          "\"rawInput\":{\"command\":\"make\"},\"status\":\"in_progress\"");
+    sends(&acp, &reply, "tool_call",
+          "\"toolCallId\":\"d2\",\"kind\":\"execute\","
+          "\"rawInput\":{\"command\":\"make\"},\"status\":\"in_progress\"");
     tool_ends(&acp, &reply, "d1", "completed");
     CHECK_TEXT(buffer_string(&reply.status), "正在執行 make");
     CHECK(reply.doing.count == 1);
@@ -1277,9 +1277,9 @@ static void test_doing(void)
     CHECK(reply.doing.count == 0);
 
     /* Some programs have their own words for the end. What nobody knows changes nothing. */
-    tool_says(&acp, &reply, "tool_call",
-              "\"toolCallId\":\"u1\",\"kind\":\"execute\","
-              "\"rawInput\":{\"command\":\"sleep 60\"},\"status\":\"in_progress\"");
+    sends(&acp, &reply, "tool_call",
+          "\"toolCallId\":\"u1\",\"kind\":\"execute\","
+          "\"rawInput\":{\"command\":\"sleep 60\"},\"status\":\"in_progress\"");
     tool_ends(&acp, &reply, "u1", "queued");
     CHECK_TEXT(buffer_string(&reply.status), "正在執行 sleep 60");
     CHECK(reply.doing.count == 1);
@@ -1287,9 +1287,9 @@ static void test_doing(void)
     CHECK_TEXT(buffer_string(&reply.status), "");
     CHECK(list_has(&reply.ran, "sleep 60（沒有成功）"));
 
-    tool_says(&acp, &reply, "tool_call",
-              "\"toolCallId\":\"u2\",\"kind\":\"execute\","
-              "\"rawInput\":{\"command\":\"sleep 30\"},\"status\":\"in_progress\"");
+    sends(&acp, &reply, "tool_call",
+          "\"toolCallId\":\"u2\",\"kind\":\"execute\","
+          "\"rawInput\":{\"command\":\"sleep 30\"},\"status\":\"in_progress\"");
     tool_ends(&acp, &reply, "u2", "canceled");
     CHECK_TEXT(buffer_string(&reply.status), "");
     CHECK(list_has(&reply.ran, "sleep 30（沒有成功）"));
@@ -1306,9 +1306,9 @@ static void test_refused_doing(void)
     start_at_prompt(&acp, &reply, CAN_RUN, "/project");
 
     /* Crossplay only ever allows something once. */
-    tool_says(&acp, &reply, "tool_call",
-              "\"toolCallId\":\"na1\",\"kind\":\"execute\","
-              "\"rawInput\":{\"command\":\"only-always\"},\"status\":\"pending\"");
+    sends(&acp, &reply, "tool_call",
+          "\"toolCallId\":\"na1\",\"kind\":\"execute\","
+          "\"rawInput\":{\"command\":\"only-always\"},\"status\":\"pending\"");
     CHECK_TEXT(buffer_string(&reply.status), "正在執行 only-always");
     char *ans = ask_perm(&acp, &reply,
         "{\"jsonrpc\":\"2.0\",\"id\":80,\"method\":\"session/request_permission\",\"params\":{"
@@ -1323,9 +1323,9 @@ static void test_refused_doing(void)
     CHECK(!list_has(&reply.ran, "only-always（沒有成功）"));
 
     /* After Esc nothing is allowed any more. */
-    tool_says(&acp, &reply, "tool_call",
-              "\"toolCallId\":\"es1\",\"kind\":\"execute\","
-              "\"rawInput\":{\"command\":\"after-esc\"},\"status\":\"pending\"");
+    sends(&acp, &reply, "tool_call",
+          "\"toolCallId\":\"es1\",\"kind\":\"execute\","
+          "\"rawInput\":{\"command\":\"after-esc\"},\"status\":\"pending\"");
     CHECK_TEXT(buffer_string(&reply.status), "正在執行 after-esc");
     acp_cancel(&acp);
     free(take_line(&acp));
@@ -1343,17 +1343,17 @@ static void test_refused_doing(void)
     reply_free(&reply);
 
     start_at_prompt(&acp, &reply, CAN_READ, "/project");
-    tool_says(&acp, &reply, "tool_call",
-              "\"toolCallId\":\"keep\",\"kind\":\"read\","
-              "\"locations\":[{\"path\":\"/project/k.c\"}],\"status\":\"in_progress\"");
+    sends(&acp, &reply, "tool_call",
+          "\"toolCallId\":\"keep\",\"kind\":\"read\","
+          "\"locations\":[{\"path\":\"/project/k.c\"}],\"status\":\"in_progress\"");
     CHECK_TEXT(buffer_string(&reply.status), "正在讀取 k.c");
     /* Nobody had heard of this one before. */
     CHECK(!allows(&acp, &reply, "\"toolCallId\":\"bad1\",\"kind\":\"execute\","
                   "\"rawInput\":{\"command\":\"rm -rf /\"}"));
     CHECK_TEXT(buffer_string(&reply.status), "正在讀取 k.c");
-    tool_says(&acp, &reply, "tool_call",
-              "\"toolCallId\":\"bad2\",\"kind\":\"execute\","
-              "\"rawInput\":{\"command\":\"rm -rf /\"},\"status\":\"pending\"");
+    sends(&acp, &reply, "tool_call",
+          "\"toolCallId\":\"bad2\",\"kind\":\"execute\","
+          "\"rawInput\":{\"command\":\"rm -rf /\"},\"status\":\"pending\"");
     CHECK_TEXT(buffer_string(&reply.status), "正在執行 rm -rf /");
     CHECK(!allows(&acp, &reply, "\"toolCallId\":\"bad2\",\"kind\":\"execute\","
                   "\"rawInput\":{\"command\":\"rm -rf /\"}"));
@@ -1391,7 +1391,7 @@ static void test_only_while_answering(void)
         free(take_line(&acp));
         CHECK(allows(&acp, &reply, "\"toolCallId\":\"r1\",\"kind\":\"read\"") && !reply.acted);
         CHECK(allows(&acp, &reply, make) && reply.acted);
-        tool_says(&acp, &reply, "tool_call", make);
+        sends(&acp, &reply, "tool_call", make);
         CHECK_TEXT(buffer_string(&reply.status), "正在執行 make");
         feed(&acp, &reply, ends[i]);
         CHECK(reply.doing.count == 0 && reply.status.size == 0);
@@ -1401,18 +1401,15 @@ static void test_only_while_answering(void)
     }
 }
 
-/* Checks sessionId filtering, required stopReason, messageId/toolCallId handling,
-   opaque ACP sessionIds, and refusal without reject_always. */
-static void test_session_and_message_guards(void)
+/* What does not belong to this conversation is neither shown nor allowed. */
+static void test_other_session(void)
 {
     Acp acp;
     Reply reply;
-
-    /* 1. Wrong/missing/non-string sessionId on update and request_permission. */
     start_at_prompt(&acp, &reply, CAN_EDIT, "/project");
-    tool_says(&acp, &reply, "tool_call",
-              "\"toolCallId\":\"t1\",\"kind\":\"read\","
-              "\"locations\":[{\"path\":\"/project/k.c\"}],\"status\":\"in_progress\"");
+    sends(&acp, &reply, "tool_call",
+          "\"toolCallId\":\"t1\",\"kind\":\"read\","
+          "\"locations\":[{\"path\":\"/project/k.c\"}],\"status\":\"in_progress\"");
     CHECK(acp.tool_count == 1);
     CHECK_TEXT(buffer_string(&reply.status), "正在讀取 k.c");
 
@@ -1449,7 +1446,7 @@ static void test_session_and_message_guards(void)
     CHECK_TEXT(buffer_string(&reply.status), "正在讀取 k.c");
     CHECK(acp.tool_count == 1 && !reply.acted && !acp.tools[0].refused);
 
-    /* Matching sessionId after end_turn replies cancelled and does not record tools or act. */
+    /* The right one is too late after the end. */
     feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"stopReason\":\"end_turn\"}}");
     char *late = ask_perm(&acp, &reply,
         "{\"jsonrpc\":\"2.0\",\"id\":95,\"method\":\"session/request_permission\",\"params\":{"
@@ -1463,16 +1460,20 @@ static void test_session_and_message_guards(void)
     CHECK(acp.tool_count == 1 && !reply.acted);
     acp_free(&acp);
     reply_free(&reply);
+}
 
-    /* 2. Missing, non-string, or empty stopReason fails even when partial text arrived. */
+/* Without a reason for the end, the answer may not be complete. */
+static void test_no_stop_reason(void)
+{
+    Acp acp;
+    Reply reply;
     static const char *const bad_results[] = {
         "{}", "{\"stopReason\":7}", "{\"stopReason\":null}", "{\"stopReason\":\"\"}"
     };
     for (size_t i = 0; i < sizeof(bad_results) / sizeof(*bad_results); i++) {
         start_at_prompt(&acp, &reply, CAN_READ, "/project");
-        feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
-             "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\","
-             "\"content\":{\"type\":\"text\",\"text\":\"Half answer\"}}}}");
+        sends(&acp, &reply, "agent_message_chunk",
+              "\"content\":{\"type\":\"text\",\"text\":\"Half answer\"}");
         Buffer res = {0};
         buffer_format(&res, "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":%s}", bad_results[i]);
         feed(&acp, &reply, res.data);
@@ -1482,59 +1483,64 @@ static void test_session_and_message_guards(void)
         acp_free(&acp);
         reply_free(&reply);
     }
+}
 
-    /* 3. tool_call without toolCallId is ignored and does not cut text; same messageId joins. */
+/* Text before and after a tool can be parts of one message. */
+static void test_message_id(void)
+{
+    Acp acp;
+    Reply reply;
+
+    /* This is no tool, so nothing ends here. */
     start_at_prompt(&acp, &reply, CAN_READ, "/project");
-    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
-         "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\","
-         "\"content\":{\"type\":\"text\",\"text\":\"Keep \"}}}}");
-    tool_says(&acp, &reply, "tool_call", "\"kind\":\"read\",\"title\":\"no id\"");
-    tool_says(&acp, &reply, "tool_call", "\"toolCallId\":\"\",\"kind\":\"read\"");
-    tool_says(&acp, &reply, "tool_call", "\"toolCallId\":99,\"kind\":\"read\"");
+    sends(&acp, &reply, "agent_message_chunk",
+          "\"content\":{\"type\":\"text\",\"text\":\"Keep \"}");
+    sends(&acp, &reply, "tool_call", "\"kind\":\"read\",\"title\":\"no id\"");
+    sends(&acp, &reply, "tool_call", "\"toolCallId\":\"\",\"kind\":\"read\"");
+    sends(&acp, &reply, "tool_call", "\"toolCallId\":99,\"kind\":\"read\"");
     CHECK(acp.tool_count == 0);
-    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
-         "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\","
-         "\"content\":{\"type\":\"text\",\"text\":\"this.\"}}}}");
+    sends(&acp, &reply, "agent_message_chunk",
+          "\"content\":{\"type\":\"text\",\"text\":\"this.\"}");
     feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"stopReason\":\"end_turn\"}}");
     CHECK(reply.finished && strcmp(buffer_string(&reply.text), "Keep this.") == 0);
     acp_free(&acp);
     reply_free(&reply);
 
-    /* Same messageId across a real tool call stays one answer, preserving spaces. */
     start_at_prompt(&acp, &reply, CAN_READ, "/project");
-    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
-         "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\","
-         "\"messageId\":\"m1\",\"content\":{\"type\":\"text\",\"text\":\"First half \"}}}}");
-    tool_says(&acp, &reply, "tool_call",
-              "\"toolCallId\":\"r1\",\"kind\":\"read\","
-              "\"locations\":[{\"path\":\"/project/a.c\"}],\"status\":\"in_progress\"");
+    sends(&acp, &reply, "agent_message_chunk",
+          "\"messageId\":\"m1\",\"content\":{\"type\":\"text\",\"text\":\"First half \"}");
+    sends(&acp, &reply, "tool_call",
+          "\"toolCallId\":\"r1\",\"kind\":\"read\","
+          "\"locations\":[{\"path\":\"/project/a.c\"}],\"status\":\"in_progress\"");
     tool_ends(&acp, &reply, "r1", "completed");
-    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
-         "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\","
-         "\"messageId\":\"m1\",\"content\":{\"type\":\"text\",\"text\":\"second half\"}}}}");
+    sends(&acp, &reply, "agent_message_chunk",
+          "\"messageId\":\"m1\",\"content\":{\"type\":\"text\",\"text\":\"second half\"}");
     feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"stopReason\":\"end_turn\"}}");
     CHECK(reply.finished && strcmp(buffer_string(&reply.text), "First half second half") == 0);
     CHECK(list_has(&reply.read, "a.c"));
     acp_free(&acp);
     reply_free(&reply);
 
-    /* Different messageId after a tool call still replaces earlier pre-tool text. */
+    /* Another message after a tool takes the place of the earlier one. */
     start_at_prompt(&acp, &reply, CAN_READ, "/project");
-    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
-         "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\","
-         "\"messageId\":\"m1\",\"content\":{\"type\":\"text\",\"text\":\"Checking\"}}}}");
-    tool_says(&acp, &reply, "tool_call",
-              "\"toolCallId\":\"r1\",\"kind\":\"read\","
-              "\"locations\":[{\"path\":\"/project/a.c\"}],\"status\":\"completed\"");
-    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
-         "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\","
-         "\"messageId\":\"m2\",\"content\":{\"type\":\"text\",\"text\":\"Done\"}}}}");
+    sends(&acp, &reply, "agent_message_chunk",
+          "\"messageId\":\"m1\",\"content\":{\"type\":\"text\",\"text\":\"Checking\"}");
+    sends(&acp, &reply, "tool_call",
+          "\"toolCallId\":\"r1\",\"kind\":\"read\","
+          "\"locations\":[{\"path\":\"/project/a.c\"}],\"status\":\"completed\"");
+    sends(&acp, &reply, "agent_message_chunk",
+          "\"messageId\":\"m2\",\"content\":{\"type\":\"text\",\"text\":\"Done\"}");
     feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"stopReason\":\"end_turn\"}}");
     CHECK(reply.finished && strcmp(buffer_string(&reply.text), "Done") == 0);
     acp_free(&acp);
     reply_free(&reply);
+}
 
-    /* 4. Opaque ACP sessionIds (such as "a1.7:session") are kept; controls or >256 dropped. */
+/* The id can be almost any text. */
+static void test_session_id(void)
+{
+    Acp acp;
+    Reply reply;
     char ok256[257], bad257[258];
     memset(ok256, 'a', 256);
     ok256[256] = '\0';
@@ -1581,12 +1587,17 @@ static void test_session_and_message_guards(void)
         acp_free(&acp);
         reply_free(&reply);
     }
+}
 
-    /* 5. Refusing when only allow_once + reject_always are offered answers cancelled. */
+/* "Never" would also count for everything that the human allows later. */
+static void test_only_reject_always(void)
+{
+    Acp acp;
+    Reply reply;
     start_at_prompt(&acp, &reply, CAN_READ, "/project");
-    tool_says(&acp, &reply, "tool_call",
-              "\"toolCallId\":\"ra1\",\"kind\":\"execute\","
-              "\"rawInput\":{\"command\":\"rm x\"},\"status\":\"pending\"");
+    sends(&acp, &reply, "tool_call",
+          "\"toolCallId\":\"ra1\",\"kind\":\"execute\","
+          "\"rawInput\":{\"command\":\"rm x\"},\"status\":\"pending\"");
     CHECK_TEXT(buffer_string(&reply.status), "正在執行 rm x");
     char *ans = ask_perm(&acp, &reply,
         "{\"jsonrpc\":\"2.0\",\"id\":99,\"method\":\"session/request_permission\",\"params\":{"
@@ -1621,7 +1632,11 @@ int main(void)
     test_doing();
     test_refused_doing();
     test_only_while_answering();
-    test_session_and_message_guards();
+    test_other_session();
+    test_no_stop_reason();
+    test_message_id();
+    test_session_id();
+    test_only_reject_always();
     test_mode_switching_rules();
     return check_failures != 0;
 }

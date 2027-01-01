@@ -1590,6 +1590,10 @@ static void test_acp_sessions(const char *mock)
     say("嗨");
     CHECK(contains("mock/acp-1.input", "\"session/resume\"")
           && contains("mock/acp-1.input", "\"a1.7:\\\"b\\\"\""));
+    reopen();
+    say("再一次");
+    CHECK(contains("mock/acp-2.input", "\"session/resume\"")
+          && contains("mock/acp-2.input", "\"a1.7:\\\"b\\\"\""));
     end();
     buffer_free(&bin);
 }
