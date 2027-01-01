@@ -110,6 +110,40 @@ char *ai_session(Json id)
     return NULL;
 }
 
+Tokens tokens_read(Json input, Json output)
+{
+    Tokens tokens = {0};
+    if (!json_uint64(input, &tokens.input) || !json_uint64(output, &tokens.output)) {
+        return (Tokens){0};
+    }
+    tokens.known = true;
+    return tokens;
+}
+
+static bool add_count(uint64_t *total, uint64_t count)
+{
+    if (count > UINT64_MAX - *total) {
+        return false;
+    }
+    *total += count;
+    return true;
+}
+
+bool tokens_add_optional(uint64_t *total, Json value)
+{
+    uint64_t count;
+    return value.begin == NULL || (json_uint64(value, &count) && add_count(total, count));
+}
+
+Tokens tokens_sum(Tokens first, Tokens second)
+{
+    if (!first.known || !second.known || !add_count(&first.input, second.input)
+        || !add_count(&first.output, second.output)) {
+        return (Tokens){0};
+    }
+    return first;
+}
+
 void reply_session(Reply *reply, Json id)
 {
     char *session = ai_session(id);

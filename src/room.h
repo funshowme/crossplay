@@ -23,6 +23,7 @@ typedef struct {
     bool by_backup;         /* the backup AI plays the speaker */
     bool resumed;           /* the speaker continues an earlier conversation */
     bool silent;            /* the speaker finished without a word and was asked for one */
+    Tokens silent_tokens;   /* what that first call used, kept until the follow-up ends */
     size_t read;            /* how many messages the speaker got to read */
     Turn turn;
 

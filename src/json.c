@@ -203,6 +203,26 @@ size_t json_number(Json value)
     return number;
 }
 
+bool json_uint64(Json value, uint64_t *number)
+{
+    if (value.begin == NULL || value.begin == value.end) {
+        return false;
+    }
+    uint64_t result = 0;
+    for (const char *p = value.begin; p < value.end; p++) {
+        if (!digit(*p)) {
+            return false;
+        }
+        uint64_t next = (uint64_t)(*p - '0');
+        if (result > (UINT64_MAX - next) / 10) {
+            return false;
+        }
+        result = result * 10 + next;
+    }
+    *number = result;
+    return true;
+}
+
 Json json_items(Json array)
 {
     return array.begin != NULL && *array.begin == '['

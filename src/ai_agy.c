@@ -38,6 +38,21 @@ void agy_prepare(Launch *launch, const Ask *ask)
     buffer_text(&launch->input, "}}\n");
 }
 
+static Tokens read_tokens(Json usage)
+{
+    Json total = json_member(usage, "total_tokens");
+    Json output = json_member(usage, "output_tokens");   /* includes thinking */
+    if (total.begin == NULL) {
+        return tokens_read(json_member(usage, "input_tokens"), output);
+    }
+    Tokens tokens = tokens_read(total, output);
+    if (!tokens.known || tokens.input < tokens.output) {
+        return (Tokens){0};
+    }
+    tokens.input -= tokens.output;
+    return tokens;
+}
+
 void agy_event(Reply *reply, Json event)
 {
     Json kind = json_member(event, "event");
@@ -55,6 +70,7 @@ void agy_event(Reply *reply, Json event)
         Json result = json_member(event, "result");
         reply_session(reply, json_member(result, "conversation_id"));
         if (json_is(json_member(result, "status"), "SUCCESS")) {
+            reply->tokens = read_tokens(json_member(result, "usage"));
             reply_text(reply, json_member(result, "response"));
             reply->finished = true;
             return;

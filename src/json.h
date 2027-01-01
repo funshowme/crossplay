@@ -5,6 +5,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 /* One value inside a line of JSON. It points into that line and owns no memory. */
 typedef struct {
@@ -21,6 +22,8 @@ Json json_next(Json *items);
 bool json_is(Json value, const char *text);
 bool json_true(Json value);
 size_t json_number(Json value);
+/* Sets number only for a non-negative integer that fits, including zero. */
+bool json_uint64(Json value, uint64_t *number);
 /* Returns NULL when the value is not a string. The caller frees it. */
 char *json_string(Json value);
 

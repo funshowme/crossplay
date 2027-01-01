@@ -25,6 +25,19 @@ static void test_json(void)
     CHECK(json_parse("{\"a\":1} x").begin == NULL);
     CHECK(json_parse("not json").begin == NULL);
 
+    uint64_t number = 1;
+    CHECK(json_uint64(json_parse("0"), &number) && number == 0);
+    CHECK(json_uint64(json_member(json, "n"), &number) && number == 42);
+    CHECK(json_uint64(json_parse("18446744073709551615"), &number) && number == UINT64_MAX);
+    CHECK(!json_uint64(json_member(json, "missing"), &number));
+    const char *const invalid[] = {
+        "-1", "1.5", "2e3", "\"4\"", "null", "false", "[]", "{}", "18446744073709551616"
+    };
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); i++) {
+        CHECK(!json_uint64(json_parse(invalid[i]), &number));
+    }
+    CHECK(number == UINT64_MAX);
+
     Buffer out = {0};
     json_add_string(&out, "\"引號\"\\\n\t\x01");
     CHECK_TEXT(out.data, "\"\\\"引號\\\"\\\\\\n\\u0009\\u0001\"");

@@ -28,6 +28,19 @@ typedef enum {
     FAIL_OTHER
 } Failure;
 
+/* Token counts are only useful as a pair. Both may be zero. */
+typedef struct {
+    uint64_t input;
+    uint64_t output;
+    bool known;
+} Tokens;
+
+Tokens tokens_read(Json input, Json output);
+/* Adds a cache or reasoning count if present. Bad values and overflow return false. */
+bool tokens_add_optional(uint64_t *total, Json value);
+/* A missing part or an overflow makes the whole sum unknown. */
+Tokens tokens_sum(Tokens first, Tokens second);
+
 /* What came back so far. */
 typedef struct {
     const char *folder;     /* the project; files in it are shown with short paths */
@@ -38,8 +51,10 @@ typedef struct {
     List ran;               /* commands it ran */
     Buffer error;           /* the AI's own explanation of a problem */
     Failure failure;
+    Tokens tokens;
     bool finished;          /* the AI said that its answer is complete */
     bool new_step;          /* used by the OpenCode reader */
+    bool had_step;          /* OpenCode already sent a step_finish, with or without counts */
     List waiting;           /* used by the Claude reader: tools without a result yet */
 } Reply;
 

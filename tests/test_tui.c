@@ -457,6 +457,35 @@ static void raise_rights(void)
     write_text(".crossplay/team.ini", "me = Sam\n[小艾]\nai = claude\ncan = run");
 }
 
+static void just_agree(void)
+{
+}
+
+/* The numbers come from the AI, stay with the chat and start again with a new one. */
+static void test_usage(void)
+{
+    begin("usage", "claude");
+    use_roster("me = Sam\n[小艾]\nai = claude\ncan = read\n");
+    before_yes = just_agree;
+    write_text("mock/claude.txt", "!usage {\"input_tokens\":1200,\"output_tokens\":34}\n收到。\n");
+    static const Step steps[] = {
+        {"傳給 小艾", "/who" ENTER, NULL},
+        {"還沒回答", "嗨" ENTER, NULL},
+        {"  收到。", "/who" ENTER, NULL},
+        {"回答了 1 次 · 輸入 1,200、輸出 34 token", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(steps) == 0);
+    static const Step again[] = {
+        {"傳給 小艾", "/who" ENTER, NULL},
+        {"回答了 1 次 · 輸入 1,200、輸出 34 token", "/new" ENTER, NULL},
+        {"── 新的對話", "/who" ENTER, NULL},
+        {"還沒回答", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(again) == 0);
+}
+
 static void test_confirmation(void)
 {
     begin("confirmation", "claude");
@@ -767,6 +796,7 @@ int main(int argc, char **argv)
     test_change_me();
     test_small_create_window();
     test_cancel();
+    test_usage();
     test_confirmation();
     test_changed_roster();
     test_busy();

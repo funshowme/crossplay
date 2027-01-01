@@ -31,7 +31,7 @@ static const char help[] =
     "停止\n"
     "  Esc         請正在回答的人停下來，也取消後面等著說話的人\n"
     "指令\n"
-    "  /who        看聊天室裡有誰\n"
+    "  /who        看聊天室裡有誰，這次聊天各回答了幾次\n"
     "  /add        再加一個角色，馬上就能一起聊\n"
     "  /new        收起現在的對話，重新開始\n"
     "  /stop       和 Esc 一樣\n"
@@ -549,7 +549,7 @@ static void run_command(Tui *tui, const char *command)
         buffer_free(&text);
     } else if (strcmp(command, "/who") == 0) {
         Buffer text = {0};
-        view_members(&text, &room->team, view_of(tui));
+        view_who(&text, &room->team, &room->chat, view_of(tui));
         buffer_text(&text, "\n輸入 /add 可以再加角色。\n"
                     "想改設定，請編輯 .crossplay/team.ini，再重新執行 crossplay。\n\n");
         draw(tui, text.data);

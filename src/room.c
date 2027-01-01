@@ -284,6 +284,7 @@ static void add_reply(Room *room)
         .ai = copy_text(room->turn.ai->id),
         .session = reply->session == NULL ? NULL : copy_text(reply->session),
         .seen = room->read,
+        .tokens = room->silent ? tokens_sum(room->silent_tokens, reply->tokens) : reply->tokens,
         .changed = take_list(&reply->changed),
         .ran = take_list(&reply->ran)
     });
@@ -307,6 +308,7 @@ static bool ask_for_words(Room *room)
     List ran = take_list(&reply->ran);
     set_memory(&room->memory[room->speaker][room->by_backup], reply->session, room->read);
     room->silent = true;
+    room->silent_tokens = reply->tokens;
     begin(room, room->by_backup);
     room->turn.reply.changed = changed;
     room->turn.reply.ran = ran;

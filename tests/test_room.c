@@ -4,6 +4,8 @@
 #include "check.h"
 #include "prompt.h"
 #include "room.h"
+#include "text.h"
+#include "view.h"
 
 #include <stdlib.h>
 #include <time.h>
@@ -176,6 +178,129 @@ static void test_chain(void)
     CHECK(!contains("mock/claude-3.args", "--resume"));
     CHECK(!contains("mock/claude-3.input", "辛苦了"));
     CHECK(contains(".crossplay/chat.jsonl", "新的開始"));
+    end();
+}
+
+static void check_who(const char *expected)
+{
+    Buffer out = {0};
+    view_who(&out, &room.team, &room.chat, (View){0});
+    CHECK_TEXT(buffer_string(&out), expected);
+    buffer_free(&out);
+}
+
+static void test_tokens(void)
+{
+    begin("tokens", team_of_three);
+    write_text("mock/claude-1.txt", "!usage {\"input_tokens\":12000,\"output_tokens\":600}\n好");
+    write_text("mock/claude-2.txt", "!fail You've hit your limit");
+    write_text("mock/agy-1.txt", "!usage {\"total_tokens\":423,\"output_tokens\":78}\n我來");
+    write_text("mock/codex-1.txt", "!usage {\"input_tokens\":0,\"output_tokens\":0}\n收到");
+    say("@小克 @阿德 嗨");
+    say("@小克 再一次");
+    say("@小克 還有嗎");
+    CHECK(contains(".crossplay/chat.jsonl", "\"tokens_in\":12000,\"tokens_out\":600"));
+    CHECK(contains(".crossplay/chat.jsonl", "\"tokens_in\":345,\"tokens_out\":78"));
+    CHECK(contains(".crossplay/chat.jsonl", "\"tokens_in\":0,\"tokens_out\":0"));
+    static const char expected[] =
+        "  小克  隊長    Claude，只能看檔案（Antigravity 代打）\n"
+        "    回答了 3 次 · 輸入 12,345、輸出 678 token（只計其中 2 次）\n"
+        "  阿德  工程師  Codex，可以改檔案，也能在沙箱裡執行指令\n"
+        "    回答了 1 次 · 輸入 0、輸出 0 token\n"
+        "  小吉  測試員  Antigravity，可以改檔案，也能執行指令\n"
+        "    還沒回答\n";
+    check_who(expected);
+    end();
+    open_room();
+    check_who(expected);
+
+    /* Long names and counts still have to fit in a narrow window. */
+    Buffer out = {0};
+    View narrow = {.width = 24};
+    text_wide_symbols(true);
+    view_who(&out, &room.team, &room.chat, narrow);
+    for (const char *p = out.data; *p != '\0';) {
+        size_t length = strcspn(p, "\n");
+        CHECK(text_width(p, length) <= narrow.width);
+        p += length + (p[length] == '\n');
+    }
+    text_wide_symbols(false);
+    buffer_free(&out);
+
+    CHECK(room_restart(&room));
+    check_who("  小克  隊長    Claude，只能看檔案（Antigravity 代打）\n"
+              "    還沒回答\n"
+              "  阿德  工程師  Codex，可以改檔案，也能在沙箱裡執行指令\n"
+              "    還沒回答\n"
+              "  小吉  測試員  Antigravity，可以改檔案，也能執行指令\n"
+              "    還沒回答\n");
+    end();
+}
+
+static void test_large_tokens(void)
+{
+    begin("large-tokens", "[甲]\nai = opencode\n");
+    write_text("mock/opencode-1.txt", "!usage {\"input\":1,\"output\":1}\n!run ls\n"
+               "!usage {\"input\":4294967295,\"output\":18446744073709551614}\n好了");
+    say("嗨");
+    CHECK(contains(".crossplay/chat.jsonl",
+                   "\"tokens_in\":4294967296,\"tokens_out\":18446744073709551615"));
+    end();
+    open_room();
+    check_who("  甲  隊員  OpenCode，只能看檔案\n"
+              "    回答了 1 次 · 輸入 4,294,967,296、"
+              "輸出 18,446,744,073,709,551,615 token\n");
+    write_text("mock/opencode-2.txt", "!usage {\"input\":2,\"output\":1}\n好");
+    say("再來");
+    check_who("  甲  隊員  OpenCode，只能看檔案\n"
+              "    回答了 2 次 · 用量總和過大，無法顯示\n");
+    end();
+}
+
+static void test_missing_tokens(void)
+{
+    /* The text survived, but only the earlier tool step reported its counts. */
+    begin("unfinished-step", "[甲]\nai = opencode\n");
+    write_text("mock/opencode-1.txt", "!usage {\"input\":8,\"output\":1}\n!run ls\n"
+               "!event {\"type\":\"text\",\"part\":{\"text\":\"好了\"}}\n!exit 0");
+    say("嗨");
+    check_chat("使用者: 嗨\n甲: 好了\n");
+    CHECK(!contains(".crossplay/chat.jsonl", "\"tokens_"));
+    end();
+
+    begin("missing-tokens", "[甲]\nai = codex\n");
+    write_text("mock/codex-1.txt", "!usage {\"input_tokens\":1,\"output_tokens\":2}");
+    write_text("mock/codex-2.txt", "第二次沒用量");
+    write_text("mock/codex-3.txt", "");
+    write_text("mock/codex-4.txt", "!usage {\"input_tokens\":2,\"output_tokens\":1}\n"
+               "第一次沒用量");
+    write_text("mock/codex-5.txt", "!usage {\"input_tokens\":18446744073709551615,"
+               "\"output_tokens\":0}");
+    write_text("mock/codex-6.txt", "!usage {\"input_tokens\":1,\"output_tokens\":0}\n超過上限");
+    say("一");
+    say("二");
+    say("三");
+    CHECK(!contains(".crossplay/chat.jsonl", "\"tokens_"));
+    check_who("  甲  隊員  Codex，只能看檔案\n    回答了 3 次\n");
+    end();
+
+    /* Keep old and damaged replies, but ignore their counts and those on non-AI messages. */
+    write_text(".crossplay/chat.jsonl",
+               "{\"from\":\"甲\",\"ai\":\"codex\",\"text\":\"a\"}\n"
+               "{\"from\":\"甲\",\"ai\":\"codex\",\"text\":\"b\",\"tokens_in\":1}\n"
+               "{\"from\":\"甲\",\"ai\":\"codex\",\"text\":\"c\",\"tokens_out\":2}\n"
+               "{\"from\":\"甲\",\"ai\":\"codex\",\"text\":\"d\",\"tokens_in\":-1,"
+               "\"tokens_out\":0}\n"
+               "{\"from\":\"甲\",\"ai\":\"codex\",\"text\":\"e\",\"tokens_in\":0,"
+               "\"tokens_out\":18446744073709551616}\n"
+               "{\"from\":\"甲\",\"text\":\"f\",\"tokens_in\":1,\"tokens_out\":1}\n"
+               "{\"ai\":\"codex\",\"text\":\"g\",\"tokens_in\":1,\"tokens_out\":1}\n");
+    open_room();
+    CHECK(room.chat.count == 7);
+    for (size_t i = 0; i < room.chat.count; i++) {
+        CHECK(!room.chat.messages[i].tokens.known);
+    }
+    check_who("  甲  隊員  Codex，只能看檔案\n    回答了 5 次\n");
     end();
 }
 
@@ -458,8 +583,10 @@ static void test_linked_chat(void)
 static void test_silent(void)
 {
     begin("silent", team_of_three);
-    write_text("mock/codex-1.txt", "!write c.c\n!run gcc c.c");
-    write_text("mock/codex-2.txt", "!run make\n寫好了，@小吉 請檢查");
+    write_text("mock/codex-1.txt", "!write c.c\n!run gcc c.c\n"
+               "!usage {\"input_tokens\":70,\"output_tokens\":3}");
+    write_text("mock/codex-2.txt", "!run make\n!usage {\"input_tokens\":150,\"output_tokens\":20}\n"
+               "寫好了，@小吉 請檢查");
     write_text("mock/agy-1.txt", "");
     write_text("mock/agy-2.txt", "");
     say("@阿德 寫 c.c");
@@ -467,6 +594,7 @@ static void test_silent(void)
     CHECK(contains("mock/codex-2.args", "\ncodex-session-1\n"));
     CHECK(contains("mock/codex-2.input", "沒有留下任何文字"));
     CHECK(room.chat.messages[1].changed.count == 1 && room.chat.messages[1].ran.count == 2);
+    CHECK(contains(".crossplay/chat.jsonl", "\"tokens_in\":220,\"tokens_out\":23"));
 
     /* What the human says meanwhile is still news for the next turn. */
     write_text("mock/codex-3.txt", "");
@@ -770,6 +898,9 @@ int main(int argc, char **argv)
     folder_create(path.data);
     work = path.data;
     test_chain();
+    test_tokens();
+    test_large_tokens();
+    test_missing_tokens();
     test_saved_sessions();
     test_notices();
     test_code_blocks();

@@ -100,6 +100,19 @@ static void add_tool_result(Reply *reply, Json result)
     free(id);
 }
 
+/* Claude reports cached input separately from the rest of the input. */
+static Tokens read_tokens(Json usage)
+{
+    Tokens tokens = tokens_read(json_member(usage, "input_tokens"),
+                                json_member(usage, "output_tokens"));
+    if (!tokens.known
+        || !tokens_add_optional(&tokens.input, json_member(usage, "cache_creation_input_tokens"))
+        || !tokens_add_optional(&tokens.input, json_member(usage, "cache_read_input_tokens"))) {
+        return (Tokens){0};
+    }
+    return tokens;
+}
+
 void claude_event(Reply *reply, Json event)
 {
     Json type = json_member(event, "type");
@@ -132,6 +145,7 @@ void claude_event(Reply *reply, Json event)
         reply_session(reply, json_member(event, "session_id"));
         if (json_is(json_member(event, "subtype"), "success")
             && !json_true(json_member(event, "is_error"))) {
+            reply->tokens = read_tokens(json_member(event, "usage"));
             reply_text(reply, json_member(event, "result"));
             reply->finished = true;
             return;

@@ -4,6 +4,7 @@
 #include "json.h"
 #include "text.h"
 
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -82,6 +83,9 @@ static void read_line(Chat *chat, const char *line)
         message.ai = NULL;
         message.session = NULL;
         message.seen = 0;
+    } else if (message.ai != NULL) {
+        message.tokens = tokens_read(json_member(json, "tokens_in"),
+                                     json_member(json, "tokens_out"));
     }
     keep(chat, message);
 }
@@ -161,6 +165,10 @@ void chat_add(Chat *chat, Message message)
     add_field(&line, "session", message.session);
     if (message.ai != NULL) {
         buffer_format(&line, ",\"seen\":%lu", (unsigned long)message.seen);
+        if (message.tokens.known) {
+            buffer_format(&line, ",\"tokens_in\":%" PRIu64 ",\"tokens_out\":%" PRIu64,
+                          message.tokens.input, message.tokens.output);
+        }
     }
     add_list(&line, "changed", &message.changed);
     add_list(&line, "ran", &message.ran);

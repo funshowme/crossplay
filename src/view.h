@@ -18,6 +18,8 @@ void view_message(Buffer *out, const Team *team, const Message *message, View vi
 void view_text(Buffer *out, const char *text, View view);
 /* The members with their jobs, AIs and permissions. */
 void view_members(Buffer *out, const Team *team, View view);
+/* The same list with reply counts and reported token use in this chat. */
+void view_who(Buffer *out, const Team *team, const Chat *chat, View view);
 /* Turns on the color of a member. */
 void view_color(Buffer *out, size_t member, bool color);
 

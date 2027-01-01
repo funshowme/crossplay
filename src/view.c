@@ -8,6 +8,7 @@
 /* The style of one character: flags, and in the higher bits a member plus one. */
 enum { BOLD = 1, CODE = 2, DIM = 4, MEMBER = 8 };
 enum { MAX_ROLE = 20 };     /* columns for a job in the list of members */
+enum { MIN_WRAP = 10 };     /* leave at least this much room for text after an indent */
 
 const char view_bold[] = "\x1b[1m";
 const char view_dim[] = "\x1b[2m";
@@ -162,7 +163,7 @@ static void put_paragraph(Buffer *out, Cells *cells, int indent, int hang, View 
     size_t start = 0;
     do {
         int room = view.width == 0 ? INT_MAX : view.width - indent - (start == 0 ? 0 : hang);
-        room = room < 10 ? 10 : room;
+        room = room < MIN_WRAP ? MIN_WRAP : room;
         size_t end = start;
         int used = 0;
         while (end < cells->count && used + cells->items[end].glyph.width <= room) {
@@ -365,8 +366,77 @@ static void add_column(Cells *cells, const char *text, int width, int style)
     }
 }
 
+typedef struct {
+    size_t replies;
+    size_t counted;     /* replies for which the AI reported both counts */
+    Tokens total;
+} Usage;
+
+static void count_replies(Usage usage[MAX_MEMBERS], const Team *team, const Chat *chat)
+{
+    for (size_t i = 0; i < chat->count; i++) {
+        const Message *message = &chat->messages[i];
+        /* A backup answers under the same character's name. */
+        int index = message->ai == NULL ? -1 : find_member(team, message->name);
+        if (index < 0) {
+            continue;
+        }
+        Usage *member = &usage[index];
+        member->replies++;
+        if (message->tokens.known) {
+            member->total = member->counted == 0 ? message->tokens
+                : tokens_sum(member->total, message->tokens);
+            member->counted++;
+        }
+    }
+}
+
+/* Put a comma before each group of three digits, in any locale. */
+static void add_number(Buffer *out, uint64_t number)
+{
+    if (number < 1000) {
+        buffer_format(out, "%u", (unsigned)number);
+    } else {
+        add_number(out, number / 1000);
+        buffer_format(out, ",%03u", (unsigned)(number % 1000));
+    }
+}
+
+static void add_usage(Buffer *out, const Usage *usage)
+{
+    if (usage->replies == 0) {
+        buffer_text(out, "還沒回答");
+        return;
+    }
+    buffer_format(out, "回答了 %u 次", (unsigned)usage->replies);
+    if (usage->counted == 0) {
+        return;
+    }
+    if (usage->total.known) {
+        buffer_text(out, " · 輸入 ");
+        add_number(out, usage->total.input);
+        buffer_text(out, "、輸出 ");
+        add_number(out, usage->total.output);
+        buffer_text(out, " token");
+    } else {
+        buffer_text(out, " · 用量總和過大，無法顯示");
+    }
+    if (usage->counted < usage->replies) {
+        buffer_format(out, "（只計其中 %u 次）", (unsigned)usage->counted);
+    }
+}
+
 void view_members(Buffer *out, const Team *team, View view)
 {
+    view_who(out, team, NULL, view);
+}
+
+void view_who(Buffer *out, const Team *team, const Chat *chat, View view)
+{
+    Usage usage[MAX_MEMBERS] = {0};
+    if (chat != NULL) {
+        count_replies(usage, team, chat);
+    }
     Buffer jobs[MAX_MEMBERS] = {{0}};
     int names = 0;
     int roles = 0;
@@ -377,6 +447,10 @@ void view_members(Buffer *out, const Team *team, View view)
         int role = text_width(buffer_string(&jobs[i]), jobs[i].size);
         names = name > names ? name : names;
         roles = role > roles ? role : roles;
+    }
+    int hang = names + roles + 4;
+    if (chat != NULL && view.width != 0 && view.width < 2 + hang + MIN_WRAP) {
+        hang = 2;   /* In a narrow /who, line up with the counts instead of the AI column. */
     }
     for (size_t i = 0; i < team->count; i++) {
         const Member *member = &team->members[i];
@@ -396,7 +470,13 @@ void view_members(Buffer *out, const Team *team, View view)
         add_column(&cells, member->name, names, MEMBER * ((int)i + 1));
         add_column(&cells, buffer_string(&jobs[i]), roles, 0);
         add_plain(&cells, text.data, text.size, DIM);
-        put_paragraph(out, &cells, 2, names + roles + 4, view);
+        put_paragraph(out, &cells, 2, hang, view);
+        if (chat != NULL) {
+            buffer_clear(&text);
+            add_usage(&text, &usage[i]);
+            add_plain(&cells, text.data, text.size, 0);
+            put_paragraph(out, &cells, 4, 0, view);
+        }
         free(cells.items);
         buffer_free(&text);
         buffer_free(&jobs[i]);

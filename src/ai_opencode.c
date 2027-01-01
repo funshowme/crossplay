@@ -37,6 +37,19 @@ void opencode_prepare(Launch *launch, const Ask *ask)
     buffer_text(&launch->input, ask->prompt);
 }
 
+static Tokens step_tokens(Json counts)
+{
+    Tokens tokens = tokens_read(json_member(counts, "input"), json_member(counts, "output"));
+    Json cache = json_member(counts, "cache");
+    if (!tokens.known || (cache.begin != NULL && *cache.begin != '{')
+        || !tokens_add_optional(&tokens.input, json_member(cache, "read"))
+        || !tokens_add_optional(&tokens.input, json_member(cache, "write"))
+        || !tokens_add_optional(&tokens.output, json_member(counts, "reasoning"))) {
+        return (Tokens){0};
+    }
+    return tokens;
+}
+
 void opencode_event(Reply *reply, Json event)
 {
     Json type = json_member(event, "type");
@@ -61,6 +74,10 @@ void opencode_event(Reply *reply, Json event)
                    json_is(status, "completed") ? TOOL_DONE
                    : json_is(status, "error") ? TOOL_FAILED : TOOL_STARTED);
     } else if (json_is(type, "step_finish")) {
+        /* Count every step, even the ones that only used a tool. */
+        Tokens step = step_tokens(json_member(part, "tokens"));
+        reply->tokens = reply->had_step ? tokens_sum(reply->tokens, step) : step;
+        reply->had_step = true;
         Json reason = json_member(part, "reason");
         reply->finished = !json_is(reason, "tool-calls") && !json_is(reason, "error");
     } else if (json_is(type, "error")) {

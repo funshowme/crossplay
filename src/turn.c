@@ -199,6 +199,10 @@ static void finish(Turn *turn, int exit_code)
         buffer_free(&clean);
     } else {
         handle_line(turn);
+        /* Without a final event the text may be usable, but earlier steps are only a subtotal. */
+        if (!reply->finished) {
+            reply->tokens = (Tokens){0};
+        }
     }
     if (turn->stopped != FAIL_NONE) {
         reply->failure = turn->stopped;

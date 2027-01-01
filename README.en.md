@@ -204,9 +204,9 @@ While you make a character with `/add`, both Esc and Ctrl+C cancel.
 
 AIs count text in tokens. One token is about one short word or a part of a longer one. `/who` shows the total of this chat, and `/new` starts again from zero:
 
-- Read: what the AI took in, with the rules of the chat, the conversation and the files it looked at. Text that it read again counts again. Some companies charge less for that.
-- Written: what the AI produced, with its thinking.
-- You only see numbers that the tool of that company reports. Nothing is estimated. Attempts without an answer are not counted, so the real usage can be a little higher.
+- Input: what the AI took in, with the rules of the chat, the conversation and the files it looked at. Text that it read again counts again. Some companies charge less for that.
+- Output: what the AI produced, with its thinking.
+- You only see numbers that the tool of that company reports. Nothing is estimated. If only some of the answers came with numbers, it says how many were counted. Attempts without an answer are not counted, so the real usage can be a little higher.
 
 ### Language
 
