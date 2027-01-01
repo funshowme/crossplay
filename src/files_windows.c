@@ -239,6 +239,28 @@ bool file_is_link(const char *path)
     return link;
 }
 
+char *file_resolve(const char *path)
+{
+    wchar_t *wide = win_to_wide(path);
+    if (wide == NULL) {
+        return NULL;
+    }
+    /* This also opens folders, and files that somebody else is using. */
+    HANDLE file = CreateFileW(wide, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                              NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    free(wide);
+    if (file == INVALID_HANDLE_VALUE) {
+        return NULL;
+    }
+    DWORD capacity = GetFinalPathNameByHandleW(file, NULL, 0, 0);
+    wchar_t *full = must_realloc(NULL, ((size_t)capacity + 1) * sizeof(*full));
+    DWORD length = GetFinalPathNameByHandleW(file, full, capacity + 1, 0);
+    CloseHandle(file);
+    char *result = length == 0 || length > capacity ? NULL : win_to_utf8(full);
+    free(full);
+    return result;
+}
+
 bool folder_create(const char *path)
 {
     wchar_t *wide = win_to_wide(path);

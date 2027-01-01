@@ -27,6 +27,8 @@ FileResult file_create(const char *path, const char *data, size_t size);
 FileResult file_move(const char *from, const char *to);
 void file_remove(const char *path);
 bool file_is_link(const char *path);
+/* Follows every link in path. Returns NULL when nothing is there. The caller frees it. */
+char *file_resolve(const char *path);
 /* Also succeeds when the folder is already there. */
 bool folder_create(const char *path);
 /* Returns the full path of an existing folder, or NULL. The caller frees it. */

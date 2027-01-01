@@ -1,4 +1,5 @@
 #include "acp.h"
+#include "files.h"
 #include "lang.h"
 #include "text.h"
 
@@ -171,23 +172,9 @@ void acp_free(Acp *acp)
     *acp = (Acp){0};
 }
 
-static bool is_file_url(const char *path)
-{
-    return strlen(path) >= 7 && text_same(path, "file://", 7);
-}
-
 /* Normalizes a path by collapsing "." and ".." without touching the disk. */
 static bool normalize_path(Buffer *out, const char *path, bool windows)
 {
-    if (is_file_url(path)) {
-        if (strchr(path, '%') != NULL) {
-            return false;
-        }
-        path += 7;
-        if (windows && path[0] == '/' && path[1] != '\0' && path[2] == ':') {
-            path++;
-        }
-    }
     char prefix[4] = "";
     size_t root_len = 0;
     if (windows && ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z'))
@@ -260,14 +247,66 @@ static bool path_is_windows(const char *path)
 
 static bool path_is_absolute(const char *path, bool windows)
 {
-    if (is_file_url(path)) {
-        return true;
-    }
     if (path[0] == '/' || (windows && path[0] == '\\')) {
         return true;
     }
     return windows && ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z'))
         && path[1] == ':';
+}
+
+/* Returns the path in a file:// address, or NULL when it is not a plain one. */
+static const char *skip_file_scheme(const char *path, bool windows)
+{
+    if (strlen(path) < 7 || !text_same(path, "file://", 7)) {
+        return path;
+    }
+    path += 7;
+    if (windows && path[0] == '/' && path[1] != '\0' && path[2] == ':') {
+        path++;
+    }
+    return strchr(path, '%') == NULL && path_is_absolute(path, windows) ? path : NULL;
+}
+
+/* Follows the links in path. What does not exist yet stays as it is. Returns NULL for a link
+   to something that is not there, because writing to it would make a file somewhere else. */
+static char *follow_links(const char *path)
+{
+    size_t root = path[0] != '/' && path[0] != '\0' && path[1] == ':' ? 2 : 0;
+    for (size_t end = strlen(path); end > root; end--) {
+        if (path[end] != '\0' && path[end] != '/' && path[end] != '\\') {
+            continue;
+        }
+        char *part = copy_bytes(path, end);
+        char *real = file_resolve(part);
+        bool broken = real == NULL && file_is_link(part);
+        free(part);
+        if (broken) {
+            return NULL;
+        }
+        if (real != NULL) {
+            Buffer full = {0};
+            buffer_format(&full, "%s/%s", real, path + end);
+            free(real);
+            return full.data;
+        }
+    }
+    return copy_text(path);
+}
+
+static bool leads_inside(const Buffer *base, const char *path, bool windows)
+{
+    char *real = follow_links(path);
+    Buffer full = {0};
+    bool inside = false;
+    if (real != NULL && normalize_path(&full, real, windows) && full.size >= base->size) {
+        bool same = windows ? text_same(full.data, base->data, base->size)
+            : memcmp(full.data, base->data, base->size) == 0;
+        inside = same && (full.size == base->size || base->data[base->size - 1] == '/'
+                          || full.data[base->size] == '/');
+    }
+    free(real);
+    buffer_free(&full);
+    return inside;
 }
 
 /* Returns true when path is guaranteed to stay inside folder. Fails closed on bad paths. */
@@ -280,31 +319,26 @@ static bool path_inside_folder(const char *folder, const char *path)
         return false;
     }
     bool windows = path_is_windows(folder) || path_is_windows(path);
-    Buffer base = {0};
+    path = skip_file_scheme(path, windows);
+    if (path == NULL) {
+        return false;
+    }
     Buffer full = {0};
-    Buffer norm = {0};
-    bool ok = normalize_path(&base, folder, windows);
-    if (ok) {
-        if (path_is_absolute(path, windows)) {
-            buffer_text(&full, path);
-        } else {
-            buffer_format(&full, "%s/%s", folder, path);
-        }
-        ok = normalize_path(&norm, buffer_string(&full), windows);
+    if (!path_is_absolute(path, windows)) {
+        buffer_format(&full, "%s/", folder);
     }
-    bool inside = false;
-    if (ok) {
-        const char *b = buffer_string(&base);
-        const char *n = buffer_string(&norm);
-        size_t blen = base.size;
-        size_t nlen = norm.size;
-        bool prefix = nlen >= blen
-            && (windows ? text_same(n, b, blen) : memcmp(n, b, blen) == 0);
-        inside = prefix && (nlen == blen || (blen > 0 && b[blen - 1] == '/') || n[blen] == '/');
-    }
+    buffer_text(&full, path);
+    char *real = follow_links(folder);
+    Buffer base = {0};
+    Buffer tidy = {0};
+    /* Some programs follow a link before "..", and others the other way round. */
+    bool inside = real != NULL && normalize_path(&base, real, windows)
+        && normalize_path(&tidy, full.data, windows)
+        && leads_inside(&base, full.data, windows) && leads_inside(&base, tidy.data, windows);
+    free(real);
     buffer_free(&base);
     buffer_free(&full);
-    buffer_free(&norm);
+    buffer_free(&tidy);
     return inside;
 }
 
@@ -535,6 +569,11 @@ static AcpTool *record_tool(Acp *acp, Json tool_call)
         free(kind);
     }
     const char *k = tool->kind == NULL ? "" : tool->kind;
+    /* A new list of places takes the place of the earlier one. */
+    Json places = json_items(json_member(tool_call, "locations"));
+    if (json_next(&places).begin != NULL) {
+        list_free(&tool->paths);
+    }
     scan_tool_paths(acp->folder, tool_call, k, &tool->has_path, &tool->outside, &tool->paths);
     if (has_raw_command(json_member(tool_call, "rawInput"))) {
         tool->has_command = true;
@@ -639,8 +678,11 @@ static void handle_text_chunk(Acp *acp, Reply *reply, Json update)
         return;
     }
     char *msg_id = json_string(json_member(update, "messageId"));
-    bool same_msg = msg_id != NULL && *msg_id != '\0' && acp->message_id != NULL
-        && strcmp(msg_id, acp->message_id) == 0;
+    bool known = msg_id != NULL && *msg_id != '\0' && acp->message_id != NULL;
+    bool same_msg = known && strcmp(msg_id, acp->message_id) == 0;
+    if (known && !same_msg) {
+        acp->has_segment = false;
+    }
     if (acp->has_segment || same_msg) {
         acp->reset_text = false;
         acp->has_segment = true;
@@ -658,6 +700,8 @@ static void handle_text_chunk(Acp *acp, Reply *reply, Json update)
             if (acp->reset_text) {
                 buffer_clear(&reply->text);
                 acp->reset_text = false;
+            } else if (reply->text.size != 0) {
+                buffer_text(&reply->text, "\n\n");
             }
             /* Keep any trailing whitespace from this chunk so the next chunk joins cleanly. */
             buffer_add(&reply->text, start,

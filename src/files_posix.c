@@ -153,6 +153,11 @@ bool file_is_link(const char *path)
     return lstat(path, &info) == 0 && S_ISLNK(info.st_mode);
 }
 
+char *file_resolve(const char *path)
+{
+    return realpath(path, NULL);
+}
+
 bool folder_create(const char *path)
 {
     struct stat info;

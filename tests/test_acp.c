@@ -2,10 +2,14 @@
 
 #include "acp.h"
 #include "check.h"
+#include "files.h"
 #include "lang.h"
 
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 /* Takes the next queued outgoing JSON line from acp->out. */
 static char *take_line(Acp *acp)
@@ -1247,6 +1251,15 @@ static void test_doing(void)
     CHECK_TEXT(buffer_string(&reply.status), "");
     CHECK(reply.doing.count == 0 && list_has(&reply.changed, "a.c"));
 
+    /* A new list of places takes the place of the earlier one. */
+    sends(&acp, &reply, "tool_call",
+          "\"toolCallId\":\"t3\",\"kind\":\"edit\","
+          "\"locations\":[{\"path\":\"/project/src\"}],\"status\":\"in_progress\"");
+    sends(&acp, &reply, "tool_call_update",
+          "\"toolCallId\":\"t3\",\"locations\":[{\"path\":\"/project/src/b.c\"}],"
+          "\"status\":\"completed\"");
+    CHECK(reply.changed.count == 2 && list_has(&reply.changed, "src/b.c"));
+
     /* Two at the same time, and the newer one ends first. */
     sends(&acp, &reply, "tool_call",
           "\"toolCallId\":\"c1\",\"kind\":\"read\","
@@ -1401,6 +1414,78 @@ static void test_only_while_answering(void)
     }
 }
 
+#ifndef _WIN32
+static void path_request(Buffer *tool, const char *kind, const char *folder, const char *path)
+{
+    buffer_format(tool, "\"toolCallId\":\"%s %s\",\"kind\":\"%s\","
+                  "\"locations\":[{\"path\":\"%s%s%s\"}]", kind, path, kind, folder,
+                  *folder == '\0' ? "" : "/", path);
+}
+
+/* A project can contain links that lead out of it. */
+static void test_links(const char *work)
+{
+    static const struct {
+        const char *path;
+        bool inside;
+    } cases[] = {
+        {"src/new.c", true}, {"src/a/b/new.c", true}, {"inner/new.c", true}, {"inner", true},
+        {"none/../src/new.c", true},
+        {"out", false}, {"out/", false}, {"out/new.c", false}, {"out/a/b/new.c", false},
+        {"out/../new.c", false}, {"none/../out/new.c", false}, {"inner/../out/x", false},
+        {"lost", false}, {"lost/", false}, {"lost/new.c", false}, {"drive:/new.c", false},
+    };
+    Buffer path = {0};
+    CHECK(folder_create(work) && chdir(work) == 0 && folder_create("other")
+          && folder_create("project") && folder_create("project/src"));
+    CHECK(symlink("src", "project/inner") == 0 && symlink("../other", "project/out") == 0
+          && symlink("../other/gone", "project/lost") == 0
+          && symlink("../other", "project/drive:") == 0 && symlink("project", "alias") == 0);
+    char *folder = folder_resolve("project");
+    char *alias = folder_resolve(".");
+    buffer_format(&path, "%s/alias", alias);
+
+    Acp acp;
+    Reply reply;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
+        /* The same file, once with its full path and once seen from the project. */
+        for (int full = 0; full < 2; full++) {
+            Buffer tool = {0};
+            path_request(&tool, "edit", full ? folder : "", cases[i].path);
+            start_at_prompt(&acp, &reply, CAN_EDIT, folder);
+            if (allows(&acp, &reply, tool.data) != cases[i].inside) {
+                fprintf(stderr, "edit %s\n", cases[i].path);
+                CHECK(false);
+            }
+            buffer_clear(&tool);
+            path_request(&tool, "read", full ? folder : "", cases[i].path);
+            CHECK(allows(&acp, &reply, tool.data) == cases[i].inside);
+            buffer_free(&tool);
+            acp_free(&acp);
+            reply_free(&reply);
+        }
+    }
+
+    /* Another name for the same folder is fine. */
+    Buffer tool = {0};
+    start_at_prompt(&acp, &reply, CAN_EDIT, folder);
+    path_request(&tool, "edit", path.data, "src/new.c");
+    CHECK(allows(&acp, &reply, tool.data));
+    acp_free(&acp);
+    reply_free(&reply);
+    buffer_clear(&tool);
+    start_at_prompt(&acp, &reply, CAN_EDIT, path.data);
+    path_request(&tool, "edit", folder, "src/new.c");
+    CHECK(allows(&acp, &reply, tool.data));
+    acp_free(&acp);
+    reply_free(&reply);
+    buffer_free(&tool);
+    buffer_free(&path);
+    free(alias);
+    free(folder);
+}
+#endif
+
 /* What does not belong to this conversation is neither shown nor allowed. */
 static void test_other_session(void)
 {
@@ -1521,6 +1606,22 @@ static void test_message_id(void)
     acp_free(&acp);
     reply_free(&reply);
 
+    /* Two messages without a tool between them are two paragraphs. */
+    start_at_prompt(&acp, &reply, CAN_READ, "/project");
+    sends(&acp, &reply, "agent_message_chunk",
+          "\"messageId\":\"m1\",\"content\":{\"type\":\"text\",\"text\":\"One\"}");
+    sends(&acp, &reply, "agent_message_chunk",
+          "\"messageId\":\"m2\",\"content\":{\"type\":\"text\",\"text\":\"\\n\"}");
+    sends(&acp, &reply, "agent_message_chunk",
+          "\"messageId\":\"m2\",\"content\":{\"type\":\"text\",\"text\":\"Two\"}");
+    sends(&acp, &reply, "agent_message_chunk",
+          "\"messageId\":\"m2\",\"content\":{\"type\":\"text\",\"text\":\" three\"}");
+    sends(&acp, &reply, "agent_message_chunk",
+          "\"content\":{\"type\":\"text\",\"text\":\".\"}");
+    CHECK_TEXT(buffer_string(&reply.text), "One\n\nTwo three.");
+    acp_free(&acp);
+    reply_free(&reply);
+
     /* Another message after a tool takes the place of the earlier one. */
     start_at_prompt(&acp, &reply, CAN_READ, "/project");
     sends(&acp, &reply, "agent_message_chunk",
@@ -1614,8 +1715,11 @@ static void test_only_reject_always(void)
     reply_free(&reply);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    if (argc != 2) {
+        return 2;
+    }
     lang_english = false;
     test_basic_flow_and_streaming();
     test_keep_text_when_nothing_after_tool();
@@ -1632,6 +1736,11 @@ int main(void)
     test_doing();
     test_refused_doing();
     test_only_while_answering();
+#ifndef _WIN32
+    test_links(argv[1]);
+#else
+    (void)argv;
+#endif
     test_other_session();
     test_no_stop_reason();
     test_message_id();
