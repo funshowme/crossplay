@@ -160,11 +160,11 @@ crossplay
 
 `crossplay` looks at which AIs your computer has and puts a team together for you:
 
-- Three or more: a product manager, an engineer and a tester, each played by another AI.
+- Three or more AIs of section 1: a product manager, an engineer and a tester, each played by another AI.
 - Two: a product manager and an engineer, each played by another AI.
-- Only one: it plays both the product manager and the engineer.
+- Fewer than two: AIs of section 11 join until there are two. If there are none, the same AI plays both the product manager and the engineer.
 
-The five AIs of section 1 come first. Those of section 11 only join when there are fewer than two of them.
+When it finds no AI at all, it asks you to make the first character yourself, with another AI or a program of your own.
 
 Just press Enter for "Use this team" and start to chat. Choose "Change it" to adjust something first, or "Make my own" to start with a character of your own. Esc leaves without saving anything.
 
@@ -241,10 +241,10 @@ To select text with the mouse, hold Shift while you drag (Fn in the Terminal of 
 | --- | --- |
 | `/add` | Make another character, also as `/add name` |
 | `/edit` | Change a character or let it leave, also as `/edit name` |
-| `/permission` | Choose what everybody may do |
+| `/permission` | Choose what everybody may do, also as `/permission name` |
 | `/who` | See who is in the chat room, how often each one answered in this chat and how many tokens that took |
 | `/copy` | Copy the last answer |
-| `/name` | Change what everybody calls you |
+| `/name` | Change what everybody calls you, also as `/name name` |
 | `/help` | See the help |
 | `/new` | Put this conversation away and start a new one |
 | `/stop` | The same as Esc |
@@ -305,7 +305,7 @@ Every `[name]` is a character. There can be up to 8, and the first one leads the
 | `role` | The job |
 | `persona` | Personality and way of speaking. The more clearly you write it, the more life the character has |
 | `can` | What it may do: `read`, `edit` or `run`, explained in the next section. Without it: `read` |
-| `effort` | How long to think: `low`, `medium` or `high`. OpenCode has no such option and ignores it |
+| `effort` | How long to think: `low`, `medium` or `high`. Some AIs, for example OpenCode, have no such option and ignore it |
 | `backup` | Which AI steps in when the first one does not work, written like `ai` |
 
 One AI can play several characters, and each of them has its own memory.
@@ -359,7 +359,7 @@ Please know before you start:
 - `run` with OpenCode has no checks at all, so be careful. You see a reminder when you make such a character.
 - Commands in the sandbox of Codex have no network, so work such as downloading packages fails.
 - Ubuntu 24.04 and later do not let Antigravity make a sandbox by default. Then it can only change files and not run commands, and the chat room says so. To allow it, follow the [official steps](https://antigravity.google/docs/sandbox/#ubuntu-apparmor-user-namespace-restriction), which add an AppArmor profile for `agy` only.
-- Characters cannot use the MCP servers that you set up in the tools. MCP is a kind of add-on that lets an AI use outside services such as your mail or GitHub. The limits above do not cover it, so all of it is blocked. The AIs of section 11 and "other AI" are the exception: turn off their MCP servers in the tool itself.
+- Characters cannot use the MCP servers that you set up in the tools. MCP is a kind of add-on that lets an AI use outside services such as your mail or GitHub. The limits above do not cover it, so all of it is blocked. The AIs of section 11 and "other AI" are the exception: Crossplay refuses when they ask, but they may not ask. So turn off their MCP servers in the tool itself.
 - You do not need to confirm characters that you made or changed in the chat room. If the AIs, rights or programs in `team.ini` change, `crossplay` lists what every character may do and asks you to agree once. So neither somebody else's project nor an AI can secretly give a character more rights.
 - The tools still read your personal settings, such as `CLAUDE.md` and `AGENTS.md`.
 
@@ -389,7 +389,7 @@ Exit codes:
 | --- | --- |
 | 0 | Everything went well |
 | 1 | A character could not answer, or the conversation could not be saved |
-| 2 | The command is wrong, there are no characters yet, the team file has a problem, or there is no AI to use |
+| 2 | The command is wrong, there are no characters yet, or the team file has a problem |
 | 3 | `max_turns` was reached and somebody is still waiting to speak |
 | 130 | Stopped with Ctrl+C, or left before the chat started |
 
@@ -423,6 +423,8 @@ Apart from the tools of the companies, `crossplay` does not send anything anywhe
 **Nothing can be pasted after `/copy`.** Some terminals do not let programs use the clipboard, and some need a setting for it. Hold Shift, select the text with the mouse, and copy it the way your terminal does.
 
 **A tool is not in PATH.** Say where it is with an environment variable: `CROSSPLAY_CLAUDE`, `CROSSPLAY_CODEX`, `CROSSPLAY_AGY`, `CROSSPLAY_OPENCODE` or `CROSSPLAY_GROK`. The other AIs have no such variable. Choose "other AI" and write the full path into the command.
+
+**On Windows, something is installed but is not found or does not start.** `crossplay` only knows `.exe` files and programs that npm has installed. When a tool only comes as `.bat` or `.ps1`, install it with npm instead, or choose "other AI" and write the full path of its `.exe`.
 
 ## 10. For people who want to change the program
 
@@ -460,7 +462,7 @@ ctest --test-dir build-windows --output-on-failure
 
 In December 2026, on Windows 11 with real accounts: Claude Code 2.1.331, Codex 0.153.4, Antigravity CLI 1.5.25 and OpenCode 2.6.6, and also a local model with Ollama.
 
-In January 2027, on Linux with real accounts: Claude Code 2.1.358, Codex 0.180.0, Antigravity CLI 1.6.7 and OpenCode 2.4.2. This covered making characters, chatting, going on with a conversation and the token counts. The first three also changed files. The new window was tried there with Claude Code, Antigravity and OpenCode 2.7.0, also inside herdr.
+In January 2027, on Linux with real accounts: Claude Code 2.1.358, Codex 0.180.0, Antigravity CLI 1.6.7 and OpenCode 2.4.2. This covered making characters, chatting, going on with a conversation and the token counts. The first three also changed files. The new window was tried there with Claude Code, Antigravity and OpenCode 2.7.0, also inside herdr. Section 11 says which programs were tried with ACP.
 
 Not tested yet:
 
@@ -479,6 +481,18 @@ Many AI tools speak [ACP](https://agentclientprotocol.com/) (Agent Client Protoc
 - If you are not signed in, the chat room tells you which command to run. Crossplay never asks for a password or a key.
 - What they may do cannot be guaranteed. Section 6 explains why.
 - For a program that is not in the table, choose "other AI" and write the command yourself, as in "Other programs" in section 5.
+- Some of these programs have a name that other tools also use, for example `goose` and `duo`. They never join a team by themselves, so you have to choose them.
+
+### Really tried
+
+In January 2027, on Linux with real accounts, these two programs were used as "other AI":
+
+| Command | What was tried |
+| --- | --- |
+| `agy acp` (Antigravity CLI 1.6.7) | Chatting, going on with a conversation, reading and changing files, running commands, and stopping in the middle of one. When it could only read files, it did not change any |
+| `opencode acp` (OpenCode 2.7.0) | Chatting, reading files, running commands, and stopping in the middle of one. When it could only read files, it did not change any, but it **ran a command without asking first** |
+
+Usually, please choose Antigravity and OpenCode directly. Crossplay has a part that was written just for each of them, with better limits and more complete token counts.
 
 ### Added from public information, not tried yet
 
@@ -492,7 +506,7 @@ Many AI tools speak [ACP](https://agentclientprotocol.com/) (Agent Client Protoc
 | [Codebuddy Code](https://www.codebuddy.cn/cli/) | `codebuddy-code` | `codebuddy` | Run `codebuddy` |
 | [Cortex Code](https://docs.snowflake.com/en/user-guide/cortex-code/cortex-code) | `cortex-code` | `cortex` | Run `cortex auth login` |
 | [crow-cli](https://crow-ai.dev) | `crow-cli` | `crow-cli` | Run `crow-cli init` |
-| [Cursor](https://cursor.com/docs/cli/acp) | `cursor` | `cursor-agent` | Run `cursor-agent login` |
+| [Cursor](https://cursor.com/cli) | `cursor` | `cursor-agent` | Run `cursor-agent login` |
 | [DeepAgents](https://docs.langchain.com/oss/javascript/deepagents/overview) | `deepagents` | `deepagents-acp` | See its documentation |
 | [Devin](https://docs.devin.ai/cli) | `devin` | `devin` | Run `devin auth login` |
 | [DimCode](https://dimagent.cn/) | `dimcode` | `dimcode` | See its documentation |

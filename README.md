@@ -157,11 +157,11 @@ crossplay
 
 `crossplay` 會看你的電腦裝了哪些 AI，先幫你配好一隊：
 
-- 有三家以上：產品經理、工程師和測試員，一家扮演一個。
+- 第一節的 AI 有三家以上：產品經理、工程師和測試員，一家扮演一個。
 - 有兩家：產品經理和工程師，一家扮演一個。
-- 只有一家：產品經理和工程師都由它扮演。
+- 不到兩家：用第十一節的 AI 補到兩家。補不到的話，產品經理和工程師都由同一家扮演。
 
-配隊時先用第一節的五家，不到兩家才會用到第十一節的 AI。
+一家都找不到的時候，會請你自己創第一個角色，可以用別的 AI，也可以用自己的程式。
 
 直接按 Enter 就是「用這一隊開始」，馬上可以聊天。想先調整就選「改一下」，想從第一個角色開始自己創就選「自己從頭創」。按 Esc 會離開，什麼都不會存。
 
@@ -238,10 +238,10 @@ crossplay check
 | --- | --- |
 | `/add` | 再加一個角色，也可以寫成 `/add 名字` |
 | `/edit` | 改角色的設定，或讓角色離開，也可以寫成 `/edit 名字` |
-| `/permission` | 調整每個角色能做什麼 |
+| `/permission` | 調整每個角色能做什麼，也可以寫成 `/permission 名字` |
 | `/who` | 看聊天室裡有誰，這次聊天各回答了幾次、用了多少 token |
 | `/copy` | 複製上一則回答 |
-| `/name` | 改大家怎麼叫你 |
+| `/name` | 改大家怎麼叫你，也可以寫成 `/name 名字` |
 | `/help` | 看說明 |
 | `/new` | 收起現在的對話，重新開始 |
 | `/stop` | 和 Esc 一樣 |
@@ -302,7 +302,7 @@ backup = claude
 | `role` | 職務 |
 | `persona` | 個性和說話方式，寫得越清楚，角色越鮮明 |
 | `can` | 能做什麼：`read`、`edit` 或 `run`，說明在下一節。沒有寫就是 `read` |
-| `effort` | 思考多久：`low`、`medium` 或 `high`。OpenCode 沒有這個選項，會忽略 |
+| `effort` | 思考多久：`low`、`medium` 或 `high`。有些 AI 沒有這個選項，例如 OpenCode，就會忽略 |
 | `backup` | 不能用的時候換哪一家代打，寫法和 `ai` 一樣 |
 
 同一家 AI 可以扮演好幾個角色，每個角色有各自的記憶。
@@ -356,7 +356,7 @@ role = 吐槽役
 - OpenCode 的 `run` 沒有任何檢查，請特別小心。創角色時選到這個組合，畫面上會提醒你。
 - Codex 在沙箱裡執行的指令不能連網路，所以下載套件這類工作會失敗。
 - Ubuntu 24.04 以後的版本預設不讓 Antigravity 建立沙箱，它就只能改檔案，不能執行指令，聊天室也會告訴你。想開放的話，照[官方說明](https://antigravity.google/docs/sandbox/#ubuntu-apparmor-user-namespace-restriction)只替 `agy` 加一個 AppArmor 設定檔。
-- 角色不能使用你在各家工具裡設定的 MCP。MCP 是讓 AI 操作外部服務（例如信箱或 GitHub）的外掛，不受上面的權限限制，所以全部擋下。第十一節的 AI 和「其他 AI」例外，它們的 MCP 要在那個工具裡自己關掉。
+- 角色不能使用你在各家工具裡設定的 MCP。MCP 是讓 AI 操作外部服務（例如信箱或 GitHub）的外掛，不受上面的權限限制，所以全部擋下。第十一節的 AI 和「其他 AI」例外：它們先問的話，Crossplay 會拒絕，但是它們不一定會先問，所以請在那個工具裡自己關掉。
 - 你在聊天室裡創的和改的角色不用再確認。如果是 `team.ini` 裡的 AI、權限或執行的程式改變了，`crossplay` 會列出每個角色能做什麼，請你同意一次。這樣別人的專案，或是 AI 自己，都不能偷偷給角色更多權限。
 - 各家工具還是會讀你的個人設定檔，例如 `CLAUDE.md` 和 `AGENTS.md`。
 
@@ -386,7 +386,7 @@ crossplay say --cwd ./my-project "@阿德 請把 README 的錯字改好"
 | --- | --- |
 | 0 | 順利完成 |
 | 1 | 有角色沒辦法回答，或對話沒辦法存檔 |
-| 2 | 指令寫錯、還沒有角色、名單有問題，或找不到可以用的 AI |
+| 2 | 指令寫錯、還沒有角色，或名單有問題 |
 | 3 | 達到 `max_turns`，還有人等著說話 |
 | 130 | 被 Ctrl+C 停止，或在開始聊天前就離開 |
 
@@ -420,6 +420,8 @@ crossplay say --cwd ./my-project "@阿德 請把 README 的錯字改好"
 **`/copy` 之後貼不出來。** 有些終端機不讓程式使用剪貼簿，有些要先在設定裡打開。按住 Shift 用滑鼠選文字，再用終端機自己的複製就可以。
 
 **工具不在 PATH 裡。** 用環境變數指定位置：`CROSSPLAY_CLAUDE`、`CROSSPLAY_CODEX`、`CROSSPLAY_AGY`、`CROSSPLAY_OPENCODE`、`CROSSPLAY_GROK`。別的 AI 沒有這種變數，請選「其他 AI」，在指令裡寫完整的路徑。
+
+**Windows 上裝好了，還是找不到或打不開。** `crossplay` 只認得 `.exe` 和用 npm 裝的程式。如果那個工具裝好後只有 `.bat` 或 `.ps1`，請改用 npm 安裝，或選「其他 AI」，寫它的 `.exe` 的完整路徑。
 
 ## 十、給想改程式的人
 
@@ -457,7 +459,7 @@ ctest --test-dir build-windows --output-on-failure
 
 2026 年 12 月在 Windows 11 上，用真的帳號測過 Claude Code 2.1.331、Codex 0.153.4、Antigravity CLI 1.5.25 和 OpenCode 2.6.6，也測過用 Ollama 執行的本機模型。
 
-2027 年 1 月在 Linux 上，用真的帳號測過 Claude Code 2.1.358、Codex 0.180.0、Antigravity CLI 1.6.7 和 OpenCode 2.4.2：創角色、聊天、接續對話和用量。前三家也測過改檔案。新的畫面用 Claude Code、Antigravity 和 OpenCode 2.7.0 試過，也在 herdr 裡試過。
+2027 年 1 月在 Linux 上，用真的帳號測過 Claude Code 2.1.358、Codex 0.180.0、Antigravity CLI 1.6.7 和 OpenCode 2.4.2：創角色、聊天、接續對話和用量。前三家也測過改檔案。新的畫面用 Claude Code、Antigravity 和 OpenCode 2.7.0 試過，也在 herdr 裡試過。ACP 測過哪些程式，寫在第十一節。
 
 還沒有測過的部分：
 
@@ -476,6 +478,18 @@ ctest --test-dir build-windows --output-on-failure
 - 還沒登入的話，聊天室會寫出要執行哪個指令。Crossplay 不會向你要密碼或金鑰。
 - 權限沒辦法保證，原因在第六節。
 - 表裡沒有的程式，用「其他 AI」自己寫指令，見第五節的「接其他程式」。
+- 有幾家的程式名字，別的工具也會用，例如 `goose` 和 `duo`。所以它們不會自動配進隊伍，要你自己選。
+
+### 實際測過
+
+2027 年 1 月在 Linux 上，用真的帳號測過這兩個程式，都是當「其他 AI」用：
+
+| 指令 | 測過什麼 |
+| --- | --- |
+| `agy acp`（Antigravity CLI 1.6.7） | 聊天、接著上次的對話、看檔案、改檔案、執行指令，執行到一半也能停下來。設成只能看檔案時，它沒有改檔案 |
+| `opencode acp`（OpenCode 2.7.0） | 聊天、看檔案、執行指令，執行到一半也能停下來。設成只能看檔案時，它沒有改檔案，但是**沒有先問就執行了一個指令** |
+
+平常請直接選 Antigravity 和 OpenCode。那兩份是專門為它們寫的，權限管得比較好，用量的數字也比較完整。
 
 ### 照公開資料加的，還沒測過
 
@@ -489,7 +503,7 @@ ctest --test-dir build-windows --output-on-failure
 | [Codebuddy Code](https://www.codebuddy.cn/cli/) | `codebuddy-code` | `codebuddy` | 執行 `codebuddy` |
 | [Cortex Code](https://docs.snowflake.com/en/user-guide/cortex-code/cortex-code) | `cortex-code` | `cortex` | 執行 `cortex auth login` |
 | [crow-cli](https://crow-ai.dev) | `crow-cli` | `crow-cli` | 執行 `crow-cli init` |
-| [Cursor](https://cursor.com/docs/cli/acp) | `cursor` | `cursor-agent` | 執行 `cursor-agent login` |
+| [Cursor](https://cursor.com/cli) | `cursor` | `cursor-agent` | 執行 `cursor-agent login` |
 | [DeepAgents](https://docs.langchain.com/oss/javascript/deepagents/overview) | `deepagents` | `deepagents-acp` | 照它的說明 |
 | [Devin](https://docs.devin.ai/cli) | `devin` | `devin` | 執行 `devin auth login` |
 | [DimCode](https://dimagent.cn/) | `dimcode` | `dimcode` | 照它的說明 |
