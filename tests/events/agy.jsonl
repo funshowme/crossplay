@@ -10,4 +10,4 @@
 {"event":"step_update","step_update":{"conversation_id":"conversation-1","step_index":5,"state":"ACTIVE","step_type":"agent_response","text_delta":"t](file:///C"}}
 {"event":"step_update","step_update":{"conversation_id":"conversation-1","step_index":5,"state":"ACTIVE","step_type":"agent_response","text_delta":":/work/demo"}}
 {"event":"step_update","step_update":{"conversation_id":"conversation-1","step_index":5,"state":"DONE","step_type":"agent_response","text_delta":"\n"}}
-{"event":"result","result":{"conversation_id":"conversation-1","status":"SUCCESS","response":"creating [agyed.txt](file:///C:/work/demo/agyed.txt) worked, but running `python --version` was blocked by a permission deny rule.\n","num_turns":1}}
+{"event":"result","result":{"conversation_id":"conversation-1","status":"SUCCESS","response":"creating [agyed.txt](file:///C:/work/demo/agyed.txt) worked, but running `python --version` was blocked by a permission deny rule.\n","num_turns":1,"usage":{"input_tokens":11657,"output_tokens":33,"thinking_tokens":31,"cache_read_tokens":0,"total_tokens":11690}}}

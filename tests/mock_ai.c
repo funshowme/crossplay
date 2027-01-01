@@ -23,6 +23,7 @@
 
 static const char *ai;
 static const char *session;
+static const char *usage;    /* JSON after "!usage", for the next result or step */
 static int step;
 
 static bool is(const char *id)
@@ -30,7 +31,7 @@ static bool is(const char *id)
     return strcmp(ai, id) == 0;
 }
 
-/* Prints one line of JSON. Every "$" is replaced by the next text as a JSON string. */
+/* "$" inserts a JSON string. "#" adds the optional token counts once. */
 static void print_event(const char *format, const char *first, const char *second)
 {
     Buffer line = {0};
@@ -39,6 +40,11 @@ static void print_event(const char *format, const char *first, const char *secon
     for (; *format != '\0'; format++) {
         if (*format == '$') {
             json_add_string(&line, values[used++]);
+        } else if (*format == '#') {
+            if (usage != NULL) {
+                buffer_format(&line, ",\"%s\":%s", is("opencode") ? "tokens" : "usage", usage);
+                usage = NULL;
+            }
         } else {
             buffer_add(&line, format, 1);
         }
@@ -112,8 +118,8 @@ static void use_tool(bool change, const char *target)
               "{\"status\":\"completed\",\"input\":{\"path\":$}}}}"
             : "{\"type\":\"tool_use\",\"sessionID\":$,\"part\":{\"tool\":\"shell\",\"state\":"
               "{\"status\":\"completed\",\"input\":{\"command\":$}}}}", session, target);
-        print_event("{\"type\":\"step_finish\",\"sessionID\":$,\"part\":{\"reason\":\"tool-calls\"}}",
-                    session, NULL);
+        print_event("{\"type\":\"step_finish\",\"sessionID\":$,\"part\":"
+                    "{\"reason\":\"tool-calls\"#}}", session, NULL);
         print_event("{\"type\":\"step_start\",\"sessionID\":$,\"part\":{}}", session, NULL);
     }
 }
@@ -124,18 +130,18 @@ static void answer(const char *text)
         print_event("{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":$}]},"
                     "\"parent_tool_use_id\":null}", text, NULL);
         print_event("{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,"
-                    "\"result\":$,\"session_id\":$}", text, session);
+                    "\"result\":$,\"session_id\":$#}", text, session);
     } else if (is("codex")) {
         print_event("{\"type\":\"item.completed\",\"item\":{\"id\":\"last\",\"type\":\"agent_message\","
                     "\"text\":$}}", text, NULL);
-        print_event("{\"type\":\"turn.completed\",\"usage\":{}}", NULL, NULL);
+        print_event("{\"type\":\"turn.completed\"#}", NULL, NULL);
     } else if (is("agy")) {
         print_event("{\"event\":\"result\",\"result\":{\"conversation_id\":$,\"status\":\"SUCCESS\","
-                    "\"response\":$}}", session, text);
+                    "\"response\":$#}}", session, text);
     } else if (is("opencode")) {
         print_event("{\"type\":\"text\",\"sessionID\":$,\"part\":{\"type\":\"text\",\"text\":$}}",
                     session, text);
-        print_event("{\"type\":\"step_finish\",\"sessionID\":$,\"part\":{\"reason\":\"stop\"}}",
+        print_event("{\"type\":\"step_finish\",\"sessionID\":$,\"part\":{\"reason\":\"stop\"#}}",
                     session, NULL);
     } else {
         puts(text);
@@ -193,6 +199,11 @@ static int play(char *script)
         value = value == NULL ? "" : value + 1;
         if (*line != '!') {
             buffer_format(&text, "%s%s", text.size == 0 ? "" : "\n", line);
+        } else if (strncmp(line, "!usage ", 7) == 0) {
+            usage = value;
+        } else if (strncmp(line, "!event ", 7) == 0) {
+            puts(value);
+            fflush(stdout);
         } else if (strncmp(line, "!write", 6) == 0) {
             file_write(value, "mock\n", 5);
             use_tool(true, value);
@@ -213,6 +224,13 @@ static int play(char *script)
 #ifndef _WIN32
         } else if (strncmp(line, "!interrupt", 10) == 0) {
             kill(getppid(), SIGINT);    /* as if the human pressed Ctrl+C */
+        } else if (strncmp(line, "!noise", 6) == 0 && fork() == 0) {
+            /* A server that was started in the background and keeps printing. */
+            setsid();
+            for (int i = 0; i < 100 && write(STDOUT_FILENO, "tick\n", 5) == 5; i++) {
+                process_sleep(50);
+            }
+            _exit(0);
 #endif
         }
         line = end + (more ? skip : 0);

@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <io.h>
 #else
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -214,6 +215,65 @@ static void test_find(const char *folder)
     buffer_free(&output);
 }
 
+#ifndef _WIN32
+static void copy_program(const char *path)
+{
+    Buffer text = {0};
+    CHECK(file_read(self, &text) == FILE_OK && file_write(path, text.data, text.size));
+    CHECK(chmod(path, 0700) == 0);
+    buffer_free(&text);
+}
+
+/* A downloaded project could hide a fake program. Parts of PATH that are empty or not a full
+   path must not lead there. */
+static void test_fake_program(const char *folder)
+{
+    Buffer real = {0};
+    Buffer fake = {0};
+    Buffer list = {0};
+    buffer_format(&real, "%s/bin/some-ai", folder);
+    buffer_format(&fake, "%s/some-ai", folder);
+    copy_program(real.data);
+    CHECK(file_write(fake.data, "#!/bin/sh\necho fake\n", 20) && chmod(fake.data, 0700) == 0);
+    char *old = process_getenv("PATH");
+    char *before = getcwd(NULL, 0);
+    static const char *const starts[] = {":", ".:", "bin/..:"};
+    for (size_t i = 0; i < 3; i++) {
+        buffer_clear(&list);
+        buffer_format(&list, "%s%s/bin", starts[i], folder);
+        process_setenv("PATH", list.data);
+        char *args[] = {"some-ai", "child", "echo", "real", NULL};
+        Process process;
+        Buffer output = {0};
+        Buffer problems = {0};
+        /* It must not matter where crossplay itself was started. */
+        CHECK(chdir(i == 1 ? folder : "/") == 0);
+        char *found = process_find("some-ai");
+        CHECK_TEXT(found, real.data);
+        free(found);
+        CHECK(process_start(&process, folder, args, "", 0));
+        read_all(&process, &output, &problems, NULL);
+        CHECK_TEXT(buffer_string(&output), "[real]here:");
+        process_close(&process);
+        buffer_free(&output);
+        buffer_free(&problems);
+    }
+    /* A path that starts here is made complete, because the program starts in another folder. */
+    CHECK(chdir(folder) == 0);
+    char *found = process_find("bin/some-ai");
+    CHECK_TEXT(found, real.data);
+    free(found);
+    CHECK(chdir(before) == 0);
+    process_setenv("PATH", old);
+    file_remove(fake.data);
+    free(before);
+    free(old);
+    buffer_free(&real);
+    buffer_free(&fake);
+    buffer_free(&list);
+}
+#endif
+
 #ifdef _WIN32
 /* npm installs programs as small .cmd files. They must work without cmd.exe in between. */
 static void test_npm_program(const char *folder)
@@ -241,6 +301,14 @@ static void test_npm_program(const char *folder)
     CHECK(read_all(&process, &output, &problems, NULL) == 7);
     CHECK_TEXT(buffer_string(&output), "[100% \"sure\" & ok]here:");
     process_close(&process);
+
+    /* Some installers put quotes around a folder with spaces. */
+    buffer_clear(&list);
+    buffer_format(&list, "\"%s\\bin\\\";%s", folder, old);
+    process_setenv("PATH", list.data);
+    char *found = process_find("npm-tool");
+    CHECK(found != NULL && strstr(found, "npm-tool.cmd") != NULL);
+    free(found);
     process_setenv("PATH", old);
     free(old);
     buffer_free(&list);
@@ -277,6 +345,8 @@ static int run(int argc, char **argv)
     test_find(folder);
 #ifdef _WIN32
     test_npm_program(folder);
+#else
+    test_fake_program(folder);
 #endif
     free(folder);
     return check_failures != 0;

@@ -34,72 +34,55 @@ static void restore_memory(Room *room)
 {
     for (size_t i = 0; i < room->chat.count; i++) {
         const Message *message = &room->chat.messages[i];
-        int index = message->ai == NULL || message->session == NULL ? -1
-            : room_find(room, message->name);
+        int index = message->ai == NULL ? -1 : room_find(room, message->name);
         if (index < 0) {
             continue;
         }
         const Member *member = &room->team.members[index];
         const Ai *ai = ai_find(message->ai);
+        if (ai == NULL || ai->program == NULL) {
+            continue;
+        }
         size_t seen = message->seen < i ? message->seen : i;
         if (ai == member->ai) {
             set_memory(&room->memory[index][0], message->session, seen);
-        } else if (ai != NULL && ai == member->backup) {
+        } else if (ai == member->backup) {
             set_memory(&room->memory[index][1], message->session, seen);
         }
     }
 }
 
-bool room_open(Room *room, const char *folder, Buffer *problem)
+bool room_open(Room *room, const char *folder, Team *team, Buffer *problem)
 {
     *room = (Room){.speaker = -1};
     char *lock = room_path(folder, "lock");
-    char *roster = room_path(folder, "team.ini");
-    char *data = room_path(folder, "");
-    Buffer text = {0};
-    bool locked = false;
-    bool ok = false;
     FileResult result = file_lock(lock, &room->lock);
+    free(lock);
     if (result != FILE_OK) {
         buffer_text(problem, result == FILE_BUSY
-                    ? "這個資料夾的聊天室已經在另一個視窗開著了，請先關掉那一個。"
-                    : "無法使用 .crossplay 資料夾，請確認你可以在這裡建立檔案。");
-        goto done;
+                    ? T("這個資料夾的聊天室已經在另一個視窗開著了，請先關掉那一個。",
+                        "The chat room of this folder is already open in another window. Please "
+                        "close that one first.")
+                    : T("無法使用 .crossplay 資料夾，請確認你可以在這裡建立檔案。",
+                        "The .crossplay folder cannot be used. Please check that you can create "
+                        "files here."));
+        return false;
     }
-    locked = true;
-    if (file_read(roster, &text) != FILE_OK) {
-        buffer_text(problem, "讀不到 .crossplay/team.ini。");
-        goto done;
-    }
-    buffer_text(problem, ".crossplay/team.ini ");
-    if (!team_parse(&room->team, buffer_string(&text), problem)) {
-        goto done;
-    }
-    buffer_clear(problem);
-    if (room->team.count == 0) {
-        buffer_text(problem, ".crossplay/team.ini 裡還沒有任何角色。");
-        team_free(&room->team);
-        goto done;
-    }
-    if (!chat_open(&room->chat, data)) {
-        buffer_text(problem, "讀不到 .crossplay/chat.jsonl。");
+    char *data = room_path(folder, "");
+    bool ok = chat_open(&room->chat, data);
+    free(data);
+    if (!ok) {
+        buffer_text(problem, T("讀不到 .crossplay/chat.jsonl。",
+                               ".crossplay/chat.jsonl cannot be read."));
         chat_close(&room->chat);
-        team_free(&room->team);
-        goto done;
+        file_unlock(room->lock);
+        return false;
     }
     room->folder = copy_text(folder);
+    room->team = *team;
+    *team = (Team){0};
     restore_memory(room);
-    ok = true;
-
-done:
-    if (!ok && locked) {
-        file_unlock(room->lock);
-    }
-    buffer_free(&text);
-    free(data);
-    free(roster);
-    free(lock);
-    return ok;
+    return true;
 }
 
 static void forget_all(Room *room)
@@ -217,7 +200,7 @@ static void begin(Room *room, bool by_backup)
     const Ai *ai = by_backup ? member->backup : member->ai;
     Buffer prompt = {0};
     if (room->silent) {
-        buffer_text(&prompt, prompt_silent);
+        buffer_text(&prompt, prompt_silent());
     } else if (memory->session == NULL) {
         prompt_first(&prompt, &room->team, index, &room->chat);
     } else {
@@ -242,28 +225,45 @@ static void begin(Room *room, bool by_backup)
     buffer_free(&prompt);
 }
 
+static bool speaker_label(const Team *team, const char *line)
+{
+    if (*line != '[') {
+        return false;
+    }
+    for (size_t i = 0; i <= team->count; i++) {
+        const char *name = i == team->count ? team->me : team->members[i].name;
+        size_t size = strlen(name);
+        if (strncmp(line + 1, name, size) == 0 && line[size + 1] == ']'
+            && line[size + 2] != '(' && line[size + 2] != '[') {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* Some models repeat their own name, or go on and play the others too. Keep only their own part. */
 static char *own_words(const Room *room, const Member *member, const char *text)
 {
     size_t size = strlen(member->name);
     size_t skip = 0;
-    if (*text == '[' && strncmp(text + 1, member->name, size) == 0 && text[size + 1] == ']') {
+    if (*text == '[' && strncmp(text + 1, member->name, size) == 0 && text[size + 1] == ']'
+        && text[size + 2] != '(' && text[size + 2] != '[') {
         skip = size + 2;
     } else if (strncmp(text, member->name, size) == 0) {
         skip = text[size] == ':' ? size + 1 : strncmp(text + size, "：", 3) == 0 ? size + 3 : 0;
     }
     const char *start = text + skip + strspn(text + skip, " \n");
-    size_t length = strlen(start);
-    for (size_t i = 0; i <= room->team.count; i++) {
-        Buffer label = {0};
-        buffer_format(&label, "\n[%s]", i == room->team.count ? room->team.me
-                                                             : room->team.members[i].name);
-        const char *other = strstr(start, label.data);
-        if (other != NULL && (size_t)(other - start) < length) {
-            length = (size_t)(other - start);
+    Fence fence = {0};
+    const char *line = start;
+    while (*line != '\0') {
+        const char *end = line + strcspn(line, "\n");
+        if (!text_fence(&fence, line, end) && fence.mark == 0 && line != start
+            && speaker_label(&room->team, line)) {
+            break;
         }
-        buffer_free(&label);
+        line = end + (*end == '\n');
     }
+    size_t length = (size_t)(line - start);
     start = text_trim(start, &length);
     return length == 0 ? copy_text(text) : copy_bytes(start, length);
 }
@@ -275,13 +275,31 @@ static List take_list(List *list)
     return taken;
 }
 
+/* The tokens for this answer alone. */
+static Tokens used_tokens(const Room *room)
+{
+    const Reply *reply = &room->turn.reply;
+    if (!room->turn.ai->totals) {
+        return room->silent ? tokens_sum(room->silent_tokens, reply->tokens) : reply->tokens;
+    }
+    Tokens earlier = {.known = true};
+    for (size_t i = 0; i < room->chat.count; i++) {
+        const Message *message = &room->chat.messages[i];
+        if (message->session != NULL && reply->session != NULL
+            && strcmp(message->session, reply->session) == 0) {
+            earlier = tokens_sum(earlier, message->tokens);
+        }
+    }
+    return tokens_rest(reply->tokens, earlier);
+}
+
 static void add_reply(Room *room)
 {
     size_t index = (size_t)room->speaker;
     const Member *member = &room->team.members[index];
     Reply *reply = &room->turn.reply;
-    char *text = own_words(room, member, reply->text.size == 0 ? "（沒有留下文字）"
-                                                               : reply->text.data);
+    char *text = own_words(room, member, reply->text.size != 0 ? reply->text.data
+                           : T("（沒有留下文字）", "(no reply)"));
     set_memory(&room->memory[index][room->by_backup], reply->session, room->read);
     chat_add(&room->chat, (Message){
         .name = copy_text(member->name),
@@ -289,6 +307,7 @@ static void add_reply(Room *room)
         .ai = copy_text(room->turn.ai->id),
         .session = reply->session == NULL ? NULL : copy_text(reply->session),
         .seen = room->read,
+        .tokens = used_tokens(room),
         .changed = take_list(&reply->changed),
         .ran = take_list(&reply->ran)
     });
@@ -312,6 +331,7 @@ static bool ask_for_words(Room *room)
     List ran = take_list(&reply->ran);
     set_memory(&room->memory[room->speaker][room->by_backup], reply->session, room->read);
     room->silent = true;
+    room->silent_tokens = reply->tokens;
     begin(room, room->by_backup);
     room->turn.reply.changed = changed;
     room->turn.reply.ran = ran;
@@ -320,33 +340,40 @@ static bool ask_for_words(Room *room)
 
 void room_explain(Buffer *out, const Ai *ai, const Member *member, Failure failure)
 {
-    const char *name = ai->name;
+    const char *name = ai_name(ai);
     switch (failure) {
     case FAIL_MISSING:
         if (ai->program == NULL) {
-            buffer_format(out, "找不到要執行的程式：%s", member->command);
+            buffer_format(out, T("找不到要執行的程式：%s", "there is no such program: %s"), member->command);
         } else {
-            buffer_format(out, "這台電腦找不到 %s，要先安裝它的命令列工具（%s）", name, ai->program);
+            buffer_format(out, T("這台電腦找不到 %s，要先安裝它的命令列工具（%s）",
+                                 "%s is not on this computer. Please install its command-line tool "
+                                 "(%s) first"), name, ai->program);
         }
         break;
     case FAIL_LOGIN:
-        buffer_format(out, "%s 還沒有登入，請先%s", name, ai->login);
+        buffer_format(out, T("%s 還沒有登入，請先%s", "%s is not signed in. Please %s"), name,
+                      ai_login(ai));
         break;
     case FAIL_QUOTA:
-        buffer_format(out, "%s 的用量到上限了，要等額度恢復", name);
+        buffer_format(out, T("%s 的用量到上限了，要等額度恢復",
+                             "%s has reached its usage limit. Wait until the quota resets"), name);
         break;
     case FAIL_MODEL:
-        buffer_format(out, "%s 不能用現在這個模型，請在 .crossplay/team.ini 換一個，"
-                      "例如 ai = %s 模型名稱", name, ai->id);
+        buffer_format(out, T("%s 不能用現在這個模型，請在 .crossplay/team.ini 換一個，"
+                             "例如 ai = %s 模型名稱",
+                             "%s cannot use this model. Please choose another one in "
+                             ".crossplay/team.ini, for example ai = %s model-name"),
+                      name, ai->id);
         break;
     case FAIL_TIMEOUT:
-        buffer_format(out, "%s 太久沒有回答", name);
+        buffer_format(out, T("%s 太久沒有回答", "%s took too long"), name);
         break;
     case FAIL_STOPPED:
-        buffer_text(out, "已經停止");
+        buffer_text(out, T("已經停止", "stopped"));
         break;
     default:
-        buffer_format(out, "%s 發生問題", name);
+        buffer_format(out, T("%s 發生問題", "%s had a problem"), name);
         break;
     }
 }
@@ -370,8 +397,8 @@ void room_join(Room *room, const Member *member)
 {
     Buffer text = {0};
     room->team.members[room->team.count++] = *member;
-    buffer_format(&text, "%s（%s，%s）加入了聊天室。", member->name, member->role,
-                  member->ai->name);
+    buffer_format(&text, T("%s（%s，%s）加入了聊天室。", "%s (%s, %s) joined the chat room."),
+                  member->name, member->role, ai_name(member->ai));
     add_notice(room, &text, -1, false);
 }
 
@@ -381,17 +408,19 @@ static void add_failure(Room *room)
     const Reply *reply = &room->turn.reply;
     Buffer text = {0};
     if (reply->failure == FAIL_STOPPED) {
-        buffer_format(&text, "已經請%s停下來。", member->name);
+        buffer_format(&text, T("已經請%s停下來。", "%s was asked to stop."), member->name);
     } else if (reply->failure == FAIL_TIMEOUT) {
-        buffer_format(&text, "%s花了超過 %u 分鐘，已經停止。可以把工作拆小一點再試，"
+        buffer_format(&text, T("%s花了超過 %u 分鐘，已經停止。可以把工作拆小一點再試，"
                       "或調高 .crossplay/team.ini 的 timeout_minutes。",
+                      "%s took more than %u min and was stopped. Try again with a smaller "
+                      "task, or raise timeout_minutes in .crossplay/team.ini."),
                       member->name, room->team.timeout_minutes);
     } else {
-        buffer_format(&text, "%s沒辦法回答：", member->name);
+        buffer_format(&text, T("%s沒辦法回答：", "%s cannot answer: "), member->name);
         room_explain(&text, room->turn.ai, member, reply->failure);
-        buffer_text(&text, "。");
+        buffer_text(&text, T("。", "."));
         if (reply->error.size != 0) {
-            buffer_format(&text, "\n原始訊息：%s", reply->error.data);
+            buffer_format(&text, T("\n原始訊息：%s", "\nIts own words: %s"), reply->error.data);
         }
     }
     room->failures += reply->failure != FAIL_STOPPED;
@@ -405,7 +434,7 @@ static bool try_again(Room *room)
     const Member *member = &room->team.members[index];
     const Reply *reply = &room->turn.reply;
     Failure failure = reply->failure;
-    if (failure == FAIL_STOPPED || failure == FAIL_TIMEOUT
+    if (failure == FAIL_STOPPED || failure == FAIL_TIMEOUT || room->turn.input_failed
         || reply->changed.count != 0 || reply->ran.count != 0) {
         return false;
     }
@@ -421,9 +450,10 @@ static bool try_again(Room *room)
         return false;
     }
     Buffer text = {0};
-    buffer_format(&text, "%s先由 %s 代打：", member->name, member->backup->name);
+    buffer_format(&text, T("%s先由 %s 代打：", "%s is now played by %s: "), member->name,
+                  ai_name(member->backup));
     room_explain(&text, room->turn.ai, member, failure);
-    buffer_text(&text, "。");
+    buffer_text(&text, T("。", "."));
     add_notice(room, &text, room->speaker, false);
     /* An unknown problem may be gone next time. The others will not go away that fast. */
     room->on_backup[index] = failure != FAIL_OTHER;
@@ -434,12 +464,14 @@ static bool try_again(Room *room)
 static void add_pause_notice(Room *room)
 {
     Buffer text = {0};
-    buffer_format(&text, "大家已經連續說了 %u 次，先停下來等%s。還在等著說話的是",
+    buffer_format(&text, T("大家已經連續說了 %u 次，先停下來等%s。還在等著說話的是",
+                  "Replies in a row: %u. Now everybody waits for %s. Next in line: "),
                   room->replies, room->team.me);
     for (size_t i = 0; i < room->waiting; i++) {
-        buffer_format(&text, "%s%s", i == 0 ? "" : "、", room->team.members[room->queue[i]].name);
+        buffer_format(&text, "%s%s", i == 0 ? "" : T("、", ", "),
+                      room->team.members[room->queue[i]].name);
     }
-    buffer_text(&text, "。");
+    buffer_text(&text, T("。", "."));
     add_notice(room, &text, -1, false);
 }
 

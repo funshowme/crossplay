@@ -5,14 +5,18 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const char *const can_choices[] = {
-    [CAN_READ] = "只能看檔案", [CAN_EDIT] = "可以改檔案", [CAN_RUN] = "可以改檔案和執行指令"
-};
-enum { CAN_COUNT = sizeof(can_choices) / sizeof(*can_choices) };
+enum { CAN_COUNT = CAN_RUN + 1 };
 
-bool create_start(Create *create, Team *team)
+static const char *can_choice(size_t can)
 {
-    *create = (Create){.team = team};
+    return can == CAN_READ ? T("只能看檔案", "Only read files")
+        : can == CAN_EDIT ? T("可以改檔案", "Change files")
+        : T("可以改檔案和執行指令", "Change files and run commands");
+}
+
+bool create_start(Create *create, Team *team, bool can_change_me)
+{
+    *create = (Create){.team = team, .can_change_me = can_change_me && team->count == 0};
     create->first = team->me == NULL ? ASK_ME : ASK_NAME;
     create->question = create->first;
     for (size_t i = 0; i < AI_COUNT; i++) {
@@ -33,6 +37,16 @@ void create_free(Create *create)
     *create = (Create){0};
 }
 
+bool create_back(Create *create)
+{
+    if (!create->can_change_me || create->question != ASK_NAME) {
+        return false;
+    }
+    create->first = ASK_ME;
+    create->question = ASK_ME;
+    return true;
+}
+
 static void add_choice(Buffer *out, size_t number, const char *text)
 {
     buffer_format(out, "  %u  %s\n", (unsigned)number, text);
@@ -44,42 +58,70 @@ void create_ask(Buffer *title, Buffer *details, const Create *create)
     Buffer text = {0};
     switch (create->question) {
     case ASK_ME:
-        buffer_text(&text, "大家要怎麼稱呼你？");
-        buffer_text(details, "角色會這樣叫你。名字會記下來，以後不會再問。\n");
+        buffer_text(&text, T("先認識你：你叫什麼名字？", "First, about you: what is your name?"));
+        buffer_text(details, T("這是問你自己，不是 AI 角色。角色會這樣叫你，之後不會再問。"
+                    "下一題才是創 AI 角色。\n",
+                    "This is about you, not about an AI character. The characters will call you "
+                    "this, and you will not be asked again. The AI character comes next.\n"));
         break;
     case ASK_NAME:
-        buffer_text(&text, "角色叫什麼名字？");
-        buffer_text(details, "聊天時用 @名字 找這個角色，所以名字裡不能有空格。\n");
+        if (create->team->count == 0) {
+            buffer_text(&text, T("接著創第一個 AI 角色，這個角色叫什麼名字？",
+                                 "Now your first AI character: what is its name?"));
+            if (create->team->me != NULL) {
+                buffer_format(details, T("你是 %s。%s\n", "You are %s.%s\n"), create->team->me,
+                              !create->can_change_me ? ""
+                              : T("按 Esc 可以改自己的名字。", " Press Esc to change your own name."));
+            }
+        } else {
+            buffer_text(&text, T("角色叫什麼名字？", "What is the name of the character?"));
+        }
+        buffer_text(details, T("聊天時用 @名字 找這個角色，所以名字裡不能有空格。\n",
+                               "In the chat you call it with @name, so the name cannot have "
+                               "spaces.\n"));
         break;
     case ASK_AI:
-        buffer_format(&text, "由哪一家 AI 扮演%s？請輸入數字。", member->name);
+        buffer_format(&text, T("由哪一家 AI 扮演%s？請輸入數字。", "Which AI plays %s? Type a number."),
+                      member->name);
         for (size_t i = 0; i < create->count; i++) {
             add_choice(details, i + 1, create->ais[i]->name);
         }
         if (create->team->count != 0) {
-            buffer_text(details, "同一家 AI 可以扮演好幾個角色。\n");
+            buffer_text(details, T("同一家 AI 可以扮演好幾個角色。\n",
+                                   "One AI can play several characters.\n"));
         }
         break;
     case ASK_ROLE:
-        buffer_format(&text, "%s的職務是什麼？", member->name);
-        buffer_text(details, "例如：工程師、設計師、測試員\n"
-                    "直接按 Enter 跳過，職務就是「" USUAL_ROLE "」。\n");
+        buffer_format(&text, T("%s的職務是什麼？", "What is %s's job?"), member->name);
+        buffer_format(details, T("例如：工程師、設計師、測試員\n"
+                                 "直接按 Enter 跳過，職務就是「%s」。\n",
+                                 "For example: Engineer, Designer, Tester\n"
+                                 "Press Enter to skip this. The job is then \"%s\".\n"),
+                      USUAL_ROLE);
         break;
     case ASK_PERSONA:
-        buffer_format(&text, "%s的個性和說話方式是什麼？", member->name);
-        buffer_format(details, "例如：動手派，說話直接，喜歡開玩笑\n"
-                      "直接按 Enter 跳過，就照 %s 平常的方式說話。\n", member->ai->name);
+        buffer_format(&text, T("%s的個性和說話方式是什麼？",
+                              "What are %s's personality and way of speaking?"),
+                      member->name);
+        buffer_format(details, T("例如：動手派，說話直接，喜歡開玩笑\n"
+                      "直接按 Enter 跳過，就照 %s 平常的方式說話。\n",
+                      "For example: gets things done, direct, likes to joke\n"
+                      "Press Enter to skip this. It then speaks the way %s usually does.\n"),
+                      ai_name(member->ai));
         break;
     case ASK_CAN:
-        buffer_format(&text, "%s能做什麼？請輸入數字。", member->name);
+        buffer_format(&text, T("%s能做什麼？請輸入數字。", "What may %s do? Type a number."), member->name);
         for (size_t i = 0; i < CAN_COUNT; i++) {
-            add_choice(details, i + 1, can_choices[i]);
+            add_choice(details, i + 1, can_choice(i));
         }
         if (strcmp(member->ai->id, "codex") == 0) {
-            buffer_text(details, "Codex 改檔案時也能在沙箱（受限制的環境）裡執行指令，"
-                        "所以選 2 和選 3 一樣。\n");
+            buffer_text(details, T("Codex 改檔案時也能在沙箱（受限制的環境）裡執行指令，"
+                        "所以選 2 和選 3 一樣。\n",
+                        "When Codex may change files, it can also run commands in a sandbox (a "
+                        "closed-off environment), so 2 and 3 are the same.\n"));
         }
-        buffer_format(details, "直接按 Enter 跳過，就是 1，%s。\n", can_choices[0]);
+        buffer_format(details, T("直接按 Enter 跳過，就是 1，%s。\n",
+                      "Press Enter to skip this. It is then 1: %s.\n"), can_choice(CAN_READ));
         break;
     default:
         break;
@@ -112,15 +154,15 @@ static size_t read_choice(const char *text, size_t count, Buffer *problem)
         return number;
     }
     if (*text != '\0') {
-        buffer_text(problem, "沒有「");
+        buffer_text(problem, T("沒有「", "There is no choice \""));
         text_fit(problem, text, 20);
-        buffer_text(problem, "」這個選項。");
+        buffer_text(problem, T("」這個選項。", "\". "));
     }
-    buffer_text(problem, "請輸入 1");
+    buffer_text(problem, T("請輸入 1", "Please type 1"));
     if (count > 1) {
-        buffer_format(problem, " 到 %u 其中一個數字", (unsigned)count);
+        buffer_format(problem, T(" 到 %u 其中一個數字", " to %u"), (unsigned)count);
     }
-    buffer_text(problem, "。");
+    buffer_text(problem, T("。", "."));
     return 0;
 }
 
@@ -145,6 +187,12 @@ static const Ai *choose_backup(const Create *create)
     return last;
 }
 
+static bool same_as_me(const Team *team, const char *name)
+{
+    return team->me != NULL && strlen(team->me) == strlen(name)
+        && text_same(team->me, name, strlen(name));
+}
+
 bool create_answer(Create *create, const char *text, Buffer *problem)
 {
     Member *member = &create->member;
@@ -155,18 +203,43 @@ bool create_answer(Create *create, const char *text, Buffer *problem)
     bool skipped = *answer == '\0';
     bool good = true;
     switch (create->question) {
-    case ASK_ME:
-    case ASK_NAME: {
+    case ASK_ME: {
         const char *wrong = team_name_problem(answer);
-        if (wrong == NULL && team_has(create->team, answer)) {
-            wrong = "這個名字已經有人用了，請換一個";
+        if (wrong == NULL && !same_as_me(create->team, answer)
+            && team_has(create->team, answer)) {
+            wrong = T("這個名字已經有人用了，請換一個",
+                      "Somebody already has this name, please choose another one");
         }
         good = wrong == NULL;
         if (!good) {
-            buffer_format(problem, "%s。", wrong);
-        } else if (create->question == ASK_ME) {
-            create->team->me = copy_text(answer);
+            buffer_format(problem, T("%s。", "%s."), wrong);
         } else {
+            create->new_me |= create->team->me == NULL || strcmp(create->team->me, answer) != 0;
+            free(create->team->me);
+            create->team->me = copy_text(answer);
+        }
+        break;
+    }
+    case ASK_NAME: {
+        const char *wrong = team_name_problem(answer);
+        if (wrong == NULL && same_as_me(create->team, answer)) {
+            wrong = create->can_change_me
+                ? T("這是你自己的名字，AI 角色要取別的名字。想改自己的名字，請按 Esc",
+                    "This is your own name. The AI character needs another one. To change your "
+                    "own name, press Esc")
+                : T("這是你自己的名字，AI 角色要取別的名字。"
+                    "想改自己的名字，請改 .crossplay/team.ini 的 me，再重新執行 crossplay",
+                    "This is your own name. The AI character needs another one. To change your "
+                    "own name, change me in .crossplay/team.ini and start crossplay again");
+        } else if (wrong == NULL && team_has(create->team, answer)) {
+            wrong = T("這個名字已經有人用了，請換一個",
+                      "Somebody already has this name, please choose another one");
+        }
+        good = wrong == NULL;
+        if (!good) {
+            buffer_format(problem, T("%s。", "%s."), wrong);
+        } else {
+            free(member->name);
             member->name = copy_text(answer);
         }
         break;
@@ -205,26 +278,27 @@ void create_line(Buffer *out, const Create *create, Question question)
     const Member *member = &create->member;
     switch (question) {
     case ASK_ME:
-        buffer_format(out, "  稱呼  %s\n", create->team->me);
+        buffer_format(out, T("  你是  %s\n", "  You     %s\n"), create->team->me);
         break;
     case ASK_NAME:
-        buffer_format(out, "  名字  %s\n", member->name);
+        buffer_format(out, T("  名字  %s\n", "  Name    %s\n"), member->name);
         break;
     case ASK_AI:
-        buffer_format(out, "  AI    %s\n", member->ai->name);
+        buffer_format(out, T("  AI    %s\n", "  AI      %s\n"), ai_name(member->ai));
         break;
     case ASK_ROLE:
-        buffer_format(out, "  職務  %s\n", member->role);
+        buffer_format(out, T("  職務  %s\n", "  Job     %s\n"), member->role);
         break;
     case ASK_PERSONA:
-        buffer_format(out, "  個性  %s\n", *member->persona == '\0' ? "沒有特別設定"
-                                                                    : member->persona);
+        buffer_format(out, T("  個性  %s\n", "  Style   %s\n"), *member->persona != '\0'
+                      ? member->persona : T("沒有特別設定", "nothing special"));
         break;
     case ASK_CAN:
-        buffer_format(out, "  權限  %s\n", team_can(member));
+        buffer_format(out, T("  權限  %s\n", "  Rights  %s\n"), team_can(member));
         if (member->backup != NULL) {
-            buffer_format(out, "  代打  %s（自動選的，%s 不能用的時候接手）\n",
-                          member->backup->name, member->ai->name);
+            buffer_format(out, T("  代打  %s（自動選的，%s 不能用的時候接手）\n",
+                          "  Backup  %s (chosen for you, steps in when %s does not work)\n"),
+                          ai_name(member->backup), ai_name(member->ai));
         }
         break;
     default:
@@ -241,9 +315,12 @@ void create_warning(Buffer *out, const Create *create)
         return;
     }
     Buffer text = {0};
-    buffer_format(&text, "提醒：%s%s 執行指令前沒有任何檢查，%s可能會直接改掉或刪掉檔案。"
+    buffer_format(&text, T("提醒：%s%s 執行指令前沒有任何檢查，%s可能會直接改掉或刪掉檔案。"
                   "不放心的話，把 .crossplay/team.ini 裡的 can 改成 edit，再重新執行 crossplay。",
-                  by_backup ? "代打的 " : "", ai->name, member->name);
+                  "Careful: %s%s does not check commands before it runs them, so %s could change or "
+                  "delete files right away. If you do not want that, change can to edit in "
+                  ".crossplay/team.ini and start crossplay again."),
+                  by_backup ? T("代打的 ", "the backup ") : "", ai_name(ai), member->name);
     text_space(out, text.data);
     buffer_free(&text);
 }

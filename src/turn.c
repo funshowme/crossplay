@@ -1,5 +1,6 @@
 #include "turn.h"
 #include "files.h"
+#include "lang.h"
 #include "text.h"
 
 #include <stdlib.h>
@@ -9,18 +10,28 @@ enum {
     MAX_LINE = 32 * 1024 * 1024,
     MAX_PROBLEMS = 4096,
     QUIET_MS = 500,         /* wait for late output after the program exited */
-    FINISH_MS = 10000       /* time to exit after the answer is complete */
+    FINISH_MS = 10000       /* the longest wait for the exit or for the end of the output */
 };
 
-static void write_input_file(Turn *turn, Launch *launch, const char *folder)
+static bool write_input_file(Turn *turn, Launch *launch, const char *folder)
 {
     static unsigned number;
     Buffer path = {0};
-    buffer_format(&path, "%s/.crossplay/prompt-%u.txt", folder, ++number);
-    file_write(path.data, buffer_string(&launch->input), launch->input.size);
+    FileResult result;
+    /* A crash can leave such a file behind. Nothing that is already there is replaced. */
+    do {
+        buffer_clear(&path);
+        buffer_format(&path, "%s/.crossplay/prompt-%u.txt", folder, ++number);
+        result = file_create(path.data, buffer_string(&launch->input), launch->input.size);
+    } while (result == FILE_EXISTS);
+    if (result != FILE_OK) {
+        buffer_free(&path);
+        return false;
+    }
     launch_add(launch, path.data);
     buffer_clear(&launch->input);
     turn->input_file = path.data;
+    return true;
 }
 
 static void remove_input_file(Turn *turn)
@@ -32,12 +43,33 @@ static void remove_input_file(Turn *turn)
     turn->input_file = NULL;
 }
 
+/* A path in team.ini such as ./bot starts at the project, where the program will run. */
+static void find_in_project(Launch *launch, const char *folder)
+{
+    const char *program = launch->count == 0 ? "" : launch->args[0];
+#ifdef _WIN32
+    bool relative = strpbrk(program, "/\\") != NULL && strchr("/\\", *program) == NULL
+        && program[1] != ':';
+#else
+    bool relative = strchr(program, '/') != NULL && *program != '/';
+#endif
+    if (relative) {
+        Buffer path = {0};
+        buffer_format(&path, "%s/%s", folder, program);
+        free(launch->args[0]);
+        launch->args[0] = path.data;
+    }
+}
+
 void turn_start(Turn *turn, const Ai *ai, const Ask *ask, const char *folder, uint64_t limit_ms)
 {
     *turn = (Turn){.ai = ai, .limit = limit_ms, .started = process_now_ms()};
     turn->reply.folder = folder;
     Launch launch;
     launch_ask(&launch, ai, ask);
+    if (ai->program == NULL) {
+        find_in_project(&launch, folder);
+    }
     char *path = launch.count == 0 ? NULL : process_find(launch.args[0]);
     if (path == NULL) {
         turn->reply.failure = FAIL_MISSING;
@@ -45,8 +77,15 @@ void turn_start(Turn *turn, const Ai *ai, const Ask *ask, const char *folder, ui
         return;
     }
     free(path);
-    if (launch.input_file) {
-        write_input_file(turn, &launch, folder);
+    if (launch.input_file && !write_input_file(turn, &launch, folder)) {
+        turn->input_failed = true;
+        turn->reply.failure = FAIL_OTHER;
+        buffer_text(&turn->reply.error, T("沒辦法把訊息寫進 .crossplay 資料夾，"
+                    "請確認磁碟還有空間，而且你可以在那裡建立檔案",
+                    "The message could not be written into the .crossplay folder. Please check that "
+                    "the disk has space and that you can create files there"));
+        launch_free(&launch);
+        return;
     }
     if (launch.variable != NULL) {
         process_setenv(launch.variable, launch.value);
@@ -60,7 +99,7 @@ void turn_start(Turn *turn, const Ai *ai, const Ask *ask, const char *folder, ui
     if (!turn->working) {
         remove_input_file(turn);
         turn->reply.failure = FAIL_OTHER;
-        buffer_text(&turn->reply.error, "程式無法啟動");
+        buffer_text(&turn->reply.error, T("程式無法啟動", "The program could not be started"));
     }
 }
 
@@ -163,6 +202,10 @@ static void finish(Turn *turn, int exit_code)
         buffer_free(&clean);
     } else {
         handle_line(turn);
+        /* Without a final event the text may be usable, but earlier steps are only a subtotal. */
+        if (!reply->finished) {
+            reply->tokens = (Tokens){0};
+        }
     }
     if (turn->stopped != FAIL_NONE) {
         reply->failure = turn->stopped;
@@ -207,9 +250,14 @@ bool turn_poll(Turn *turn)
     }
     int exit_code = 0;
     int status = process_status(&turn->process, &exit_code);
-    bool quiet = now - turn->quiet_since >= QUIET_MS;
-    /* Something the AI started may keep the output open, so do not wait for the end of it. */
-    if (status != 0 && ((turn->ended[0] && turn->ended[1]) || quiet)) {
+    if (status != 0 && turn->exited == 0) {
+        turn->exited = now;
+    }
+    /* Something the AI started may keep the output open or even go on printing, so do not
+       wait for the end of it. */
+    bool done = (turn->ended[0] && turn->ended[1]) || now - turn->quiet_since >= QUIET_MS
+        || now - turn->exited >= FINISH_MS || turn->stopped != FAIL_NONE;
+    if (status != 0 && done) {
         finish(turn, exit_code);
         return true;
     }

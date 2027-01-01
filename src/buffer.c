@@ -1,4 +1,5 @@
 #include "buffer.h"
+#include "lang.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,7 +9,7 @@ void *must_realloc(void *block, size_t size)
 {
     void *next = realloc(block, size == 0 ? 1 : size);
     if (next == NULL) {
-        fputs("crossplay: 記憶體不足\n", stderr);
+        fputs(T("crossplay: 記憶體不足\n", "crossplay: out of memory\n"), stderr);
         exit(125);
     }
     return next;

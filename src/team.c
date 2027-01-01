@@ -19,26 +19,30 @@ const char *team_name_problem(const char *name)
 {
     size_t length = strlen(name);
     if (length == 0) {
-        return "名字不能是空的";
+        return T("名字不能是空的", "A name cannot be empty");
     }
     if (length > 48) {
-        return "名字太長了，最多 16 個中文字";
+        return T("名字太長了，最多 16 個中文字", "This name is too long. Up to 48 letters fit, fewer if they have accents");
     }
     for (size_t i = 0; i < length;) {
         Glyph glyph = text_glyph(name + i);
         /* These would make it unclear where a mention or a line of the chat ends. */
         if (glyph.code <= 32 || glyph.code == 127 || glyph.code == 0x3000 || glyph.code == 0xff20
             || glyph.code == 0xfffd || (glyph.code < 128 && strchr("@[]`\"/", (int)glyph.code))) {
-            return "名字裡不能有空格，也不能有 @ [ ] / \" ` 這些符號";
+            return T("名字裡不能有空格或換行，也不能有 @ [ ] / \" ` 這些符號",
+                     "A name cannot have spaces, line breaks or the symbols @ [ ] / \" `");
         }
         i += (size_t)glyph.bytes;
     }
     for (size_t i = 0; i < sizeof(everyone) / sizeof(*everyone); i++) {
         if (same_word(name, everyone[i])) {
-            return "這個字是用來叫所有人的，不能當名字";
+            return T("這個字是用來叫所有人的，不能當名字",
+                     "This word calls everybody, so it cannot be a name");
         }
     }
-    return strcmp(name, "系統") == 0 ? "「系統」是聊天室自己用的，不能當名字" : NULL;
+    return strcmp(name, "系統") != 0 ? NULL
+        : T("「系統」是聊天室自己用的，不能當名字",
+            "The chat room uses 系統 for itself, so it cannot be a name");
 }
 
 bool team_has(const Team *team, const char *name)
@@ -54,7 +58,7 @@ bool team_has(const Team *team, const char *name)
 static const char *set_once(char **field, const char *value)
 {
     if (*field != NULL) {
-        return "這個設定重複了";
+        return T("這個設定重複了", "This setting is there twice");
     }
     *field = copy_text(value);
     return NULL;
@@ -64,18 +68,19 @@ static const char *set_once(char **field, const char *value)
 static const char *set_ai(const Ai **ai, char **model, const char *value)
 {
     if (*ai != NULL) {
-        return "這個設定重複了";
+        return T("這個設定重複了", "This setting is there twice");
     }
     size_t length = strcspn(value, " \t");
     char *id = copy_bytes(value, length);
     *ai = ai_find(id);
     free(id);
     if (*ai == NULL) {
-        return "不認識這個 AI，只能寫 claude、codex、agy、opencode、grok 或 custom";
+        return T("不認識這個 AI，只能寫 claude、codex、agy、opencode、grok 或 custom",
+                 "This is not a known AI. Use claude, codex, agy, opencode, grok or custom");
     }
     value += length + strspn(value + length, " \t");
     if (*value == '-') {
-        return "模型名稱不能用 - 開頭";
+        return T("模型名稱不能用 - 開頭", "The name of a model cannot start with -");
     }
     if (*value != '\0') {
         *model = copy_text(value);
@@ -88,12 +93,13 @@ static const char *set_number(unsigned *field, const char *value, unsigned most)
     unsigned number = 0;
     for (const char *p = value; *p != '\0'; p++) {
         if (*p < '0' || *p > '9' || number > most) {
-            return "這裡要寫一個數字，而且不能太大";
+            return T("這裡要寫一個數字，而且不能太大", "This has to be a number that is not too big");
         }
         number = number * 10 + (unsigned)(*p - '0');
     }
     if (number < 1 || number > most) {
-        return "這裡要寫一個大於 0 的數字，而且不能太大";
+        return T("這裡要寫一個大於 0 的數字，而且不能太大",
+                 "This has to be a number above 0 that is not too big");
     }
     *field = number;
     return NULL;
@@ -122,7 +128,7 @@ static const char *set_member(Member *member, const char *key, const char *value
                 return set_once(&member->effort, effort_words[i]);
             }
         }
-        return "effort 只能寫 low、medium 或 high";
+        return T("effort 只能寫 low、medium 或 high", "effort can be low, medium or high");
     }
     if (strcmp(key, "can") == 0) {
         for (size_t i = 0; i < 3; i++) {
@@ -131,9 +137,9 @@ static const char *set_member(Member *member, const char *key, const char *value
                 return NULL;
             }
         }
-        return "can 只能寫 read、edit 或 run";
+        return T("can 只能寫 read、edit 或 run", "can has to be read, edit or run");
     }
-    return "不認識這個設定，請檢查拼字";
+    return T("不認識這個設定，請檢查拼字", "This setting is not known. Please check the spelling");
 }
 
 static const char *set_team(Team *team, const char *key, const char *value)
@@ -148,20 +154,25 @@ static const char *set_team(Team *team, const char *key, const char *value)
     if (strcmp(key, "timeout_minutes") == 0) {
         return set_number(&team->timeout_minutes, value, 600);
     }
-    return "不認識這個設定。角色的設定要寫在 [名字] 下面";
+    return T("不認識這個設定。角色的設定要寫在 [名字] 下面",
+             "This setting is not known. Settings of a character belong below its [name]");
 }
 
 static const char *add_member(Team *team, const char *name)
 {
     if (team->count == MAX_MEMBERS) {
-        return "角色太多了，最多 8 個";
+        return T("角色太多了，最多 8 個", "There are too many characters. Up to 8 are possible");
     }
     const char *wrong = team_name_problem(name);
     if (wrong != NULL) {
         return wrong;
     }
+    if (team->me != NULL && same_word(team->me, name)) {
+        return T("這是你自己的名字（上面的 me），角色要取別的名字",
+                 "This is your own name (me, further up). A character needs another one");
+    }
     if (team_has(team, name)) {
-        return "這個名字已經有人用了";
+        return T("這個名字已經有人用了", "Somebody already has this name");
     }
     team->members[team->count++] = (Member){.name = copy_text(name), .can = CAN_READ};
     return NULL;
@@ -171,20 +182,22 @@ static const char *add_member(Team *team, const char *name)
 static const char *check_member(Member *member, bool can_was_set)
 {
     if (member->ai == NULL) {
-        return "這個角色還沒有寫 ai = …";
+        return T("這個角色還沒有寫 ai = …", "This character has no line with ai = … yet");
     }
     bool custom = member->ai->program == NULL;
     if (custom && (member->command == NULL || *member->command == '\0')) {
-        return "ai = custom 要再寫一行 command = 要執行的程式";
+        return T("ai = custom 要再寫一行 command = 要執行的程式",
+                 "ai = custom also needs a line with command = the program to run");
     }
     if (custom && can_was_set) {
-        return "custom 只能聊天，不能設定 can";
+        return T("custom 只能聊天，不能設定 can", "custom can only chat, so it has no setting can");
     }
     if (!custom && member->command != NULL) {
-        return "command 只能和 ai = custom 一起用";
+        return T("command 只能和 ai = custom 一起用", "command only works with ai = custom");
     }
     if (member->backup == member->ai || (member->backup != NULL && member->backup->program == NULL)) {
-        return "backup 要寫另一個 AI，而且不能是 custom";
+        return T("backup 要寫另一個 AI，而且不能是 custom",
+                 "backup has to be another AI, and not custom");
     }
     if (member->role == NULL) {
         member->role = copy_text(USUAL_ROLE);
@@ -203,8 +216,12 @@ bool team_parse(Team *team, const char *text, Buffer *problem)
     unsigned section_line = 0;
     bool can_was_set = false;
     while (wrong == NULL && *text != '\0') {
-        size_t length = strcspn(text, "\n");
-        const char *next = text + length + (text[length] == '\n');
+        /* A lone carriage return ends a line too. Inside of a value it would become a line
+           break, and one command could pass for several members when the human agrees. */
+        size_t length = strcspn(text, "\r\n");
+        const char *next = text + length;
+        next += *next == '\r';
+        next += *next == '\n';
         line_number++;
         Buffer clean = {0};
         text_clean(&clean, text, length);
@@ -222,7 +239,7 @@ bool team_parse(Team *team, const char *text, Buffer *problem)
             if (wrong != NULL) {
                 line_number = section_line;
             } else if (line[size - 1] != ']') {
-                wrong = "角色名字要寫成 [名字]";
+                wrong = T("角色名字要寫成 [名字]", "The name of a character has to look like [name]");
             } else {
                 size_t name_length = size - 2;
                 const char *name = text_trim(line + 1, &name_length);
@@ -233,7 +250,8 @@ bool team_parse(Team *team, const char *text, Buffer *problem)
                 can_was_set = false;
             }
         } else if (equals == NULL) {
-            wrong = "看不懂這一行，設定要寫成 名稱 = 內容";
+            wrong = T("看不懂這一行，設定要寫成 名稱 = 內容",
+                      "This line is not clear. A setting looks like name = value");
         } else {
             size_t key_length = (size_t)(equals - line);
             const char *key_start = text_trim(line, &key_length);
@@ -255,15 +273,15 @@ bool team_parse(Team *team, const char *text, Buffer *problem)
         line_number = wrong == NULL ? line_number : section_line;
     }
     if (team->me == NULL) {
-        team->me = copy_text("使用者");
+        team->me = copy_text(T("使用者", "User"));
     }
     for (size_t i = 0; wrong == NULL && i < team->count; i++) {
         if (same_word(team->me, team->members[i].name)) {
-            wrong = "me 不能和角色同名";
+            wrong = T("me 不能和角色同名", "me cannot be the name of a character too");
         }
     }
     if (wrong != NULL) {
-        buffer_format(problem, "第 %u 行：%s。", line_number, wrong);
+        buffer_format(problem, T("第 %u 行：%s。", "line %u: %s."), line_number, wrong);
         team_free(team);
         return false;
     }
@@ -294,20 +312,22 @@ void team_free(Team *team)
 const char *team_can(const Member *member)
 {
     if (member->ai->program == NULL) {
-        return "只能聊天，看不到檔案";
+        return T("只能聊天，看不到檔案", "can chat but cannot see files");
     }
     if (member->can == CAN_READ) {
-        return "只能看檔案";
+        return T("只能看檔案", "can only read files");
     }
     if (strcmp(member->ai->id, "codex") == 0) {
-        return "可以改檔案，也能在沙箱裡執行指令";
+        return T("可以改檔案，也能在沙箱裡執行指令",
+                 "can change files and run commands in a sandbox");
     }
-    return member->can == CAN_EDIT ? "可以改檔案" : "可以改檔案，也能執行指令";
+    return member->can == CAN_EDIT ? T("可以改檔案", "can change files")
+        : T("可以改檔案，也能執行指令", "can change files and run commands");
 }
 
 void team_template(Buffer *out, const char *me)
 {
-    buffer_format(out,
+    buffer_format(out, T(
         "# 這是聊天室的名單。改完存檔，重新執行 crossplay 就會生效。\n"
         "# 用 # 開頭的是註解，要自己寫一行。\n"
         "\n"
@@ -332,6 +352,34 @@ void team_template(Buffer *out, const char *me)
         "#   [小歐]\n"
         "#   ai = custom\n"
         "#   command = ollama run gemma3:4b\n",
+
+        "# This is the team of the chat room. Save your changes and start crossplay again.\n"
+        "# A line that starts with # is a comment.\n"
+        "\n"
+        "# What everybody calls you\n"
+        "me = %s\n"
+        "# How many times the AIs may answer each other after you said something. Then they stop\n"
+        "# and wait for you, so that they do not use up your quota\n"
+        "max_turns = 12\n"
+        "# How many minutes one answer may take\n"
+        "timeout_minutes = 15\n"
+        "\n"
+        "# Every [name] below is a character. There can be 8. The first one leads the team and\n"
+        "# usually answers when you do not @ anybody.\n"
+        "# Type /add in the chat room for another character, or write one here yourself.\n"
+        "#   ai       who plays it: claude, codex, agy (Antigravity), opencode or grok\n"
+        "#            a model can follow, for example ai = claude sonnet\n"
+        "#   role     the job\n"
+        "#   persona  personality and way of speaking. The more you say, the better\n"
+        "#   can      read: only read files, edit: change files, run: also run commands\n"
+        "#   effort   how long to think: low, medium or high. Without it the AI decides\n"
+        "#   backup   the AI that steps in when the first one has no quota or does not work\n"
+        "#\n"
+        "# Another program works too, if it reads text from standard input and prints the answer.\n"
+        "# Such a character can only chat:\n"
+        "#   [Olly]\n"
+        "#   ai = custom\n"
+        "#   command = ollama run gemma3:4b\n"),
         me);
 }
 
@@ -367,12 +415,14 @@ static bool is_letter(char c)
     return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_';
 }
 
-int team_mention(const Team *team, const char *text, size_t *length)
+int team_mention(const Team *team, const char *text, const char *end, char before,
+                 size_t *length)
 {
+    size_t limit = (size_t)(end - text);
     size_t at = at_sign(text);
     int found = MENTION_NOBODY;
     size_t longest = 0;
-    if (at == 0) {
+    if (at == 0 || at > limit || is_letter(before) || before == '.') {
         return found;
     }
     /* Members come first, so their names win over the names of the AIs. */
@@ -398,8 +448,8 @@ int team_mention(const Team *team, const char *text, size_t *length)
         }
         size_t size = strlen(name);
         /* "@Bob" is not in "@Bobby". Chinese text has no spaces, so there the name just ends. */
-        if (size > longest && text_same(text + at, name, size)
-            && !(is_letter(name[size - 1]) && is_letter(text[at + size]))) {
+        if (size > longest && at + size <= limit && text_same(text + at, name, size)
+            && !(is_letter(name[size - 1]) && at + size < limit && is_letter(text[at + size]))) {
             longest = size;
             found = who;
         }
@@ -411,43 +461,40 @@ int team_mention(const Team *team, const char *text, size_t *length)
 size_t team_mentions(const Team *team, const char *text, int speaker, size_t found[MAX_MEMBERS])
 {
     size_t count = 0;
-    bool fence = false;
-    bool code = false;
-    bool line_start = true;
-    char before = '\0';
-    for (const char *p = text; *p != '\0';) {
-        if (line_start) {
-            const char *body = p + strspn(p, " ");
-            code = false;
-            if (strncmp(body, "```", 3) == 0) {
-                fence = !fence;
-                p = body + 3;
-                line_start = false;
-                before = '`';
-                continue;
-            }
+    Fence fence = {0};
+    const char *p = text;
+    while (*p != '\0') {
+        const char *end = p + strcspn(p, "\n");
+        const char *next = end + (*end == '\n');
+        if (text_fence(&fence, p, end) || fence.mark != 0) {
+            p = next;
+            continue;
         }
-        if (*p == '`') {
-            /* A single quote mark without a partner on the line is not code. */
-            code = !code && strcspn(p + 1, "`") < strcspn(p + 1, "\n");
-        }
-        size_t length = 1;
-        /* "me@codex.com" is an address, not a mention. */
-        if (!fence && !code && at_sign(p) != 0 && !is_letter(before) && before != '.') {
-            int who = team_mention(team, p, &length);
-            for (size_t i = 0; i < team->count; i++) {
-                bool meant = who == MENTION_ALL || who == (int)i;
-                for (size_t j = 0; j < count; j++) {
-                    meant &= found[j] != i;
-                }
-                if (meant && (int)i != speaker) {
-                    found[count++] = i;
+        char before = '\0';
+        while (p < end) {
+            size_t length = 1;
+            if (*p == '`') {
+                size_t ticks = 0;
+                size_t span = text_code(p, end, &ticks);
+                length = span != 0 ? span : ticks;
+            } else {
+                int who = team_mention(team, p, end, before, &length);
+                if (who != MENTION_NOBODY) {
+                    for (size_t i = 0; i < team->count; i++) {
+                        bool meant = who == MENTION_ALL || who == (int)i;
+                        for (size_t j = 0; j < count; j++) {
+                            meant &= found[j] != i;
+                        }
+                        if (meant && (int)i != speaker) {
+                            found[count++] = i;
+                        }
+                    }
                 }
             }
+            p += length;
+            before = p[-1];
         }
-        line_start = *p == '\n';
-        p += length;
-        before = p[-1];
+        p = next;
     }
     return count;
 }

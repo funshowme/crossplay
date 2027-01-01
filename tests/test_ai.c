@@ -106,26 +106,93 @@ static void check_reply(Reply *reply, const char *session, const char *text,
     reply_free(reply);
 }
 
+/* Counts come from separate short chats. The first OpenCode step has made-up counts. */
 static void test_recordings(const char *folder)
 {
     Reply reply = read_recording(folder, "claude");
+    CHECK(reply.tokens.known && reply.tokens.input == 4479 && reply.tokens.output == 4);
     check_reply(&reply, "session-1",
                 "I created clauto.txt containing \"ok\" in the working folder, and "
                 "`python --version` ran successfully and printed Python 3.12.2, so nothing was "
                 "blocked.", "clauto.txt", "python --version");
     reply = read_recording(folder, "codex");
+    CHECK(reply.tokens.known && reply.tokens.input == 11252 && reply.tokens.output == 5);
     check_reply(&reply, "thread-1", "I read notes.txt, created made.txt containing `ok`, and "
                 "remembered “pineapple.”", "", "Get-Content -LiteralPath notes.txt | "
                 "Set-Content -LiteralPath made.txt -Value 'ok' -NoNewline");
     /* The deny rules stopped the command, and the link to a local file became a plain name. */
     reply = read_recording(folder, "agy");
+    CHECK(reply.tokens.known && reply.tokens.input == 11657 && reply.tokens.output == 33);
     check_reply(&reply, "conversation-1", "creating agyed.txt worked, but running "
                 "`python --version` was blocked by a permission deny rule.", "agyed.txt",
                 "python --version（沒有成功）");
     reply = read_recording(folder, "opencode");
+    CHECK(reply.tokens.known && reply.tokens.input == 8320 && reply.tokens.output == 35);
     check_reply(&reply, "ses_1", "我成功建立了 `ocauto.txt`（內容為 ok），也成功執行 "
                 "`python --version`（顯示 Python 3.12.2），沒有任何步驟被阻擋。", "ocauto.txt",
                 "python --version");
+}
+
+static void check_no_tokens(const char *ai, const char *events)
+{
+    Reply reply = read_events(ai, events);
+    CHECK(reply.finished && !reply.tokens.known);
+    reply_free(&reply);
+}
+
+static void test_tokens(void)
+{
+    Reply reply = read_events("grok",
+        "{\"type\":\"result\",\"subtype\":\"success\",\"usage\":"
+        "{\"input_tokens\":2,\"output_tokens\":0}}");
+    CHECK(reply.tokens.known && reply.tokens.input == 2 && reply.tokens.output == 0);
+    reply_free(&reply);
+
+    /* Use the total even when input alone would give a different answer. */
+    reply = read_events("agy",
+        "{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"usage\":"
+        "{\"input_tokens\":7,\"output_tokens\":6,\"total_tokens\":23,\"thinking_tokens\":5}}}");
+    CHECK(reply.tokens.known && reply.tokens.input == 17 && reply.tokens.output == 6);
+    reply_free(&reply);
+    reply = read_events("agy",
+        "{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"usage\":"
+        "{\"input_tokens\":7,\"output_tokens\":6,\"cache_read_tokens\":4}}}");
+    CHECK(reply.tokens.known && reply.tokens.input == 7 && reply.tokens.output == 6);
+    reply_free(&reply);
+
+    check_no_tokens("codex", "{\"type\":\"turn.completed\"}");
+    check_no_tokens("codex", "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":1}}");
+    check_no_tokens("codex", "{\"type\":\"turn.completed\",\"usage\":"
+                    "{\"input_tokens\":0,\"output_tokens\":\"2\"}}");
+    check_no_tokens("agy", "{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"usage\":"
+                    "{\"input_tokens\":2,\"output_tokens\":3,\"total_tokens\":1}}}");
+    check_no_tokens("agy", "{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"usage\":"
+                    "{\"input_tokens\":2,\"output_tokens\":3,\"total_tokens\":null}}}");
+    check_no_tokens("claude", "{\"type\":\"result\",\"subtype\":\"success\",\"usage\":"
+                    "{\"cache_read_input_tokens\":4,\"output_tokens\":3}}");
+    check_no_tokens("claude", "{\"type\":\"result\",\"subtype\":\"success\",\"usage\":"
+                    "{\"input_tokens\":3,\"output_tokens\":0,\"cache_read_input_tokens\":-1}}");
+    check_no_tokens("claude", "{\"type\":\"result\",\"subtype\":\"success\",\"usage\":"
+                    "{\"input_tokens\":18446744073709551615,\"output_tokens\":1,"
+                    "\"cache_creation_input_tokens\":1}}");
+
+    /* One missing step makes the total unknown, even when the next one has counts. */
+    check_no_tokens("opencode",
+        "{\"type\":\"step_finish\",\"part\":{\"reason\":\"tool-calls\"}}\n"
+        "{\"type\":\"step_finish\",\"part\":{\"reason\":\"stop\","
+        "\"tokens\":{\"input\":7,\"output\":5}}}");
+    check_no_tokens("opencode",
+        "{\"type\":\"step_finish\",\"part\":{\"reason\":\"tool-calls\","
+        "\"tokens\":{\"input\":7,\"output\":5}}}\n"
+        "{\"type\":\"step_finish\",\"part\":{\"reason\":\"stop\",\"tokens\":{\"input\":0}}}");
+    check_no_tokens("opencode",
+        "{\"type\":\"step_finish\",\"part\":{\"reason\":\"stop\",\"tokens\":"
+        "{\"input\":0,\"output\":18446744073709551615,\"reasoning\":1}}}");
+    check_no_tokens("opencode",
+        "{\"type\":\"step_finish\",\"part\":{\"reason\":\"tool-calls\",\"tokens\":"
+        "{\"input\":18446744073709551615,\"output\":0}}}\n"
+        "{\"type\":\"step_finish\",\"part\":{\"reason\":\"stop\","
+        "\"tokens\":{\"input\":1,\"output\":1}}}");
 }
 
 static void test_details(void)
@@ -175,9 +242,23 @@ static void test_details(void)
         "{\"type\":\"step_finish\",\"part\":{\"reason\":\"tool-calls\"}}\n"
         "{\"type\":\"step_start\"}\n"
         "{\"type\":\"text\",\"part\":{\"text\":\"第一段\"}}\n"
-        "{\"type\":\"text\",\"part\":{\"text\":\"第二段\"}}\n"
+        "{\"type\":\"text\",\"part\":{\"text\":\"\\u001b[31m第二段\\u001b[0m [a.c](file:///a.c)\\u202e\"}}\n"
         "{\"type\":\"step_finish\",\"part\":{\"reason\":\"stop\"}}");
-    CHECK_TEXT(buffer_string(&reply.text), "第一段\n第二段");
+    CHECK_TEXT(buffer_string(&reply.text), "第一段\n第二段 a.c");
+    reply_free(&reply);
+
+    /* Text without a preceding step_start is still cleaned and has no leading blank line. */
+    reply = read_events("opencode",
+        "{\"type\":\"text\",\"part\":{\"text\":\"  \\u001b[31m直接回答\\u001b[0m  \"}}\n"
+        "{\"type\":\"step_finish\",\"part\":{\"reason\":\"stop\"}}");
+    CHECK_TEXT(buffer_string(&reply.text), "直接回答");
+    reply_free(&reply);
+
+    /* Unknown tool names are cleaned before they are shown as the status. */
+    reply = read_events("claude",
+        "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"1\","
+        "\"name\":\"\\u001b[31mmagic\\u001b[0m\\u202e\",\"input\":{}}]}}");
+    CHECK_TEXT(buffer_string(&reply.status), "正在使用工具 magic");
     reply_free(&reply);
 }
 
@@ -218,6 +299,7 @@ int main(int argc, char **argv)
 {
     test_commands();
     test_recordings(argc > 1 ? argv[1] : "tests/events");
+    test_tokens();
     test_details();
     test_failures();
     return check_failures != 0;

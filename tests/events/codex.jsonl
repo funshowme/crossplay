@@ -6,4 +6,4 @@
 {"type":"item.started","item":{"id":"item_2","type":"command_execution","command":"\"C:\\\\Windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command \"Set-Content -LiteralPath made.txt -Value 'ok' -NoNewline\"","aggregated_output":"","exit_code":null,"status":"in_progress"}}
 {"type":"item.completed","item":{"id":"item_2","type":"command_execution","command":"\"C:\\\\Windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command \"Set-Content -LiteralPath made.txt -Value 'ok' -NoNewline\"","aggregated_output":"","exit_code":0,"status":"completed"}}
 {"type":"item.completed","item":{"id":"item_3","type":"agent_message","text":"I read notes.txt, created made.txt containing `ok`, and remembered “pineapple.”"}}
-{"type":"turn.completed"}
+{"type":"turn.completed","usage":{"input_tokens":11252,"cached_input_tokens":9344,"cache_write_input_tokens":0,"output_tokens":5,"reasoning_output_tokens":0}}

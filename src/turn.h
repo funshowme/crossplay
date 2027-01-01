@@ -17,8 +17,10 @@ typedef struct {
     uint64_t started;
     uint64_t limit;
     uint64_t quiet_since;
+    uint64_t exited;        /* when we saw that the program is gone, or 0 */
     Failure stopped;        /* why we stopped it, or FAIL_NONE */
     char *input_file;       /* removed when the program is gone */
+    bool input_failed;      /* that file could not be written, so nothing was started */
 } Turn;
 
 /* The folder needs a .crossplay folder in it. A program that cannot start gives a turn that

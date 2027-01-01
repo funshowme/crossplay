@@ -1,4 +1,5 @@
 #include "ai.h"
+#include "lang.h"
 #include "process.h"
 #include "text.h"
 
@@ -10,18 +11,22 @@ enum { MAX_LISTED = 100, MAX_COMMAND = 200, MAX_ERROR = 600 };   /* the last two
 static void custom_prepare(Launch *launch, const Ask *ask);
 
 const Ai ais[AI_COUNT] = {
-    {"claude", "Claude", "claude", "CROSSPLAY_CLAUDE", "執行 claude，再輸入 /login",
-     true, claude_prepare, claude_event},
-    {"codex", "Codex", "codex", "CROSSPLAY_CODEX", "執行 codex login",
-     true, codex_prepare, codex_event},
-    {"agy", "Antigravity", "agy", "CROSSPLAY_AGY", "執行一次 agy，照畫面登入",
-     true, agy_prepare, agy_event},
-    {"opencode", "OpenCode", "opencode", "CROSSPLAY_OPENCODE", "執行 opencode auth login",
-     false, opencode_prepare, opencode_event},
-    {"grok", "Grok", "grok", "CROSSPLAY_GROK", "執行 grok login",
-     true, grok_prepare, claude_event},
-    {"custom", "自訂程式", NULL, NULL, "照那個程式的說明登入",
-     false, custom_prepare, NULL}
+    {"claude", "Claude", "claude", "CROSSPLAY_CLAUDE",
+     {"執行 claude，再輸入 /login", "run claude, then type /login"},
+     false, true, claude_prepare, claude_event},
+    {"codex", "Codex", "codex", "CROSSPLAY_CODEX", {"執行 codex login", "run codex login"},
+     true, true, codex_prepare, codex_event},
+    {"agy", "Antigravity", "agy", "CROSSPLAY_AGY",
+     {"執行一次 agy，照畫面登入", "run agy once and follow the steps"},
+     false, true, agy_prepare, agy_event},
+    {"opencode", "OpenCode", "opencode", "CROSSPLAY_OPENCODE",
+     {"執行 opencode auth login", "run opencode auth login"},
+     false, false, opencode_prepare, opencode_event},
+    {"grok", "Grok", "grok", "CROSSPLAY_GROK", {"執行 grok login", "run grok login"},
+     false, true, grok_prepare, claude_event},
+    {"custom", "自訂程式", NULL, NULL,
+     {"照那個程式的說明登入", "sign in the way that program explains"},
+     false, false, custom_prepare, NULL}
 };
 
 const Ai *ai_find(const char *id)
@@ -32,6 +37,16 @@ const Ai *ai_find(const char *id)
         }
     }
     return NULL;
+}
+
+const char *ai_name(const Ai *ai)
+{
+    return ai->program == NULL ? T("自訂程式", "Custom program") : ai->name;
+}
+
+const char *ai_login(const Ai *ai)
+{
+    return ai->login[lang_english];
 }
 
 static char *program_of(const Ai *ai)
@@ -97,18 +112,69 @@ static void custom_prepare(Launch *launch, const Ask *ask)
     buffer_text(&launch->input, ask->prompt);
 }
 
-void reply_session(Reply *reply, Json id)
+char *ai_session(Json id)
 {
     char *text = json_string(id);
     /* The id comes back as an argument later, so it must not look like an option. */
     const char letters[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-";
     if (text != NULL && *text != '\0' && *text != '-' && strlen(text) <= 128
         && text[strspn(text, letters)] == '\0') {
-        free(reply->session);
-        reply->session = text;
-        return;
+        return text;
     }
     free(text);
+    return NULL;
+}
+
+Tokens tokens_read(Json input, Json output)
+{
+    Tokens tokens = {0};
+    if (!json_uint64(input, &tokens.input) || !json_uint64(output, &tokens.output)) {
+        return (Tokens){0};
+    }
+    tokens.known = true;
+    return tokens;
+}
+
+static bool add_count(uint64_t *total, uint64_t count)
+{
+    if (count > UINT64_MAX - *total) {
+        return false;
+    }
+    *total += count;
+    return true;
+}
+
+bool tokens_add_optional(uint64_t *total, Json value)
+{
+    uint64_t count;
+    return value.begin == NULL || *value.begin == 'n' || (json_uint64(value, &count) && add_count(total, count));
+}
+
+Tokens tokens_sum(Tokens first, Tokens second)
+{
+    if (!first.known || !second.known || !add_count(&first.input, second.input)
+        || !add_count(&first.output, second.output)) {
+        return (Tokens){0};
+    }
+    return first;
+}
+
+Tokens tokens_rest(Tokens total, Tokens earlier)
+{
+    if (!total.known || !earlier.known || total.input < earlier.input
+        || total.output < earlier.output) {
+        return (Tokens){0};
+    }
+    return (Tokens){total.input - earlier.input, total.output - earlier.output, true};
+}
+
+void reply_session(Reply *reply, Json id)
+{
+    char *session = ai_session(id);
+    if (session != NULL) {
+        free(reply->session);
+        reply->session = session;
+    }
 }
 
 /* Links to local files only work inside the app of that AI. Keep the name alone. */
@@ -133,7 +199,7 @@ static void add_without_file_links(Buffer *out, const char *text)
     buffer_text(out, p);
 }
 
-void reply_text(Reply *reply, Json value)
+static void put_text(Reply *reply, Json value, bool replace)
 {
     char *text = json_string(value);
     if (text == NULL) {
@@ -144,11 +210,25 @@ void reply_text(Reply *reply, Json value)
     size_t length = clean.size;
     const char *trimmed = text_trim(buffer_string(&clean), &length);
     char *body = copy_bytes(trimmed, length);
-    buffer_clear(&reply->text);
+    if (replace) {
+        buffer_clear(&reply->text);
+    } else if (reply->text.size != 0 && length != 0) {
+        buffer_text(&reply->text, "\n");
+    }
     add_without_file_links(&reply->text, body);
     free(body);
     free(text);
     buffer_free(&clean);
+}
+
+void reply_text(Reply *reply, Json value)
+{
+    put_text(reply, value, true);
+}
+
+void reply_add_text(Reply *reply, Json value)
+{
+    put_text(reply, value, false);
 }
 
 static void set_status(Reply *reply, const char *action, const char *target)
@@ -218,7 +298,7 @@ void reply_changed(Reply *reply, const char *path, ToolState state)
     Buffer name = {0};
     add_short_path(&name, reply->folder, path);
     if (state == TOOL_STARTED) {
-        set_status(reply, "正在修改", buffer_string(&name));
+        set_status(reply, T("正在修改", "changing"), buffer_string(&name));
     } else if (state == TOOL_DONE) {
         add_to(&reply->changed, buffer_string(&name));
     }
@@ -232,10 +312,10 @@ void reply_ran(Reply *reply, const char *command, ToolState state)
     text_clean(&clean, command, strlen(command));
     text_fit(&line, buffer_string(&clean), MAX_COMMAND);
     if (state == TOOL_STARTED) {
-        set_status(reply, "正在執行", buffer_string(&line));
+        set_status(reply, T("正在執行", "running"), buffer_string(&line));
     } else if (line.size != 0) {
         if (state == TOOL_FAILED) {
-            buffer_text(&line, "（沒有成功）");
+            buffer_text(&line, T("（沒有成功）", " (failed)"));
         }
         add_to(&reply->ran, line.data);
     }
@@ -291,7 +371,10 @@ void reply_tool(Reply *reply, Json name, Json input, ToolState state)
     }
     if (tool == NULL || i == count) {
         if (tool != NULL && state == TOOL_STARTED) {
-            set_status(reply, "正在使用工具", tool);
+            Buffer clean = {0};
+            text_clean(&clean, tool, strlen(tool));
+            set_status(reply, T("正在使用工具", "using"), buffer_string(&clean));
+            buffer_free(&clean);
         }
         free(tool);
         return;
@@ -308,7 +391,8 @@ void reply_tool(Reply *reply, Json name, Json input, ToolState state)
         } else {
             text_clean(&shown, target, strlen(target));
         }
-        set_status(reply, tools[i].act == ACT_READ ? "正在讀取" : "正在搜尋", buffer_string(&shown));
+        set_status(reply, tools[i].act == ACT_READ ? T("正在讀取", "reading")
+                   : T("正在搜尋", "searching for"), buffer_string(&shown));
         buffer_free(&shown);
     }
     free(target);

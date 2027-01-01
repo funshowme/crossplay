@@ -1,5 +1,7 @@
 # Crossplay
 
+[English](README.en.md)
+
 讓不同公司的 AI 扮演角色，在同一個終端機聊天室裡互相聊天、一起把事情做完。
 
 你可以找 Claude 當產品經理、Codex 當工程師、Antigravity 當測試員、OpenCode 當設計師。大家看得到彼此說的話，會用 `@名字` 交接工作，也會說出不同意的理由。你隨時可以插話、指定誰回答，或請大家停下來。
@@ -45,6 +47,8 @@
 
 ### 2. 編譯工具
 
+下載現成的執行檔就不需要這些，自己編譯才要準備：
+
 - Git（下載程式碼用）
 - CMake 3.20 以上
 - 支援 C17 的 C 編譯器：
@@ -53,6 +57,36 @@
   - Linux 和 WSL：GCC 或 Clang
 
 ## 二、安裝
+
+可以下載現成的執行檔，或自己編譯。
+
+### 下載執行檔
+
+在 [Releases](https://github.com/funshowme/crossplay/releases) 找最新的版本，下載適合你電腦的檔案，解壓縮後直接做步驟 3。還沒有發布任何版本時，那一頁是空的，請自己編譯。
+
+| 檔名結尾 | 適合的電腦 |
+| --- | --- |
+| `windows-x64.zip` | Windows 10 和 11（x64） |
+| `macos-universal.tar.gz` | macOS 11 以上，Apple 晶片和 Intel 都可以 |
+| `linux-x64.tar.gz` | 64 位元 Intel 或 AMD 處理器的 Linux 和 WSL |
+
+這些檔案沒有數位簽章（證明是誰做的電子印章），所以第一次執行時系統會跳出警告：
+
+- Windows 顯示「Windows 已保護您的電腦」：按「其他資訊」，再按「仍要執行」。
+- macOS 顯示無法打開或無法驗證：在解壓縮的資料夾裡執行 `xattr -d com.apple.quarantine crossplay`。
+
+照做之前，先確認檔案是從上面那一頁下載的，而且沒有被換過。算出檔案的 SHA-256，和同一頁的 `SHA256SUMS.txt` 比對，要完全一樣：
+
+```shell
+# Windows（PowerShell）
+(Get-FileHash 下載的檔案.zip).Hash.ToLower()
+
+# macOS
+shasum -a 256 下載的檔案.tar.gz
+
+# Linux
+sha256sum 下載的檔案.tar.gz
+```
 
 ### 步驟 1：下載程式碼
 
@@ -119,18 +153,20 @@ cd 你的專案資料夾
 crossplay
 ```
 
-新的資料夾裡還沒有角色，所以 `crossplay` 會先請你創一個，一次問一題：
+新的資料夾裡還沒有角色，所以 `crossplay` 會先問你自己的名字，再請你創第一個 AI 角色，一次問一題：
 
 | 題目 | 怎麼回答 | 直接按 Enter 的話 |
 | --- | --- | --- |
-| 大家要怎麼稱呼你？ | 打你的名字。只問這一次，之後換資料夾也會記得 | 不能跳過 |
-| 角色叫什麼名字？ | 不能有空格，最多 16 個中文字 | 不能跳過 |
+| 先認識你：你叫什麼名字？ | 打**你自己**的名字，不是角色的。只問這一次，之後換資料夾也會記得 | 不能跳過 |
+| 這個 AI 角色叫什麼名字？ | 不能和你自己的名字一樣，不能有空格，最多 16 個中文字 | 不能跳過 |
 | 由哪一家 AI 扮演？ | 輸入數字。只會列出你電腦上有裝的 | 不能跳過 |
 | 職務是什麼？ | 例如：工程師 | 隊員 |
 | 個性和說話方式是什麼？ | 例如：動手派，說話直接，喜歡開玩笑 | 照那一家 AI 平常的方式說話 |
 | 能做什麼？ | 輸入數字：只能看檔案、可以改檔案，或可以改檔案和執行指令 | 只能看檔案 |
 
 答錯時會說明原因，再問一次同一題。最後一題答完，角色就會存進 `.crossplay/team.ini`，聊天室馬上打開，直接打字、按 Enter 就能開始聊。中途按 Ctrl+C 會離開，不會存任何東西。
+
+自己的名字打錯了，就在問角色名字的那一題按 Esc，可以回去改。已經創好角色的話，改 `.crossplay/team.ini` 裡的 `me`，再重新執行 `crossplay`。
 
 ### 再加角色
 
@@ -187,11 +223,25 @@ crossplay check
 | 指令 | 功能 |
 | --- | --- |
 | `/help` | 顯示說明 |
-| `/who` | 看聊天室裡有誰 |
+| `/who` | 看聊天室裡有誰，這次聊天各回答了幾次、用了多少 token |
 | `/add` | 再加一個角色，也可以寫成 `/add 名字` |
 | `/new` | 收起現在的對話，重新開始 |
 | `/stop` | 和 Esc 一樣 |
 | `/quit` | 離開。對話會留著，下次接著聊 |
+
+### 用量
+
+AI 用 token 計算文字的量，一個 token 大約是一個字或一小段英文。`/who` 顯示的是這次聊天的合計，用 `/new` 重新開始就從零算起：
+
+- 輸入：AI 讀進去的量，包含聊天規則、對話和它看過的檔案。重複讀到的內容也算在內，有些公司對這種內容收得比較便宜。
+- 輸出：AI 寫出來的量，包含思考的部分。
+- 那一家的工具有提供數字才會顯示，不會估算。只有一部分的回答有數字時，會寫明只計其中幾次。沒有回答成功的多半不算在內，所以實際用掉的可能多一點。
+
+### 語言
+
+系統的語言是中文時，畫面、說明和給 AI 的提示都用中文，其他語言用英文。想自己指定的話，執行時加上 `--lang zh` 或 `--lang en`，或把環境變數 `CROSSPLAY_LANG` 設成 `zh` 或 `en`。這只決定 `crossplay` 說什麼語言；AI 會用你說話的語言回答你。
+
+有些 Linux 沒有設定語言（`LANG` 沒有值，或是 `C`、`C.UTF-8`），這時候會用中文。
 
 ## 五、角色名單
 
@@ -256,7 +306,7 @@ command = ollama run gemma3:4b
 role = 吐槽役
 ```
 
-這種角色只能聊天，看不到檔案。
+這種角色只能聊天，看不到檔案。像 `./bot` 這樣的路徑從專案資料夾算起。
 
 ## 六、角色能做什麼
 
@@ -287,6 +337,7 @@ role = 吐槽役
 | `crossplay check` | 請每個 AI 回一句話，確認都能使用 |
 | `crossplay log` | 印出全部的對話 |
 | `--cwd 資料夾` | 使用別的專案資料夾，可以加在上面每個指令後面 |
+| `--lang zh` 或 `--lang en` | 用中文或英文，也可以加在每個指令後面 |
 
 這些指令不會自己建立角色。資料夾裡還沒有角色的話，會請你先執行 `crossplay` 創一個。
 
@@ -303,7 +354,7 @@ crossplay say --cwd ./my-project "@阿德 請把 README 的錯字改好"
 | 代碼 | 意思 |
 | --- | --- |
 | 0 | 順利完成 |
-| 1 | 有角色沒辦法回答 |
+| 1 | 有角色沒辦法回答，或對話沒辦法存檔 |
 | 2 | 指令寫錯、還沒有角色、名單有問題，或找不到可以用的 AI |
 | 3 | 達到 `max_turns`，還有人等著說話 |
 | 130 | 被 Ctrl+C 停止，包括創第一個角色時離開 |
@@ -313,7 +364,7 @@ crossplay say --cwd ./my-project "@阿德 請把 README 的錯字改好"
 | 位置 | 內容 |
 | --- | --- |
 | `.crossplay/team.ini` | 角色名單 |
-| `.crossplay/chat.jsonl` | 現在的對話，每行一則訊息 |
+| `.crossplay/chat.jsonl` | 現在的對話和每次回答的用量，每行一則訊息 |
 | `.crossplay/old/` | 用 `/new` 收起來的舊對話 |
 | 家目錄的 `.crossplayrc` | 你的名字，以及你在每個專案同意過的權限 |
 
@@ -346,9 +397,11 @@ crossplay say --cwd ./my-project "@阿德 請把 README 的錯字改好"
 | 畫面 | `main.c` `tui.c` `create.c` `setup.c` `view.c` `editor.c` `keys.c` `terminal*.c` | 指令、聊天室畫面、創角色的題目、存名單和確認權限 |
 | 聊天室 | `room.c` `prompt.c` `chat.c` `team.c` `home.c` | 輪到誰說話、要告訴 AI 什麼、對話紀錄、角色名單 |
 | AI | `turn.c` `ai.c` `ai_*.c` | 執行各家的工具，把輸出整理成同一種格式 |
-| 基礎 | `process*.c` `files*.c` `json.c` `text.c` `buffer.c` | 執行程式、檔案、JSON、文字 |
+| 基礎 | `process*.c` `files*.c` `json.c` `text.c` `buffer.c` `lang.c` | 執行程式、檔案、JSON、文字、語言 |
 
 想加入新的 AI，寫一個 `ai_名稱.c`，裡面有兩個函式：一個決定要用什麼參數執行，一個讀懂它印出來的事件。再把它加進 `ai.c` 最上面的表格就好。
+
+畫面上的文字都寫成 `T("中文", "English")`，兩種語言放在一起，改的時候請一起改。
 
 測試用假的 AI（`tests/mock_ai.c`），不需要帳號，也不會用到額度：
 
@@ -369,10 +422,12 @@ ctest --test-dir build-windows --output-on-failure
 
 2026 年 12 月在 Windows 11 上，用真的帳號測過 Claude Code 2.1.331、Codex 0.153.4、Antigravity CLI 1.5.25 和 OpenCode 2.6.6，也測過用 Ollama 執行的本機模型。
 
+2027 年 1 月在 Linux 上，用真的帳號測過 Claude Code 2.1.358、Codex 0.180.0、Antigravity CLI 1.6.7 和 OpenCode 2.4.2：創角色、聊天、接續對話和用量。前三家也測過改檔案。
+
 還沒有測過的部分：
 
 - Grok 1.0.34 只確認過參數和「還沒登入」的訊息，沒有用真的帳號聊過。
-- Linux（WSL）只用假的 AI 測過。
+- WSL 只用假的 AI 測過。
 - macOS 和 Visual Studio 還沒有試過真的對話。
 
 各家工具的輸出格式之後可能會改，遇到問題請先執行 `crossplay check`。
@@ -384,3 +439,7 @@ ctest --test-dir build-windows --output-on-failure
 - [Codex 命令列工具](https://learn.chatgpt.com/docs/codex/cli)
 - [Antigravity 的 headless 模式](https://antigravity.google/docs/cli/headless/)、[沙箱](https://antigravity.google/docs/sandbox/)、[權限](https://antigravity.google/docs/permissions/)
 - [OpenCode 命令列工具](https://opencode.ai/docs/cli/)、[權限](https://opencode.ai/docs/permissions/)
+
+## 授權
+
+Crossplay 用 [MIT 授權](LICENSE)：可以自由使用、修改和散布，包括商業用途，只要保留授權聲明。

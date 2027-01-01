@@ -20,13 +20,15 @@ static bool open_pipe(int ends[2], int read_flags)
         && fcntl(ends[0], F_SETFL, read_flags) != -1;
 }
 
-static void launch_child(int pipes[3][2], const char *folder, char *const args[], int input)
+static void launch_child(int pipes[3][2], const char *folder, const char *path,
+                         char *const args[], int input)
 {
     /* A new session has no terminal, so the program cannot disturb the chat screen. */
     if (setsid() != -1 && signal(SIGPIPE, SIG_DFL) != SIG_ERR && chdir(folder) == 0
         && dup2(input, STDIN_FILENO) != -1 && dup2(pipes[0][1], STDOUT_FILENO) != -1
         && dup2(pipes[1][1], STDERR_FILENO) != -1) {
-        execvp(args[0], args);
+        /* The path has a "/", so nothing is searched in the project folder. */
+        execvp(path, args);
     }
     /* Tell the parent that the program did not start. */
     char failed = 1;
@@ -40,9 +42,11 @@ bool process_start(Process *process, const char *folder, char *const args[],
 {
     int pipes[3][2] = {{-1, -1}, {-1, -1}, {-1, -1}};
     bool ok = false;
+    char *path = process_find(args[0]);
     /* A file never blocks us when the program does not read all of its input. */
     FILE *file = tmpfile();
-    if (file == NULL || fwrite(input, 1, size, file) != size || fseek(file, 0, SEEK_SET) != 0
+    if (path == NULL || file == NULL || fwrite(input, 1, size, file) != size
+        || fseek(file, 0, SEEK_SET) != 0
         || !open_pipe(pipes[0], O_NONBLOCK) || !open_pipe(pipes[1], O_NONBLOCK)
         || !open_pipe(pipes[2], 0)) {
         goto done;
@@ -53,7 +57,7 @@ bool process_start(Process *process, const char *folder, char *const args[],
         goto done;
     }
     if (child == 0) {
-        launch_child(pipes, folder, args, fileno(file));
+        launch_child(pipes, folder, path, args, fileno(file));
     }
     close(pipes[2][1]);
     pipes[2][1] = -1;
@@ -75,6 +79,7 @@ bool process_start(Process *process, const char *folder, char *const args[],
     ok = true;
 
 done:
+    free(path);
     if (file != NULL) {
         fclose(file);
     }
@@ -133,10 +138,22 @@ static bool can_run(const char *path)
     return stat(path, &info) == 0 && S_ISREG(info.st_mode) && access(path, X_OK) == 0;
 }
 
+/* The program starts in another folder, so a path from here has to be complete. */
+static char *full_path(const char *program)
+{
+    char *here = *program == '/' ? NULL : realpath(".", NULL);
+    Buffer path = {0};
+    buffer_format(&path, "%s%s%s", here == NULL ? "" : here, here == NULL ? "" : "/", program);
+    free(here);
+    return path.data;
+}
+
+/* A downloaded project could hide a fake program. So only full paths listed in PATH are
+   searched, because all others depend on the folder. */
 char *process_find(const char *program)
 {
     if (strchr(program, '/') != NULL) {
-        return can_run(program) ? copy_text(program) : NULL;
+        return can_run(program) ? full_path(program) : NULL;
     }
     const char *folder = getenv("PATH");
     while (folder != NULL && *folder != '\0') {
@@ -144,7 +161,7 @@ char *process_find(const char *program)
         Buffer path = {0};
         buffer_add(&path, folder, length);
         buffer_format(&path, "/%s", program);
-        if (length != 0 && can_run(path.data)) {
+        if (*folder == '/' && can_run(path.data)) {
             return path.data;
         }
         buffer_free(&path);

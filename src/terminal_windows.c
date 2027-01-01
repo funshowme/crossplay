@@ -172,10 +172,15 @@ int terminal_read(char *bytes, size_t capacity, unsigned milliseconds)
             first_half = unit;
             continue;
         }
-        if (unit >= 0xdc00 && unit <= 0xdfff) {
+        bool second_half = unit >= 0xdc00 && unit <= 0xdfff;
+        if (second_half && first_half != 0) {
             text[length++] = first_half;
         }
-        text[length++] = unit;
+        /* A half without the other one is not a character. */
+        if (!second_half || first_half != 0) {
+            text[length++] = unit;
+        }
+        first_half = 0;
     }
     return length == 0 ? 0 : WideCharToMultiByte(CP_UTF8, 0, text, length, bytes, (int)capacity,
                                                  NULL, NULL);

@@ -123,6 +123,10 @@ void codex_event(Reply *reply, Json event)
     } else if (json_is(type, "item.started") || json_is(type, "item.completed")) {
         handle_item(reply, json_member(event, "item"), json_is(type, "item.completed"));
     } else if (json_is(type, "turn.completed")) {
+        /* Codex already includes cached input in input_tokens. */
+        Json usage = json_member(event, "usage");
+        reply->tokens = tokens_read(json_member(usage, "input_tokens"),
+                                    json_member(usage, "output_tokens"));
         reply->finished = true;
     } else if (json_is(type, "turn.failed")) {
         /* This is the real reason. Earlier errors may only say that it tried again. */

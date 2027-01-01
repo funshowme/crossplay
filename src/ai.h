@@ -28,6 +28,21 @@ typedef enum {
     FAIL_OTHER
 } Failure;
 
+/* Token counts are only useful as a pair. Both may be zero. */
+typedef struct {
+    uint64_t input;
+    uint64_t output;
+    bool known;
+} Tokens;
+
+Tokens tokens_read(Json input, Json output);
+/* Adds a cache or reasoning count if there is one, so not for null. Bad values and overflow return false. */
+bool tokens_add_optional(uint64_t *total, Json value);
+/* A missing part or an overflow makes the whole sum unknown. */
+Tokens tokens_sum(Tokens first, Tokens second);
+/* What is left of a total. Unknown when the earlier part is bigger. */
+Tokens tokens_rest(Tokens total, Tokens earlier);
+
 /* What came back so far. */
 typedef struct {
     const char *folder;     /* the project; files in it are shown with short paths */
@@ -38,8 +53,10 @@ typedef struct {
     List ran;               /* commands it ran */
     Buffer error;           /* the AI's own explanation of a problem */
     Failure failure;
+    Tokens tokens;
     bool finished;          /* the AI said that its answer is complete */
     bool new_step;          /* used by the OpenCode reader */
+    bool had_step;          /* OpenCode already sent a step_finish, with or without counts */
     List waiting;           /* used by the Claude reader: tools without a result yet */
 } Reply;
 
@@ -56,10 +73,11 @@ typedef struct {
 /* One kind of AI. Each ai_*.c file fills in how to talk to one command-line program. */
 typedef struct {
     const char *id;         /* the word used in team.ini */
-    const char *name;
+    const char *name;       /* for humans; see ai_name */
     const char *program;
     const char *variable;   /* environment variable with the path of another program */
-    const char *login;      /* how the human signs in */
+    const char *login[2];   /* how the human signs in, in Chinese and in English */
+    bool totals;            /* reports the tokens of the whole conversation, not of one answer */
     bool guarded;           /* checks commands itself, so "run" is a reasonable default */
     void (*prepare)(Launch *launch, const Ask *ask);
     void (*event)(Reply *reply, Json event);    /* NULL when the output is plain text */
@@ -70,7 +88,12 @@ extern const Ai ais[AI_COUNT];
 
 /* Returns NULL for an unknown word. */
 const Ai *ai_find(const char *id);
+/* The names are the same in every language, but not the one of "custom". */
+const char *ai_name(const Ai *ai);
+const char *ai_login(const Ai *ai);
 bool ai_installed(const Ai *ai);
+/* Returns a session id safe to pass as an argument, or NULL. The caller frees it. */
+char *ai_session(Json id);
 
 void launch_ask(Launch *launch, const Ai *ai, const Ask *ask);
 void launch_add(Launch *launch, const char *argument);
@@ -81,6 +104,7 @@ typedef enum { TOOL_STARTED, TOOL_DONE, TOOL_FAILED } ToolState;
 
 void reply_session(Reply *reply, Json id);
 void reply_text(Reply *reply, Json text);
+void reply_add_text(Reply *reply, Json text);
 /* A remark before the real answer. It is only shown as the current status. */
 void reply_remark(Reply *reply, Json text);
 void reply_tool(Reply *reply, Json name, Json input, ToolState state);

@@ -23,6 +23,7 @@ typedef struct {
     bool by_backup;         /* the backup AI plays the speaker */
     bool resumed;           /* the speaker continues an earlier conversation */
     bool silent;            /* the speaker finished without a word and was asked for one */
+    Tokens silent_tokens;   /* what that first call used, kept until the follow-up ends */
     size_t read;            /* how many messages the speaker got to read */
     Turn turn;
 
@@ -35,8 +36,9 @@ typedef struct {
     bool on_backup[MAX_MEMBERS];        /* the first AI cannot be used for now */
 } Room;
 
-/* Opens the room of a project that already has a .crossplay/team.ini. */
-bool room_open(Room *room, const char *folder, Buffer *problem);
+/* Takes over the approved team on success. On failure the caller still owns it
+   and must call team_free. */
+bool room_open(Room *room, const char *folder, Team *team, Buffer *problem);
 void room_close(Room *room);
 
 void room_say(Room *room, const char *text);

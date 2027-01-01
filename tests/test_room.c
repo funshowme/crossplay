@@ -2,9 +2,17 @@
    when an AI fails. See mock_ai.c for the "!" lines in the answers. */
 
 #include "check.h"
+#include "prompt.h"
 #include "room.h"
+#include "text.h"
+#include "view.h"
 
 #include <stdlib.h>
+#include <time.h>
+#ifndef _WIN32
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 static char *work;          /* a folder that is empty when the tests start */
 static char *folder;        /* the project of the current test */
@@ -49,10 +57,22 @@ static bool contains(const char *name, const char *text)
     return found;
 }
 
+static void read_team(Team *team)
+{
+    Buffer text = read_text(".crossplay/team.ini");
+    Buffer problem = {0};
+    CHECK(team_parse(team, text.data, &problem));
+    buffer_free(&problem);
+    buffer_free(&text);
+}
+
 static void open_room(void)
 {
+    Team team;
+    read_team(&team);
     Buffer problem = {0};
-    CHECK(room_open(&room, folder, &problem));
+    CHECK(room_open(&room, folder, &team, &problem));
+    CHECK(team.count == 0 && team.me == NULL);
     CHECK_TEXT(buffer_string(&problem), "");
     buffer_free(&problem);
 }
@@ -158,6 +178,218 @@ static void test_chain(void)
     CHECK(!contains("mock/claude-3.args", "--resume"));
     CHECK(!contains("mock/claude-3.input", "辛苦了"));
     CHECK(contains(".crossplay/chat.jsonl", "新的開始"));
+    end();
+}
+
+static void check_who(const char *expected)
+{
+    Buffer out = {0};
+    view_who(&out, &room.team, &room.chat, (View){0});
+    CHECK_TEXT(buffer_string(&out), expected);
+    buffer_free(&out);
+}
+
+static void test_tokens(void)
+{
+    begin("tokens", team_of_three);
+    write_text("mock/claude-1.txt", "!usage {\"input_tokens\":12000,\"output_tokens\":600}\n好");
+    write_text("mock/claude-2.txt", "!fail You've hit your limit");
+    write_text("mock/agy-1.txt", "!usage {\"total_tokens\":423,\"output_tokens\":78}\n我來");
+    write_text("mock/codex-1.txt", "!usage {\"input_tokens\":0,\"output_tokens\":0}\n收到");
+    say("@小克 @阿德 嗨");
+    say("@小克 再一次");
+    say("@小克 還有嗎");
+    CHECK(contains(".crossplay/chat.jsonl", "\"tokens_in\":12000,\"tokens_out\":600"));
+    CHECK(contains(".crossplay/chat.jsonl", "\"tokens_in\":345,\"tokens_out\":78"));
+    CHECK(contains(".crossplay/chat.jsonl", "\"tokens_in\":0,\"tokens_out\":0"));
+    static const char expected[] =
+        "  小克  隊長    Claude，只能看檔案（Antigravity 代打）\n"
+        "    回答了 3 次 · 輸入 12,345、輸出 678 token（只計其中 2 次）\n"
+        "  阿德  工程師  Codex，可以改檔案，也能在沙箱裡執行指令\n"
+        "    回答了 1 次 · 輸入 0、輸出 0 token\n"
+        "  小吉  測試員  Antigravity，可以改檔案，也能執行指令\n"
+        "    還沒回答\n";
+    check_who(expected);
+    end();
+    open_room();
+    check_who(expected);
+
+    /* Long names and counts still have to fit in a narrow window. */
+    Buffer out = {0};
+    View narrow = {.width = 24};
+    text_wide_symbols(true);
+    view_who(&out, &room.team, &room.chat, narrow);
+    for (const char *p = out.data; *p != '\0';) {
+        size_t length = strcspn(p, "\n");
+        CHECK(text_width(p, length) <= narrow.width);
+        p += length + (p[length] == '\n');
+    }
+    text_wide_symbols(false);
+    buffer_free(&out);
+
+    CHECK(room_restart(&room));
+    check_who("  小克  隊長    Claude，只能看檔案（Antigravity 代打）\n"
+              "    還沒回答\n"
+              "  阿德  工程師  Codex，可以改檔案，也能在沙箱裡執行指令\n"
+              "    還沒回答\n"
+              "  小吉  測試員  Antigravity，可以改檔案，也能執行指令\n"
+              "    還沒回答\n");
+    end();
+}
+
+static void test_large_tokens(void)
+{
+    begin("large-tokens", "[甲]\nai = opencode\n");
+    write_text("mock/opencode-1.txt", "!usage {\"input\":1,\"output\":1}\n!run ls\n"
+               "!usage {\"input\":4294967295,\"output\":18446744073709551614}\n好了");
+    say("嗨");
+    CHECK(contains(".crossplay/chat.jsonl",
+                   "\"tokens_in\":4294967296,\"tokens_out\":18446744073709551615"));
+    end();
+    open_room();
+    check_who("  甲  隊員  OpenCode，只能看檔案\n"
+              "    回答了 1 次 · 輸入 4,294,967,296、"
+              "輸出 18,446,744,073,709,551,615 token\n");
+    write_text("mock/opencode-2.txt", "!usage {\"input\":2,\"output\":1}\n好");
+    say("再來");
+    check_who("  甲  隊員  OpenCode，只能看檔案\n"
+              "    回答了 2 次 · 用量總和過大，無法顯示\n");
+    end();
+}
+
+static void test_missing_tokens(void)
+{
+    /* The text survived, but only the earlier tool step reported its counts. */
+    begin("unfinished-step", "[甲]\nai = opencode\n");
+    write_text("mock/opencode-1.txt", "!usage {\"input\":8,\"output\":1}\n!run ls\n"
+               "!event {\"type\":\"text\",\"part\":{\"text\":\"好了\"}}\n!exit 0");
+    say("嗨");
+    check_chat("使用者: 嗨\n甲: 好了\n");
+    CHECK(!contains(".crossplay/chat.jsonl", "\"tokens_"));
+    end();
+
+    begin("missing-tokens", "[甲]\nai = opencode\n");
+    write_text("mock/opencode-1.txt", "!usage {\"input\":1,\"output\":2}");
+    write_text("mock/opencode-2.txt", "第二次沒用量");
+    write_text("mock/opencode-3.txt", "");
+    write_text("mock/opencode-4.txt", "!usage {\"input\":2,\"output\":1}\n"
+               "第一次沒用量");
+    write_text("mock/opencode-5.txt", "!usage {\"input\":18446744073709551615,"
+               "\"output\":0}");
+    write_text("mock/opencode-6.txt", "!usage {\"input\":1,\"output\":0}\n超過上限");
+    say("一");
+    say("二");
+    say("三");
+    CHECK(!contains(".crossplay/chat.jsonl", "\"tokens_"));
+    check_who("  甲  隊員  OpenCode，只能看檔案\n    回答了 3 次\n");
+    end();
+
+    /* Codex counts the whole conversation again every time. Only the difference is new. */
+    begin("totals", "[甲]\nai = codex\n");
+    write_text("mock/codex-1.txt", "!usage {\"input_tokens\":100,\"output_tokens\":5}\n一");
+    write_text("mock/codex-2.txt", "!usage {\"input_tokens\":220,\"output_tokens\":15}\n二");
+    write_text("mock/codex-3.txt", "!usage {\"input_tokens\":30,\"output_tokens\":1}\n三");
+    write_text("mock/codex-4.txt", "!usage {\"input_tokens\":40,\"output_tokens\":2}\n四");
+    say("一");
+    end();
+    open_room();
+    say("二");
+    check_who("  甲  隊員  Codex，只能看檔案\n    回答了 2 次 · 輸入 220、輸出 15 token\n");
+    CHECK(room.chat.messages[3].tokens.input == 120 && room.chat.messages[3].tokens.output == 10);
+    /* A smaller total means that Codex started to count again, so nobody knows the difference. */
+    say("三");
+    CHECK(!room.chat.messages[5].tokens.known);
+    CHECK(room_restart(&room));
+    say("四");
+    CHECK(room.chat.messages[1].tokens.input == 40);
+    end();
+
+    /* Keep old and damaged replies, but ignore their counts and those on non-AI messages. */
+    write_text(".crossplay/chat.jsonl",
+               "{\"from\":\"甲\",\"ai\":\"codex\",\"text\":\"a\"}\n"
+               "{\"from\":\"甲\",\"ai\":\"codex\",\"text\":\"b\",\"tokens_in\":1}\n"
+               "{\"from\":\"甲\",\"ai\":\"codex\",\"text\":\"c\",\"tokens_out\":2}\n"
+               "{\"from\":\"甲\",\"ai\":\"codex\",\"text\":\"d\",\"tokens_in\":-1,"
+               "\"tokens_out\":0}\n"
+               "{\"from\":\"甲\",\"ai\":\"codex\",\"text\":\"e\",\"tokens_in\":0,"
+               "\"tokens_out\":18446744073709551616}\n"
+               "{\"from\":\"甲\",\"text\":\"f\",\"tokens_in\":1,\"tokens_out\":1}\n"
+               "{\"ai\":\"codex\",\"text\":\"g\",\"tokens_in\":1,\"tokens_out\":1}\n");
+    open_room();
+    CHECK(room.chat.count == 7);
+    for (size_t i = 0; i < room.chat.count; i++) {
+        CHECK(!room.chat.messages[i].tokens.known);
+    }
+    check_who("  甲  隊員  Codex，只能看檔案\n    回答了 5 次\n");
+    end();
+}
+
+static void test_saved_sessions(void)
+{
+    begin("sessions", "me = Sam\n[Ann]\nai = claude\nbackup = agy\n"
+          "[Bob]\nai = codex\n[Cat]\nai = opencode\n[Dan]\nai = grok\n");
+    end();
+    write_text(".crossplay/chat.jsonl",
+               "{\"from\":\"Ann\",\"ai\":\"claude\",\"session\":\"old\",\"text\":\"a\"}\n"
+               "{\"from\":\"Ann\",\"ai\":\"agy\",\"session\":\"backup_1-x\",\"text\":\"b\"}\n"
+               "{\"from\":\"Ann\",\"ai\":\"claude\",\"session\":\"--bad\",\"text\":\"c\"}\n"
+               "{\"from\":\"Bob\",\"ai\":\"codex\",\"session\":\"old\",\"text\":\"d\"}\n"
+               "{\"from\":\"Bob\",\"ai\":\"codex\",\"text\":\"e\"}\n"
+               "{\"from\":\"Cat\",\"ai\":\"opencode\",\"session\":\"a b\",\"text\":\"f\"}\n"
+               "{\"from\":\"Dan\",\"ai\":\"grok\",\"session\":\"\",\"text\":\"g\"}\n");
+    open_room();
+    CHECK(room.chat.messages[2].session == NULL);
+    CHECK_TEXT(room.memory[0][1].session, "backup_1-x");
+    for (size_t i = 0; i < room.team.count; i++) {
+        CHECK(room.memory[i][0].session == NULL);
+    }
+    say("@Ann 嗨");
+    CHECK(!contains("mock/claude-1.args", "--resume"));
+    CHECK(contains("mock/claude-1.input", "[Ann] c"));
+    end();
+}
+
+static void test_notices(void)
+{
+    begin("notices", "me = Sam\n[Ann]\nai = claude\n");
+    end();
+    write_text(".crossplay/chat.jsonl",
+               "{\"from\":\"Ann\",\"ai\":\"claude\",\"session\":\"s1\",\"text\":\"hi\"}\n"
+               "{\"ai\":\"claude\",\"session\":\"s2\",\"text\":\"no name\"}\n"
+               "{\"from\":\"\",\"ai\":\"claude\",\"text\":\"empty\"}\n"
+               "{\"from\":null,\"text\":\"notice\",\"about\":\"Ann\"}\n");
+    open_room();
+    check_chat("Ann: hi\n*: no name\n*: empty\n*: notice\n");
+    for (size_t i = 1; i < room.chat.count; i++) {
+        const Message *message = &room.chat.messages[i];
+        CHECK(message->name == NULL && message->ai == NULL && message->session == NULL);
+    }
+    CHECK_TEXT(room.chat.messages[3].about, "Ann");
+    say("嗨");
+    CHECK(contains("mock/claude-1.args", "--resume\ns1\n"));
+    CHECK(contains("mock/claude-1.input", "（聊天室通知：no name）"));
+    end();
+}
+
+static void test_code_blocks(void)
+{
+    begin("code", team_of_three);
+    write_text("mock/claude-1.txt", "[小克] 範例\n```ini\n[小克]\nai = claude\n[Sam]\n```\n"
+               "說完了\n[阿德] 多說的話");
+    write_text("mock/claude-2.txt", "~~~~\n[阿德]\n~~~\n[Sam]\n@阿德");
+    write_text("mock/claude-3.txt", "```code```\n[Sam] 多說的話");
+    write_text("mock/claude-4.txt", "[小克](https://a.b)\n[阿德](https://c.d) 說明\n[Sam][ref]\n"
+               "[阿德] 替別人說");
+    say("一");
+    say("二");
+    say("三");
+    say("四");
+    end();
+    open_room();
+    check_chat("Sam: 一\n小克: 範例\n```ini\n[小克]\nai = claude\n[Sam]\n```\n說完了\n"
+               "Sam: 二\n小克: ~~~~\n[阿德]\n~~~\n[Sam]\n@阿德\n"
+               "Sam: 三\n小克: ```code```\n"
+               "Sam: 四\n小克: [小克](https://a.b)\n[阿德](https://c.d) 說明\n[Sam][ref]\n");
     end();
 }
 
@@ -306,26 +538,84 @@ static void test_problems(void)
     /* Only one window may use a room. */
     Room other;
     Buffer problem = {0};
-    CHECK(!room_open(&other, folder, &problem));
+    Team team;
+    read_team(&team);
+    CHECK(!room_open(&other, folder, &team, &problem));
+    CHECK(team.count != 0 && team.me != NULL);
+    team_free(&team);
     CHECK_TEXT(buffer_string(&problem),
                "這個資料夾的聊天室已經在另一個視窗開著了，請先關掉那一個。");
     buffer_free(&problem);
     end();
 }
 
+#ifndef _WIN32
+/* Something the AI started may outlive it and never be quiet. */
+static void test_noise(void)
+{
+    begin("noise", "me = Sam\n[甲]\nai = claude\n");
+    write_text("mock/claude.txt", "!noise\n!sleep 60000");
+    room_say(&room, "啟動伺服器");
+    uint64_t start = process_now_ms();
+    while (process_now_ms() - start < 300) {
+        room_step(&room);
+        process_sleep(5);
+    }
+    room_stop(&room);
+    run();
+    CHECK(process_now_ms() - start < 3000);
+    CHECK_TEXT(room.chat.messages[1].text, "已經請甲停下來。");
+    end();
+}
+
+/* The chat of a downloaded project could be a link to a file of the human. */
+static void test_linked_chat(void)
+{
+    begin("linked", "me = Sam\n[甲]\nai = claude\n");
+    end();
+    write_text("mine.txt", "no line break");
+    char *path = path_of(".crossplay/chat.jsonl");
+    CHECK(symlink("../mine.txt", path) == 0);
+    Room other;
+    Team team;
+    Buffer problem = {0};
+    read_team(&team);
+    CHECK(!room_open(&other, folder, &team, &problem));
+    CHECK_TEXT(buffer_string(&problem), "讀不到 .crossplay/chat.jsonl。");
+    Buffer text = read_text("mine.txt");
+    CHECK_TEXT(text.data, "no line break");
+    buffer_free(&text);
+    buffer_free(&problem);
+    team_free(&team);
+
+    /* The link can also appear while the room is open. */
+    file_remove(path);
+    open_room();
+    CHECK(symlink("../mine.txt", path) == 0);
+    say("嗨");
+    CHECK(!room.chat.saved && !contains("mine.txt", "嗨"));
+    end();
+    free(path);
+}
+#endif
+
 /* Who only works and says nothing is asked once what came out of it. */
 static void test_silent(void)
 {
     begin("silent", team_of_three);
-    write_text("mock/codex-1.txt", "!write c.c\n!run gcc c.c");
-    write_text("mock/codex-2.txt", "!run make\n寫好了，@小吉 請檢查");
-    write_text("mock/agy-1.txt", "");
-    write_text("mock/agy-2.txt", "");
+    write_text("mock/codex-1.txt", "!write c.c\n!run gcc c.c\n"
+               "!usage {\"input_tokens\":70,\"output_tokens\":3}");
+    write_text("mock/codex-2.txt", "!run make\n!usage {\"input_tokens\":150,\"output_tokens\":20}\n"
+               "寫好了，@小吉 請檢查");
+    write_text("mock/agy-1.txt", "!usage {\"total_tokens\":73,\"output_tokens\":3}");
+    write_text("mock/agy-2.txt", "!usage {\"total_tokens\":165,\"output_tokens\":15}");
     say("@阿德 寫 c.c");
     check_chat("Sam: @阿德 寫 c.c\n阿德: 寫好了，@小吉 請檢查\n小吉: （沒有留下文字）\n");
     CHECK(contains("mock/codex-2.args", "\ncodex-session-1\n"));
     CHECK(contains("mock/codex-2.input", "沒有留下任何文字"));
     CHECK(room.chat.messages[1].changed.count == 1 && room.chat.messages[1].ran.count == 2);
+    CHECK(contains(".crossplay/chat.jsonl", "\"tokens_in\":150,\"tokens_out\":20"));
+    CHECK(contains(".crossplay/chat.jsonl", "\"tokens_in\":220,\"tokens_out\":18"));
 
     /* What the human says meanwhile is still news for the next turn. */
     write_text("mock/codex-3.txt", "");
@@ -380,6 +670,96 @@ static void test_grok(const char *mock)
     end();
 }
 
+/* When the prompt cannot be saved, nobody may be asked to read it. */
+static void test_unsaved_prompt(const char *mock)
+{
+    process_setenv("CROSSPLAY_GROK", mock);
+    begin("unsaved", "me = Sam\n[甲]\nai = grok\nbackup = claude\n");
+    /* A program that crashed left this behind. It must stay as it is. */
+    char name[64];
+    for (int i = 1; i <= 20; i++) {
+        snprintf(name, sizeof(name), ".crossplay/prompt-%d.txt", i);
+        write_text(name, "old");
+    }
+    say("嗨");
+    for (int i = 1; i <= 20; i++) {
+        snprintf(name, sizeof(name), ".crossplay/prompt-%d.txt", i);
+        CHECK(contains(name, "old"));
+    }
+    CHECK_TEXT(room.chat.messages[1].text, "收到。");
+    CHECK(contains("mock/grok-1.input", "[Sam] 嗨"));
+
+    /* There is no .crossplay in this folder, so the file cannot be written. */
+    char *other = path_of("mock");
+    Turn turn;
+    Ask ask = {.prompt = "嗨"};
+    turn_start(&turn, ai_find("grok"), &ask, other, 5000);
+    CHECK(!turn.working && turn.input_failed);
+    CHECK(turn.reply.failure == FAIL_OTHER);
+    CHECK(strstr(buffer_string(&turn.reply.error), "沒辦法把訊息寫進 .crossplay") != NULL);
+    while (turn.working) {
+        turn_poll(&turn);
+    }
+    CHECK(!contains("mock/grok-2.args", "--prompt-file"));
+    turn_free(&turn);
+
+    /* The reason is shown. Another try or the backup would only hide it, and Grok still
+       remembers the conversation. */
+    free(room.folder);
+    room.folder = other;
+    say("還在嗎");
+    CHECK(room.chat.count == 4 && room.failures == 1);
+    CHECK_TEXT(room.chat.messages[room.chat.count - 1].text,
+               "甲沒辦法回答：Grok 發生問題。\n原始訊息：沒辦法把訊息寫進 .crossplay 資料夾，"
+               "請確認磁碟還有空間，而且你可以在那裡建立檔案");
+    CHECK_TEXT(room.memory[0][0].session, "grok-session-1");
+    end();
+}
+
+/* How many archives of the last few seconds have this text. Their names have the time in them. */
+static int count_archives(time_t from, const char *text)
+{
+    int count = 0;
+    for (time_t now = from; now <= time(NULL); now++) {
+        char start[64];
+        strftime(start, sizeof(start), "chat-%Y%m%d-%H%M%S", localtime(&now));
+        for (int i = 1; i <= 9; i++) {
+            char name[128];
+            char number[16] = "";
+            if (i > 1) {
+                snprintf(number, sizeof(number), "-%d", i);
+            }
+            snprintf(name, sizeof(name), ".crossplay/old/%s%s.jsonl", start, number);
+            count += contains(name, text);
+        }
+    }
+    return count;
+}
+
+/* Several new conversations in the same second must not replace each other. */
+static void test_archive(void)
+{
+    begin("archive", "me = Sam\n[甲]\nai = claude\n");
+    time_t start = time(NULL);
+    static const char *const words[] = {"第一次", "第二次", "第三次", "第四次"};
+    for (size_t i = 0; i < 4; i++) {
+        chat_add(&room.chat, (Message){.name = copy_text("Sam"), .text = copy_text(words[i])});
+        CHECK(room_restart(&room));
+        CHECK(room.chat.count == 0);
+    }
+    for (size_t i = 0; i < 4; i++) {
+        CHECK(count_archives(start, words[i]) == 1);
+    }
+    /* Without the file there is nothing to put away, and the chat stays. */
+    say("嗨");
+    char *path = path_of(".crossplay/chat.jsonl");
+    file_remove(path);
+    free(path);
+    CHECK(!room_restart(&room));
+    CHECK(room.chat.count == 2);
+    end();
+}
+
 /* A character that the human makes while the others are already talking. */
 static void test_join(void)
 {
@@ -430,7 +810,76 @@ static void test_custom(const char *mock)
     CHECK(contains("mock/custom-2.input", "[小歐] 第一句"));
     CHECK_TEXT(room.chat.messages[3].text, "小歐沒辦法回答：自訂程式 發生問題。\n原始訊息：loading");
     end();
+
+    /* Custom programs have no session, so a saved id in chat.jsonl must be ignored. */
+    write_text(".crossplay/chat.jsonl",
+               "{\"from\":\"小歐\",\"ai\":\"custom\",\"session\":\"s1\",\"seen\":0,\"text\":\"舊話\"}\n");
+    open_room();
+    CHECK(room.memory[0][0].session == NULL);
+    write_text("mock/custom-3.txt", "收到");
+    say("再來");
+    CHECK(contains("mock/custom-3.input", "名字：小歐"));
+    end();
     buffer_free(&roster);
+}
+
+/* A path in team.ini starts at the project, no matter where crossplay was started. */
+static void test_own_program(const char *mock)
+{
+    begin("own", "me = Sam\n[小歐]\nai = custom\ncommand = tools/bot.exe chat\n");
+    char *tools = path_of("tools");
+    char *program = path_of("tools/bot.exe");
+    Buffer bytes = {0};
+    CHECK(folder_create(tools));
+    CHECK(file_read(mock, &bytes) == FILE_OK && file_write(program, bytes.data, bytes.size));
+#ifndef _WIN32
+    CHECK(chmod(program, 0700) == 0);
+#endif
+    say("嗨");
+    CHECK_TEXT(room.chat.messages[1].text, "收到。");
+    CHECK(contains("mock/custom-1.args", "chat\n"));
+    buffer_free(&bytes);
+    free(program);
+    free(tools);
+    end();
+}
+
+static void test_prompt_history(void)
+{
+    Team team;
+    Buffer problem = {0};
+    CHECK(team_parse(&team, "me = Sam\n[小克]\nai = claude\n", &problem));
+    char *big = must_realloc(NULL, 26000);
+    memset(big, 'x', 25999);
+    big[25999] = '\0';
+
+    /* A huge self-reply is skipped by said_by and must not crowd out an earlier interruption. */
+    Message messages[4] = {
+        {.name = "Sam", .text = "問題"},
+        {.name = "Sam", .text = "重要補充"},
+        {.name = "小克", .ai = "claude", .session = "s1", .seen = 1, .text = big},
+        {.name = "Sam", .text = "繼續"}
+    };
+    Chat chat = {.messages = messages, .count = 4};
+    Buffer out = {0};
+    prompt_next(&out, &team, 0, &chat, 1, ai_find("claude"));
+    CHECK(strstr(buffer_string(&out), "[Sam] 重要補充") != NULL);
+    CHECK(strstr(buffer_string(&out), "更早的對話省略了") == NULL);
+
+    /* Always keep the newest message that is not skipped, even when it is larger than the limit. */
+    Message trailing[2] = {
+        {.name = "Sam", .text = big},
+        {.name = "小克", .ai = "claude", .session = "s1", .seen = 0, .text = "收到"}
+    };
+    Chat chat2 = {.messages = trailing, .count = 2};
+    buffer_clear(&out);
+    prompt_next(&out, &team, 0, &chat2, 0, ai_find("claude"));
+    CHECK(strstr(buffer_string(&out), "[Sam] xxxx") != NULL);
+
+    buffer_free(&out);
+    free(big);
+    team_free(&team);
+    buffer_free(&problem);
 }
 
 static void test_timeout(void)
@@ -470,16 +919,30 @@ int main(int argc, char **argv)
     folder_create(path.data);
     work = path.data;
     test_chain();
+    test_tokens();
+    test_large_tokens();
+    test_missing_tokens();
+    test_saved_sessions();
+    test_notices();
+    test_code_blocks();
     test_order();
     test_listener();
     test_limit();
     test_backup();
     test_problems();
+#ifndef _WIN32
+    test_noise();
+    test_linked_chat();
+#endif
     test_silent();
     test_missing();
     test_grok(argv[1]);
+    test_unsaved_prompt(argv[1]);
+    test_archive();
     test_join();
     test_custom(argv[1]);
+    test_own_program(argv[1]);
+    test_prompt_history();
     test_timeout();
     free(folder);
     free(work);

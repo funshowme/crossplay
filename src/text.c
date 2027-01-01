@@ -170,22 +170,51 @@ void text_clean(Buffer *out, const char *text, size_t length)
     }
 }
 
-void text_fit(Buffer *out, const char *text, int columns)
+static bool is_space(uint32_t code)
 {
-    size_t length = strlen(text);
-    text = text_trim(text, &length);
-    bool cut = text_width(text, length) > columns;
+    return code == ' ' || code == '\t' || code == '\r' || code == '\n';
+}
+
+/* Whether text still needs more than "columns" after white space is collapsed. */
+static bool exceeds_width(const char *text, size_t length, int columns)
+{
     int used = 0;
     bool space = false;
     for (size_t i = 0; i < length;) {
         Glyph glyph = text_glyph(text + i);
-        if (glyph.code < 128 && strchr(" \t\r\n", (int)glyph.code) != NULL) {
+        if (is_space(glyph.code)) {
             space = true;
             i++;
             continue;
         }
         int width = glyph.width + (space ? 1 : 0);
-        if (used + width > columns - (cut ? 1 : 0)) {
+        if (width > columns - used) {
+            return true;
+        }
+        used += width;
+        space = false;
+        i += (size_t)glyph.bytes;
+    }
+    return false;
+}
+
+void text_fit(Buffer *out, const char *text, int columns)
+{
+    size_t length = strlen(text);
+    text = text_trim(text, &length);
+    bool cut = exceeds_width(text, length, columns);
+    int limit = cut ? columns - text_width("…", strlen("…")) : columns;
+    int used = 0;
+    bool space = false;
+    for (size_t i = 0; i < length;) {
+        Glyph glyph = text_glyph(text + i);
+        if (is_space(glyph.code)) {
+            space = true;
+            i++;
+            continue;
+        }
+        int width = glyph.width + (space ? 1 : 0);
+        if (width > limit - used) {
             buffer_text(out, "…");
             return;
         }
@@ -235,6 +264,69 @@ const char *text_trim(const char *text, size_t *length)
         --*length;
     }
     return text;
+}
+
+bool text_fence(Fence *fence, const char *line, const char *end)
+{
+    const char *p = line;
+    /* Any number of spaces, because a block can be part of a list. */
+    while (p < end && *p == ' ') {
+        p++;
+    }
+    if (p == end || (*p != '`' && *p != '~')) {
+        return false;
+    }
+    char mark = *p;
+    size_t length = 0;
+    while (p < end && *p == mark) {
+        length++;
+        p++;
+    }
+    if (fence->mark == 0) {
+        if (length < 3 || (mark == '`' && memchr(p, '`', (size_t)(end - p)) != NULL)) {
+            return false;
+        }
+        *fence = (Fence){mark, length};
+    } else {
+        if (mark != fence->mark || length < fence->length) {
+            return false;
+        }
+        while (p < end && (*p == ' ' || *p == '\t' || *p == '\r')) {
+            p++;
+        }
+        if (p != end) {
+            return false;
+        }
+        *fence = (Fence){0};
+    }
+    return true;
+}
+
+size_t text_code(const char *text, const char *end, size_t *ticks)
+{
+    size_t count = 0;
+    while (text + count < end && text[count] == '`') {
+        count++;
+    }
+    *ticks = count;
+    if (count == 0) {
+        return 0;
+    }
+    for (const char *p = text + count; p < end;) {
+        if (*p != '`') {
+            p++;
+            continue;
+        }
+        size_t close = 0;
+        while (p + close < end && p[close] == '`') {
+            close++;
+        }
+        if (close == count) {
+            return (size_t)(p + close - text);
+        }
+        p += close;
+    }
+    return 0;
 }
 
 bool text_same(const char *a, const char *b, size_t length)

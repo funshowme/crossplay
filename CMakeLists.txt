@@ -19,7 +19,7 @@ endif()
 # Everything except main.c is a library, so that the tests can use it too.
 add_library(crossplay_core STATIC
     # Helpers
-    src/buffer.c src/text.c src/json.c
+    src/buffer.c src/text.c src/json.c src/lang.c
     # The AIs
     src/ai.c src/ai_claude.c src/ai_codex.c src/ai_agy.c src/ai_opencode.c src/turn.c
     # The chat room
@@ -53,7 +53,7 @@ if(BUILD_TESTING)
     set_tests_properties(clean PROPERTIES FIXTURES_SETUP empty)
     set_tests_properties(create PROPERTIES FIXTURES_REQUIRED empty FIXTURES_SETUP files)
 
-    foreach(name text team create ai process room tui)
+    foreach(name text files lang team create ai process room tui)
         add_executable(test_${name} tests/test_${name}.c)
         target_link_libraries(test_${name} PRIVATE crossplay_core)
     endforeach()
@@ -64,15 +64,22 @@ if(BUILD_TESTING)
     target_compile_definitions(test_tui PRIVATE CROSSPLAY_VERSION="${PROJECT_VERSION}")
 
     add_test(NAME text COMMAND test_text)
+    add_test(NAME files COMMAND test_files "${work}/files")
+    add_test(NAME lang COMMAND test_lang)
     add_test(NAME team COMMAND test_team)
     add_test(NAME create_character COMMAND test_create "$<TARGET_FILE:mock_ai>")
     add_test(NAME ai COMMAND test_ai "${CMAKE_CURRENT_SOURCE_DIR}/tests/events")
     add_test(NAME process COMMAND test_process "$<TARGET_FILE:test_process>" "${work}/process")
     add_test(NAME room COMMAND test_room "$<TARGET_FILE:mock_ai>" "${work}/room")
     add_test(NAME tui COMMAND test_tui "$<TARGET_FILE:mock_ai>" "${work}/tui")
-    set_tests_properties(process room tui PROPERTIES FIXTURES_REQUIRED files TIMEOUT 60)
+    set_tests_properties(files process room tui PROPERTIES FIXTURES_REQUIRED files TIMEOUT 60)
+    # This one starts the whole program, which would use the language of the computer.
+    set_tests_properties(tui PROPERTIES ENVIRONMENT "CROSSPLAY_LANG=zh")
 
-    set(cases usage talk untrusted exit_codes check home)
+    add_test(NAME readme COMMAND "${CMAKE_COMMAND}" "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/readme.cmake")
+
+    set(cases usage language talk untrusted exit_codes check home)
     if(NOT WIN32)
         list(APPEND cases interrupt)
         add_executable(test_terminal tests/test_terminal.c)

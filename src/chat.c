@@ -1,8 +1,10 @@
 #include "chat.h"
+#include "ai.h"
 #include "files.h"
 #include "json.h"
 #include "text.h"
 
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -62,7 +64,7 @@ static void read_line(Chat *chat, const char *line)
         .text = clean_string(json_member(json, "text")),
         .about = clean_string(json_member(json, "about")),
         .ai = json_string(json_member(json, "ai")),
-        .session = json_string(json_member(json, "session")),
+        .session = ai_session(json_member(json, "session")),
         .seen = json_number(json_member(json, "seen"))
     };
     read_list(&message.changed, json_member(json, "changed"));
@@ -71,6 +73,19 @@ static void read_line(Chat *chat, const char *line)
         /* Most likely a line that was cut off when the computer lost power. */
         message_free(&message);
         return;
+    }
+    if (message.name == NULL || *message.name == '\0') {
+        /* Keep the words as a notice, without a speaker or a conversation. */
+        free(message.name);
+        free(message.ai);
+        free(message.session);
+        message.name = NULL;
+        message.ai = NULL;
+        message.session = NULL;
+        message.seen = 0;
+    } else if (message.ai != NULL) {
+        message.tokens = tokens_read(json_member(json, "tokens_in"),
+                                     json_member(json, "tokens_out"));
     }
     keep(chat, message);
 }
@@ -87,7 +102,7 @@ bool chat_open(Chat *chat, const char *folder)
     *chat = (Chat){.folder = copy_text(folder), .saved = true};
     Buffer text = {0};
     char *path = path_of(chat, "chat.jsonl");
-    FileResult result = file_read(path, &text);
+    FileResult result = file_is_link(path) ? FILE_ERROR : file_read(path, &text);
     for (char *line = text.data; line != NULL && *line != '\0';) {
         char *end = line + strcspn(line, "\n");
         bool whole = *end == '\n';
@@ -150,13 +165,18 @@ void chat_add(Chat *chat, Message message)
     add_field(&line, "session", message.session);
     if (message.ai != NULL) {
         buffer_format(&line, ",\"seen\":%lu", (unsigned long)message.seen);
+        if (message.tokens.known) {
+            buffer_format(&line, ",\"tokens_in\":%" PRIu64 ",\"tokens_out\":%" PRIu64,
+                          message.tokens.input, message.tokens.output);
+        }
     }
     add_list(&line, "changed", &message.changed);
     add_list(&line, "ran", &message.ran);
     add_field(&line, "text", message.text);
     buffer_text(&line, "}\n");
     char *path = path_of(chat, "chat.jsonl");
-    chat->saved &= file_append(path, line.data, line.size);
+    /* A link could lead to a file outside of the project. */
+    chat->saved &= !file_is_link(path) && file_append(path, line.data, line.size);
     free(path);
     buffer_free(&line);
     keep(chat, message);
@@ -182,7 +202,14 @@ bool chat_restart(Chat *chat)
     char *from = path_of(chat, "chat.jsonl");
     Buffer to = {0};
     buffer_format(&to, "%s/chat-%s.jsonl", old, now);
-    bool ok = folder_create(old) && file_move(from, to.data);
+    FileResult result = folder_create(old) ? file_move(from, to.data) : FILE_ERROR;
+    /* An older conversation from the same second keeps its name. */
+    for (unsigned number = 2; result == FILE_EXISTS; number++) {
+        buffer_clear(&to);
+        buffer_format(&to, "%s/chat-%s-%u.jsonl", old, now, number);
+        result = file_move(from, to.data);
+    }
+    bool ok = result == FILE_OK;
     if (ok) {
         forget(chat);
     }

@@ -25,6 +25,19 @@ static void test_json(void)
     CHECK(json_parse("{\"a\":1} x").begin == NULL);
     CHECK(json_parse("not json").begin == NULL);
 
+    uint64_t number = 1;
+    CHECK(json_uint64(json_parse("0"), &number) && number == 0);
+    CHECK(json_uint64(json_member(json, "n"), &number) && number == 42);
+    CHECK(json_uint64(json_parse("18446744073709551615"), &number) && number == UINT64_MAX);
+    CHECK(!json_uint64(json_member(json, "missing"), &number));
+    const char *const invalid[] = {
+        "-1", "1.5", "2e3", "\"4\"", "null", "false", "[]", "{}", "18446744073709551616"
+    };
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); i++) {
+        CHECK(!json_uint64(json_parse(invalid[i]), &number));
+    }
+    CHECK(number == UINT64_MAX);
+
     Buffer out = {0};
     json_add_string(&out, "\"引號\"\\\n\t\x01");
     CHECK_TEXT(out.data, "\"\\\"引號\\\"\\\\\\n\\u0009\\u0001\"");
@@ -68,9 +81,15 @@ static void test_text(void)
     text_wide_symbols(false);
 
     check_fit("  one\n two  three ", 20, "one two three");
+    check_fit("a   bcde", 6, "a bcde");
+    check_fit("a\n\t  b", 3, "a b");
     check_fit("中文字很長", 6, "中文…");
     check_fit("abcdef", 6, "abcdef");
     check_fit("abcdefg", 6, "abcde…");
+    text_wide_symbols(true);
+    check_fit("一二三四", 5, "一…");
+    check_fit("一二三四", 6, "一二…");
+    text_wide_symbols(false);
 }
 
 static void type(Editor *editor, const char *text)
@@ -179,6 +198,24 @@ static void check_view(const Team *team, Message message, View view, const char 
     free(text);
 }
 
+static void check_wrap(const char *text, int width, const char *expected)
+{
+    Buffer out = {0};
+    view_text(&out, text, (View){.width = width});
+    CHECK_TEXT(buffer_string(&out), expected);
+    buffer_free(&out);
+}
+
+/* Lines with two columns go on below the second one, when there is room for it. */
+static void test_view_text(void)
+{
+    check_wrap("  ↑ ↓   one two three\n", 20, "  ↑ ↓   one two\n        three\n");
+    check_wrap("  /quit      one two\n", 20, "  /quit      one two\n");
+    check_wrap("  /quit      one two three\n", 22, "  /quit      one two\n  three\n");
+    check_wrap("  one two three four\n", 14, "  one two\n  three four\n");
+    check_wrap("  有人正在回答時也可以插話\n", 14, "  有人正在回答\n  時也可以插話\n");
+}
+
 static void test_view(void)
 {
     Team team;
@@ -193,6 +230,11 @@ static void test_view(void)
 
     check_view(&team, (Message){.name = "Sam", .text = "嗨 **大家**"}, plain, "Sam：嗨 **大家**\n\n");
     check_view(&team, (Message){.text = "通知"}, plain, "系統：通知\n\n");
+    /* The colors end before the empty line, so that the screen can see it. */
+    char *notice = render(&team, (Message){.text = "通知"}, color);
+    CHECK(strstr(notice, view_warning) != NULL);
+    CHECK_TEXT(notice + strlen(notice) - 2, "\n\n");
+    free(notice);
     check_view(&team, (Message){.name = "阿德", .ai = "codex", .text = "好了",
                                 .changed = {files, 2}, .ran = {commands, 2}}, plain,
                "阿德：好了\n（改了 a.c、b.c；執行了 2 個指令，最後是 make test）\n\n");
@@ -204,6 +246,8 @@ static void test_view(void)
                                 .text = "# 標題\n- 第一點，內容比一行還要長\n```c\nint  x;\n```\n`a*b*c`"},
                narrow, "小克 · 隊長（Claude）\n  標題\n  • 第一點，內容比一\n    行還要長\n"
                "    int  x;\n  a*b*c\n\n");
+    check_view(&team, (Message){.name = "Sam", .text = "~~~ini\n# title\n~~~~\n# end"},
+               narrow, "Sam\n    # title\n  end\n\n");
     check_view(&team, (Message){.name = "阿德", .ai = "agy", .text = "[說明](https://a.b)"},
                (View){.width = 60}, "阿德 · 隊員（Antigravity 代打）\n  說明 (https://a.b)\n\n");
     check_view(&team, (Message){.text = "第一行\n第二行"}, narrow, "※ 第一行\n  第二行\n\n");
@@ -215,6 +259,22 @@ static void test_view(void)
     CHECK(strstr(text, "\x1b[1m快") != NULL);
     CHECK(strstr(text, "**") == NULL && strstr(text, "`") == NULL);
     free(text);
+
+    /* Mentions follow the same rules as team_mentions: addresses and code are left alone. */
+    text = render(&team, (Message){.name = "Sam",
+                                   .text = "me@codex.com a.@阿德 ``@阿德`` ``a ` b``"}, color);
+    CHECK(strstr(text, "\x1b[1;35m") == NULL);
+    CHECK(strstr(text, "\x1b[36m@阿德\x1b[0m") != NULL);
+    CHECK(strstr(text, "\x1b[36ma ` b\x1b[0m") != NULL);
+    free(text);
+
+    Team stars;
+    CHECK(team_parse(&stars, "me = Sam\n[A**]\nai = claude\n[A]\nai = codex\n", &problem));
+    text = render(&stars, (Message){.name = "Sam", .text = "**hi @A**"}, color);
+    CHECK(strstr(text, "**") == NULL);
+    CHECK(strstr(text, "\x1b[1;35m@A\x1b[0m") != NULL);
+    free(text);
+    team_free(&stars);
 
     Buffer members = {0};
     view_members(&members, &team, plain);
@@ -231,5 +291,6 @@ int main(void)
     test_editor();
     test_keys();
     test_view();
+    test_view_text();
     return check_failures != 0;
 }

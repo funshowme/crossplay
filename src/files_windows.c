@@ -26,7 +26,9 @@ static HANDLE open_file(const char *path, DWORD access, DWORD share, DWORD dispo
     }
     HANDLE file;
     do {
-        file = CreateFileW(wide, access, share, NULL, disposition, FILE_ATTRIBUTE_NORMAL, NULL);
+        /* A new file must not appear where a broken link leads to. */
+        file = CreateFileW(wide, access, share, NULL, disposition, FILE_ATTRIBUTE_NORMAL
+                           | (disposition == CREATE_NEW ? FILE_FLAG_OPEN_REPARSE_POINT : 0), NULL);
     } while (file == INVALID_HANDLE_VALUE && try_again(&tries));
     DWORD error = GetLastError();
     free(wide);
@@ -75,20 +77,49 @@ bool file_append(const char *path, const char *data, size_t size)
     return put(open_file(path, FILE_APPEND_DATA, FILE_SHARE_READ, OPEN_ALWAYS, TRIES), data, size);
 }
 
-bool file_move(const char *from, const char *to)
+/* Says why something new could not get its name. For a folder that has it already, Windows
+   may only say that the access was denied. */
+static FileResult last_result(const char *path)
+{
+    DWORD error = GetLastError();
+    bool exists = error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS;
+    if (error == ERROR_ACCESS_DENIED) {
+        wchar_t *wide = win_to_wide(path);
+        exists = wide != NULL && GetFileAttributesW(wide) != INVALID_FILE_ATTRIBUTES;
+        free(wide);
+    }
+    return exists ? FILE_EXISTS : FILE_ERROR;
+}
+
+FileResult file_create(const char *path, const char *data, size_t size)
+{
+    HANDLE file = open_file(path, GENERIC_WRITE, 0, CREATE_NEW, TRIES);
+    if (file == INVALID_HANDLE_VALUE) {
+        return last_result(path);
+    }
+    if (!put(file, data, size)) {
+        file_remove(path);
+        return FILE_ERROR;
+    }
+    return FILE_OK;
+}
+
+FileResult file_move(const char *from, const char *to)
 {
     wchar_t *source = win_to_wide(from);
     wchar_t *target = win_to_wide(to);
     int tries = TRIES;
-    bool ok = false;
+    FileResult result = FILE_ERROR;
     if (source != NULL && target != NULL) {
+        bool ok;
         do {
             ok = MoveFileW(source, target);
         } while (!ok && try_again(&tries));
+        result = ok ? FILE_OK : last_result(to);
     }
     free(source);
     free(target);
-    return ok;
+    return result;
 }
 
 void file_remove(const char *path)
@@ -98,6 +129,13 @@ void file_remove(const char *path)
     while (wide != NULL && !DeleteFileW(wide) && try_again(&tries)) {
     }
     free(wide);
+}
+
+bool file_is_link(const char *path)
+{
+    /* Files in a cloud folder look almost like links here, so do not guess. */
+    (void)path;
+    return false;
 }
 
 bool folder_create(const char *path)

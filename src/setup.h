@@ -14,9 +14,14 @@ typedef enum {
    characters is refused too. The caller frees the team. */
 Setup setup_project(const char *folder, bool ask, Team *team);
 
+/* Whether the project already has a team.ini file. */
+bool setup_has_roster(const char *folder);
+
 /* Saves a character that the human just made, and everything that is still missing around it.
    Making a character also means agreeing to what it may do. "team" is who was there before.
+   "new_name" says that the human just typed their own name, so that it is remembered.
    On failure it adds an explanation. */
-bool setup_add(const char *folder, const Team *team, const Member *member, Buffer *problem);
+bool setup_add(const char *folder, const Team *team, const Member *member, bool new_name,
+               Buffer *problem);
 
 #endif

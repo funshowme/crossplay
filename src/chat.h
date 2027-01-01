@@ -1,7 +1,7 @@
 #ifndef CROSSPLAY_CHAT_H
 #define CROSSPLAY_CHAT_H
 
-#include "buffer.h"
+#include "ai.h"
 
 /* One line of the conversation. A message without a name is a notice from crossplay itself. */
 typedef struct {
@@ -12,6 +12,7 @@ typedef struct {
     char *ai;           /* the AI that played the member. NULL for the human */
     char *session;      /* its conversation id, used to continue later */
     size_t seen;        /* how many messages it had read when it answered */
+    Tokens tokens;      /* for this reply, if the AI reported both counts */
     List changed;
     List ran;
 } Message;

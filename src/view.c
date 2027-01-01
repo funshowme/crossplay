@@ -1,4 +1,5 @@
 #include "view.h"
+#include "lang.h"
 #include "text.h"
 
 #include <limits.h>
@@ -6,8 +7,9 @@
 #include <string.h>
 
 /* The style of one character: flags, and in the higher bits a member plus one. */
-enum { BOLD = 1, CODE = 2, DIM = 4, MEMBER = 8 };
+enum { BOLD = 1, CODE = 2, DIM = 4, WARNING = 8, MEMBER = 16 };
 enum { MAX_ROLE = 20 };     /* columns for a job in the list of members */
+enum { MIN_WRAP = 10 };     /* leave at least this much room for text after an indent */
 
 const char view_bold[] = "\x1b[1m";
 const char view_dim[] = "\x1b[2m";
@@ -43,6 +45,9 @@ static void set_style(Buffer *out, int style)
         view_color(out, (size_t)(style / MEMBER) - 1, true);
     } else if (style & CODE) {
         buffer_text(out, "\x1b[36m");
+    }
+    if (style & WARNING && style < MEMBER) {
+        buffer_text(out, view_warning);
     }
     if (style & BOLD) {
         buffer_text(out, view_bold);
@@ -96,9 +101,16 @@ static void add_inline(Cells *cells, const Team *team, const char *text, const c
         if (*p == '\\' && p + 1 < end && strchr("*`_[]\\#", p[1]) != NULL) {
             add_plain(cells, p + 1, 1, style);
             p += 2;
-        } else if (*p == '`' && (close = find(p + 1, end, "`")) != NULL && close > p + 1) {
-            add_plain(cells, p + 1, (size_t)(close - p - 1), CODE);
-            p = close + 1;
+        } else if (*p == '`') {
+            size_t ticks = 0;
+            size_t span = text_code(p, end, &ticks);
+            if (span != 0) {
+                add_plain(cells, p + ticks, span - ticks * 2, CODE);
+                p += span;
+            } else {
+                add_plain(cells, p, ticks, style);
+                p += ticks;
+            }
         } else if (*p == '*' && p + 1 < end && p[1] == '*'
                    && (close = find(p + 2, end, "**")) != NULL && close > p + 2) {
             add_inline(cells, team, p + 2, close, style | BOLD);
@@ -114,7 +126,8 @@ static void add_inline(Cells *cells, const Team *team, const char *text, const c
             p = stop + 1;
         } else {
             size_t length = 0;
-            int who = team_mention(team, p, &length);
+            char before = p == text ? '\0' : p[-1];
+            int who = team_mention(team, p, end, before, &length);
             if (who == MENTION_NOBODY) {
                 Glyph glyph = text_glyph(p);
                 length = (size_t)glyph.bytes;
@@ -154,7 +167,7 @@ static void put_paragraph(Buffer *out, Cells *cells, int indent, int hang, View 
     size_t start = 0;
     do {
         int room = view.width == 0 ? INT_MAX : view.width - indent - (start == 0 ? 0 : hang);
-        room = room < 10 ? 10 : room;
+        room = room < MIN_WRAP ? MIN_WRAP : room;
         size_t end = start;
         int used = 0;
         while (end < cells->count && used + cells->items[end].glyph.width <= room) {
@@ -202,17 +215,19 @@ static size_t list_mark(const char *text, const char *end)
 static void put_text(Buffer *out, const Team *team, const char *text, View view)
 {
     Cells cells = {0};
-    bool fence = false;
+    Fence fence = {0};
     while (*text != '\0') {
         const char *end = text + strcspn(text, "\n");
         const char *next = *end == '\n' ? end + 1 : end;
+        if (text_fence(&fence, text, end)) {
+            text = next;
+            continue;
+        }
         const char *body = text + strspn(text, " ");
         int spaces = body - text > 8 ? 8 : (int)(body - text);
         size_t mark = list_mark(body, end);
         size_t hashes = strspn(body, "#");
-        if (strncmp(body, "```", 3) == 0) {
-            fence = !fence;
-        } else if (fence) {
+        if (fence.mark != 0) {
             add_plain(&cells, text, (size_t)(end - text), CODE);
             put_paragraph(out, &cells, 4, 0, view);
         } else if (hashes >= 1 && hashes <= 6 && body[hashes] == ' ') {
@@ -238,18 +253,19 @@ static void put_text(Buffer *out, const Team *team, const char *text, View view)
 static void add_work(Buffer *out, const Message *message)
 {
     if (message->changed.count != 0) {
-        buffer_text(out, "改了 ");
+        buffer_text(out, T("改了 ", "changed "));
         for (size_t i = 0; i < message->changed.count; i++) {
-            buffer_format(out, "%s%s", i == 0 ? "" : "、", message->changed.items[i]);
+            buffer_format(out, "%s%s", i == 0 ? "" : T("、", ", "), message->changed.items[i]);
         }
     }
     if (message->ran.count != 0) {
-        buffer_text(out, message->changed.count != 0 ? "；" : "");
+        buffer_text(out, message->changed.count != 0 ? T("；", "; ") : "");
         size_t count = message->ran.count;
         if (count == 1) {
-            buffer_text(out, "執行了 ");
+            buffer_text(out, T("執行了 ", "ran "));
         } else {
-            buffer_format(out, "執行了 %u 個指令，最後是 ", (unsigned)count);
+            buffer_format(out, T("執行了 %u 個指令，最後是 ",
+                                 "ran %u commands, the last one: "), (unsigned)count);
         }
         text_fit(out, message->ran.items[count - 1], 60);
     }
@@ -281,8 +297,8 @@ static void put_name(Buffer *out, const Team *team, const Message *message, View
         buffer_format(out, " · %s", team->members[index].role);
     }
     if (ai != NULL) {
-        buffer_format(out, "（%s%s）", ai->name,
-                      index >= 0 && ai != team->members[index].ai ? " 代打" : "");
+        buffer_format(out, T("（%s%s）", " (%s%s)"), ai_name(ai),
+                      index >= 0 && ai != team->members[index].ai ? T(" 代打", ", backup") : "");
     }
     if (view.time) {
         buffer_format(out, "  %s", message->time == NULL ? "" : message->time);
@@ -299,19 +315,18 @@ void view_message(Buffer *out, const Team *team, const Message *message, View vi
         if (view.time && message->time != NULL) {
             buffer_format(out, "%s  ", message->time);
         }
-        buffer_format(out, "%s：%s\n", message->name == NULL ? "系統" : message->name, message->text);
+        buffer_format(out, T("%s：%s\n", "%s: %s\n"),
+                      message->name == NULL ? T("系統", "[System]") : message->name, message->text);
         if (work.size != 0) {
-            buffer_format(out, "（%s）\n", work.data);
+            buffer_format(out, T("（%s）\n", "(%s)\n"), work.data);
         }
     } else if (message->name == NULL) {
         for (const char *line = message->text; *line != '\0';) {
             size_t length = strcspn(line, "\n");
             add_plain(&cells, line == message->text ? "※ " : "  ",
-                      line == message->text ? strlen("※ ") : 2, 0);
-            add_plain(&cells, line, length, 0);
-            buffer_text(out, view.color ? view_warning : "");
+                      line == message->text ? strlen("※ ") : 2, WARNING);
+            add_plain(&cells, line, length, WARNING);
             put_paragraph(out, &cells, 0, 2, view);
-            buffer_text(out, view.color ? view_plain : "");
             line += length + (line[length] == '\n');
         }
     } else {
@@ -334,13 +349,20 @@ void view_text(Buffer *out, const char *text, View view)
     Cells cells = {0};
     while (*text != '\0') {
         size_t length = strcspn(text, "\n");
-        size_t column = strspn(text, " ");
-        if (column != 0) {
-            column += strcspn(text + column, " \n");
-            column += strspn(text + column, " ");
+        size_t indent = strspn(text, " ");
+        int hang = (int)indent;
+        /* Two spaces or more inside an indented line start its second column. */
+        for (size_t i = indent; indent != 0 && i + 1 < length; i++) {
+            if (text[i] == ' ' && text[i + 1] == ' ') {
+                hang = text_width(text, i + strspn(text + i, " "));
+                break;
+            }
+        }
+        if (view.width != 0 && view.width < hang + MIN_WRAP) {
+            hang = (int)indent;
         }
         add_plain(&cells, text, length, 0);
-        put_paragraph(out, &cells, 0, text_width(text, column), view);
+        put_paragraph(out, &cells, 0, hang, view);
         text += length + (text[length] == '\n');
     }
     free(cells.items);
@@ -355,8 +377,78 @@ static void add_column(Cells *cells, const char *text, int width, int style)
     }
 }
 
+typedef struct {
+    size_t replies;
+    size_t counted;     /* replies for which the AI reported both counts */
+    Tokens total;
+} Usage;
+
+static void count_replies(Usage usage[MAX_MEMBERS], const Team *team, const Chat *chat)
+{
+    for (size_t i = 0; i < chat->count; i++) {
+        const Message *message = &chat->messages[i];
+        /* A backup answers under the same character's name. */
+        int index = message->ai == NULL ? -1 : find_member(team, message->name);
+        if (index < 0) {
+            continue;
+        }
+        Usage *member = &usage[index];
+        member->replies++;
+        if (message->tokens.known) {
+            member->total = member->counted == 0 ? message->tokens
+                : tokens_sum(member->total, message->tokens);
+            member->counted++;
+        }
+    }
+}
+
+/* Put a comma before each group of three digits, in any locale. */
+static void add_number(Buffer *out, uint64_t number)
+{
+    if (number < 1000) {
+        buffer_format(out, "%u", (unsigned)number);
+    } else {
+        add_number(out, number / 1000);
+        buffer_format(out, ",%03u", (unsigned)(number % 1000));
+    }
+}
+
+static void add_usage(Buffer *out, const Usage *usage)
+{
+    if (usage->replies == 0) {
+        buffer_text(out, T("還沒回答", "no answers yet"));
+        return;
+    }
+    buffer_format(out, usage->replies == 1 ? T("回答了 %u 次", "%u answer")
+                  : T("回答了 %u 次", "%u answers"), (unsigned)usage->replies);
+    if (usage->counted == 0) {
+        return;
+    }
+    if (usage->total.known) {
+        buffer_text(out, T(" · 輸入 ", " · input "));
+        add_number(out, usage->total.input);
+        buffer_text(out, T("、輸出 ", ", output "));
+        add_number(out, usage->total.output);
+        buffer_text(out, T(" token", " tokens"));
+    } else {
+        buffer_text(out, T(" · 用量總和過大，無法顯示", " · the total is too big to show"));
+    }
+    if (usage->counted < usage->replies) {
+        buffer_format(out, T("（只計其中 %u 次）", " (from %u of them)"), (unsigned)usage->counted);
+    }
+}
+
 void view_members(Buffer *out, const Team *team, View view)
 {
+    view_who(out, team, NULL, view);
+}
+
+void view_who(Buffer *out, const Team *team, const Chat *chat, View view)
+{
+    Usage usage[MAX_MEMBERS] = {0};
+    if (chat != NULL) {
+        count_replies(usage, team, chat);
+    }
     Buffer jobs[MAX_MEMBERS] = {{0}};
     int names = 0;
     int roles = 0;
@@ -368,25 +460,35 @@ void view_members(Buffer *out, const Team *team, View view)
         names = name > names ? name : names;
         roles = role > roles ? role : roles;
     }
+    int hang = names + roles + 4;
+    if (view.width != 0 && view.width < 2 + hang + MIN_WRAP) {
+        hang = 2;   /* In a narrow window, line up with the counts instead of the AI column. */
+    }
     for (size_t i = 0; i < team->count; i++) {
         const Member *member = &team->members[i];
         Buffer text = {0};
-        buffer_text(&text, member->ai->name);
+        buffer_text(&text, ai_name(member->ai));
         if (member->model != NULL) {
             buffer_format(&text, " %s", member->model);
         }
         if (member->command != NULL) {
-            buffer_format(&text, "：%s", member->command);
+            buffer_format(&text, T("：%s", ": %s"), member->command);
         }
-        buffer_format(&text, "，%s", team_can(member));
+        buffer_format(&text, T("，%s", ", %s"), team_can(member));
         if (member->backup != NULL) {
-            buffer_format(&text, "（%s 代打）", member->backup->name);
+            buffer_format(&text, T("（%s 代打）", " (backup: %s)"), ai_name(member->backup));
         }
         Cells cells = {0};
         add_column(&cells, member->name, names, MEMBER * ((int)i + 1));
         add_column(&cells, buffer_string(&jobs[i]), roles, 0);
         add_plain(&cells, text.data, text.size, DIM);
-        put_paragraph(out, &cells, 2, names + roles + 4, view);
+        put_paragraph(out, &cells, 2, hang, view);
+        if (chat != NULL) {
+            buffer_clear(&text);
+            add_usage(&text, &usage[i]);
+            add_plain(&cells, text.data, text.size, 0);
+            put_paragraph(out, &cells, 4, 0, view);
+        }
         free(cells.items);
         buffer_free(&text);
         buffer_free(&jobs[i]);

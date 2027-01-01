@@ -46,7 +46,7 @@ static void test_parse(void)
     team_free(&team);
 
     check_problem("me = a b\n",
-                  "第 1 行：名字裡不能有空格，也不能有 @ [ ] / \" ` 這些符號。");
+                  "第 1 行：名字裡不能有空格或換行，也不能有 @ [ ] / \" ` 這些符號。");
     check_problem("me =\n", "第 1 行：名字不能是空的。");
     check_problem("max_turns = 0\n", "第 1 行：這裡要寫一個大於 0 的數字，而且不能太大。");
     check_problem("max_turns = 99999999999\n", "第 1 行：這裡要寫一個數字，而且不能太大。");
@@ -65,7 +65,7 @@ static void test_parse(void)
     check_problem("[甲]\nai = custom\ncommand = x\ncan = read\n",
                   "第 1 行：custom 只能聊天，不能設定 can。");
     check_problem("[甲]\nai = codex\ncommand = x\n", "第 1 行：command 只能和 ai = custom 一起用。");
-    check_problem("me = 甲\n[甲]\nai = codex\n", "第 2 行：這個名字已經有人用了。");
+    check_problem("me = 甲\n[甲]\nai = codex\n", "第 2 行：這是你自己的名字（上面的 me），角色要取別的名字。");
     check_problem("[使用者]\nai = codex\n", "第 2 行：me 不能和角色同名。");
     check_problem("[甲]\nai = codex\nhello\n", "第 3 行：看不懂這一行，設定要寫成 名稱 = 內容。");
     check_problem("[甲]\nai = codex\nrole = a\nrole = b\n", "第 4 行：這個設定重複了。");
@@ -83,7 +83,7 @@ static void test_names(void)
     static const char *const unusable[] = {"小 艾", "小　艾", "@小艾", "小＠艾", "[艾", "艾]", "a/b", "\"艾"};
     for (size_t i = 0; i < sizeof(unusable) / sizeof(*unusable); i++) {
         CHECK_TEXT(team_name_problem(unusable[i]),
-                   "名字裡不能有空格，也不能有 @ [ ] / \" ` 這些符號");
+                   "名字裡不能有空格或換行，也不能有 @ [ ] / \" ` 這些符號");
     }
 
     Team team;
@@ -166,12 +166,21 @@ static void test_mentions(void)
     check_mentions(&team, 0, "@Sam 你決定", "");
     check_mentions(&team, human, "寫信到 me@codex.com 或 a.@bob", "");
     check_mentions(&team, human, "看 `@阿德` 這個字", "");
+    check_mentions(&team, human, "看 ``@阿德`` 和 ``a ` @小克``", "");
+    check_mentions(&team, human, "兩個 `` 符號 @阿德", "1");
+    check_mentions(&team, human, "```@阿德``` @小克", "0");
     check_mentions(&team, human, "一個 ` 符號 @阿德", "1");
     check_mentions(&team, human, "```\n@阿德\n```\n@小克", "0");
+    check_mentions(&team, human, "   ~~~ini\r\n@阿德\r\n ~~~~ \t\r\n@小克", "0");
+    check_mentions(&team, human, "````\n```\n@阿德\n~~~~\n@Bob\n````\n@小克", "0");
+    check_mentions(&team, human, "~~~\n~~~more\n@阿德", "");
+    check_mentions(&team, human, "```code```\n@小克", "0");
+    check_mentions(&team, human, "- 範例：\n    ```\n    @阿德\n    ```\n@小克", "0");
     check_mentions(&team, human, "(@小克) \"@阿德\"", "01");
     size_t length = 0;
-    CHECK(team_mention(&team, "@Sam 好", &length) == MENTION_ME && length == 4);
-    CHECK(team_mention(&team, "Sam", &length) == MENTION_NOBODY);
+    const char *sam = "@Sam 好";
+    CHECK(team_mention(&team, sam, sam + strlen(sam), ' ', &length) == MENTION_ME && length == 4);
+    CHECK(team_mention(&team, sam + 1, sam + strlen(sam), ' ', &length) == MENTION_NOBODY);
     team_free(&team);
 }
 
