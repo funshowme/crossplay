@@ -56,8 +56,9 @@ static size_t installed_ais(const Ai *found[AI_COUNT], bool all)
     }
     /* With nothing better, the table for a character starts with one of the others. There the
        human sees the name before anything runs. */
-    for (size_t i = 0; all && count == 0 && i < AI_COUNT; i++) {
-        if (ais[i].common && ai_installed(&ais[i])) {
+    all = all && count == 0;
+    for (size_t i = 0; i < AI_COUNT; i++) {
+        if (all && ais[i].common && ai_installed(&ais[i])) {
             found[count++] = &ais[i];
         }
     }

@@ -893,6 +893,13 @@ bool room_step(Room *room)
     return true;
 }
 
+const char *room_doing(const Room *room)
+{
+    const Turn *turn = &room->turn;
+    return turn->stopped != FAIL_NONE ? T("正在停下來…", "stopping…")
+        : turn->reply.status.size == 0 ? T("正在想…", "thinking…") : turn->reply.status.data;
+}
+
 void room_stop(Room *room)
 {
     room->waiting = 0;

@@ -39,8 +39,11 @@ void menu_complete(Menu *menu, Editor *editor);
 /* Draws the list so that it ends above "bottom". */
 void menu_draw(const Menu *menu, Screen *screen, int x, int top, int bottom, int width);
 
-/* Whether the whole text is a command. Anything else that starts with "/" is a message. */
+/* Whether the text starts with "/" and a word. That is never sent to an AI, even when there is
+   no such command. Anything else, for example a path, is a message. */
 bool menu_is_command(const char *text);
+/* Whether there is such a command. */
+bool menu_has(const char *command);
 /* Returns what follows after a command and a space, or NULL when it is another command or has
    more than one line. */
 const char *menu_rest(const char *text, const char *command);

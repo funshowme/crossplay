@@ -250,6 +250,8 @@ To select text with the mouse, hold Shift while you drag (Fn in the Terminal of 
 | `/stop` | The same as Esc |
 | `/quit` | Leave. The conversation stays and goes on next time |
 
+Anything that starts with `/` and a word is a command. It never goes to an AI, even when it is misspelled. To send a message like that, put a space in front of it.
+
 ### Usage
 
 AIs count text in tokens. One token is about one short word or a part of a longer one. `/who` shows the total of this chat, and `/new` starts again from zero:

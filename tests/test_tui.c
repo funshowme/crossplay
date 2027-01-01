@@ -979,7 +979,7 @@ static void test_new_ai(void)
         {"提醒：Gemini CLI 這一家沒辦法保證。它想執行指令時", LEFT, NULL},
         {"提醒：Gemini CLI 這一家沒辦法保證。它想改檔案或執行指令時", ENTER, NULL},
         {"※ 阿德（工程師，Gemini CLI）加入了聊天室。", "/permission" ENTER, NULL},
-        {"─ 每個角色的權限 ─\n提醒：阿德不一定會照這個權限做，這一家沒辦法保證。", ESCAPE, NULL},
+        {"─ 每個角色的權限 ─\n提醒：沒辦法保證會照這個權限做：阿德。", ESCAPE, NULL},
         {"!─ 每個角色的權限 ─", "/edit 小艾" ENTER, NULL},
         {"─ 改角色 ─\n!提醒", UP UP RIGHT, NULL},
         /* It can be a backup too, but nobody chooses that for the human. */
@@ -1130,8 +1130,10 @@ static void test_paste(void)
         {"傳給 小艾", PASTE("看這段\n@co"), NULL},
         {"│ 看這段\n│ @co\n!工程師 · Codex", ENTER, NULL},
         {"    收到\n!Esc 停止", PASTE("/add 小明\n再說"), NULL},
+        /* This is not for an AI, and the human sees what becomes of it. */
         {"│ /add 小明\n│ 再說", ENTER, NULL},
-        {"    /add 小明\n    再說\n!Esc 停止", TAB, NULL},
+        {"─ 新角色 ─\n名字    小明 再說", ESCAPE, NULL},
+        {"!─ 新角色 ─", TAB, NULL},
         {"傳給 阿德", PASTE("~~~\n@小艾\n~~~"), NULL},
         {"│ @小艾\n傳給 阿德", ENTER, NULL},
         {"    看到了\n!Esc 停止", "ab" "\xf3\xa0\x81\x81" "\xd8\x9c" "cd", NULL},
@@ -1390,7 +1392,7 @@ static void test_menu(void)
         {"誰在這裡", ESCAPE, NULL},
         {"!誰在這裡", "/wrong" ENTER, NULL},
         /* What cannot be done stays in the input, so that it can be corrected. */
-        {"沒有這個指令，打 / 可以看全部的指令\n│ /wrong", CTRL_U "@", NULL},
+        {"沒有這個指令。打 / 看全部，前面加空格會當成訊息送出\n│ /wrong", CTRL_U "@", NULL},
         {"│ ● 小艾  產品經理 · Claude\n● 阿德  工程師 · Codex\n大家    每一位都回答", "小", NULL},
         {"!工程師 · Codex\n測試員 · Antigravity", DOWN ENTER, NULL},
         /* Codex plays somebody whose name is harder to type. */
@@ -1674,7 +1676,7 @@ static void test_too_big(void)
 #endif
 }
 
-/* Only a space may come between "/add" and a name. */
+/* What starts with "/" and a word never goes to an AI, and nothing happens by mistake. */
 static void test_unknown_command(void)
 {
     begin("unknown", "claude");
@@ -1684,10 +1686,26 @@ static void test_unknown_command(void)
         {"傳給 小艾", "/address" ENTER, NULL},
         {"沒有這個指令", CTRL_U "/add 小吉" ENTER, NULL},
         {"名字    小吉", ESCAPE, NULL},
-        {"!小吉", "/quit" ENTER, NULL},
+        {"!小吉", "/permision 小艾" ENTER, NULL},
+        {"沒有這個指令\n│ /permision 小艾", CTRL_U "/new 換個話題" ENTER, NULL},
+        {"這個指令後面不能再加字\n│ /new 換個話題", CTRL_U "/quit now" ENTER, NULL},
+        {"這個指令後面不能再加字\n│ /quit now", CTRL_U "/permission 小艾  " ENTER, NULL},
+        {"─ 每個角色的權限 ─", ESCAPE, NULL},
+        /* Pasted from somewhere, with the end of the line and a tab. */
+        {"!─ 每個角色的權限 ─", "\x1b[200~/edit\t小艾\n\x1b[201~" ENTER, NULL},
+        {"─ 改角色 ─\n名字    小艾", ESCAPE, NULL},
+        {"!─ 改角色 ─", "\x1b[200~/permission\n小艾\x1b[201~" ENTER, NULL},
+        {"─ 每個角色的權限 ─", ESCAPE, NULL},
+        {"!─ 每個角色的權限 ─", "/tmp/a 是什麼" ENTER, NULL},
+        {"    /tmp/a 是什麼\n!Esc 停止", " /tmp 呢" ENTER, NULL},
+        {"/tmp 呢\n說了 2 次\n!Esc 停止", "\x1b[200~/quit\n\x1b[201~" ENTER, NULL},
         {NULL, NULL, NULL}
     };
     CHECK(play(steps) == 0);
+    Buffer chat = read_text(".crossplay/chat.jsonl");
+    CHECK(strstr(chat.data, "permis") == NULL && strstr(chat.data, "/new") == NULL
+          && strstr(chat.data, "/edit") == NULL && strstr(chat.data, "/quit") == NULL);
+    buffer_free(&chat);
 }
 
 /* Long names and many of them fit into every window. */

@@ -236,7 +236,7 @@ static void test_custom_only(void)
     /* But the backup of such a program may be an AI that can do more than chat. */
     room.team.members[1].backup = ai_find("gemini");
     look();
-    CHECK(visible("提醒：阿德不一定會照這個權限做，這一家沒辦法保證。"));
+    CHECK(visible("提醒：沒辦法保證會照這個權限做：阿德。"));
     end();
 }
 
@@ -276,6 +276,10 @@ static void test_eight(void)
         "小艾", "阿德", "小吉", "阿碼", "小明", "小華", "小美", "小強"
     };
     static char *const en[] = {"Kay", "Ade", "Gigi", "Ama", "Ming", "Hua", "May", "Jon"};
+    static char *const long_names[] = {
+        "AlphaOne01", "BravoTwo02", "CharlieT03", "DeltaFou04", "EchoFive05", "FoxtrotS06",
+        "GolfSeve07", "HotelEig08"
+    };
     for (int language = 0; language < 2; language++) {
         lang_english = language != 0;
         begin(40, 12);
@@ -311,9 +315,23 @@ static void test_eight(void)
                                         .ai = ai_find("gemini"), .can = CAN_READ};
         allow_open(&allow, &room);
         look();
-        CHECK(visible(T("提醒：小吉執行指令前", "Careful: Gigi may not check")));
-        CHECK(visible(T("這一家沒辦法保證。", "Nobody can guarantee it.")));
+        CHECK(visible(T("提醒：執行指令前", "Careful: commands may run")));
+        CHECK(visible(T("小吉。", "Gigi.")));
+        CHECK(visible(T("提醒：沒辦法保證", "Careful: nobody can guarantee")));
+        CHECK(visible(T("阿碼。", "Ama.")));
         CHECK(!visible(T("從下一次", "This counts")));      /* there is no room for all of it */
+        end();
+
+        /* There may be no room for eight long names, but what matters is before them. */
+        begin(40, 12);
+        room.team.count = 8;
+        for (int i = 0; i < 8; i++) {
+            room.team.members[i] = (Member){.name = long_names[i], .ai = ai_find("gemini")};
+        }
+        allow_open(&allow, &room);
+        look();
+        CHECK(visible(T("提醒：沒辦法保證", "Careful: nobody can guarantee")));
+        CHECK(button(T("存檔", "Save")) && button(T("取消", "Cancel")));
         end();
     }
     lang_english = false;

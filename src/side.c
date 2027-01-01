@@ -108,8 +108,7 @@ static int add_note(Buffer *out, const Room *room, size_t index)
     const Member *member = &room->team.members[index];
     unsigned place = place_in_queue(room, index);
     if ((int)index == room->speaker) {
-        const Buffer *status = &room->turn.reply.status;
-        buffer_text(out, status->size == 0 ? T("正在想…", "thinking…") : status->data);
+        buffer_text(out, room_doing(room));
         return COLOR_WARN;
     }
     if (place != 0) {

@@ -121,9 +121,7 @@ static int draw_speaker(Screen *screen, Area area, int y, const Room *room, unsi
         screen_text(screen, area.x, y, draw_busy(step), look | LOOK_BOLD);
         draw_head(screen, area, y, member->name, look | LOOK_BOLD, role.data, COLOR_DIM,
                   since.data, COLOR_WARN);
-        draw_fit(screen, area.x + 2, y + 1, area.width - 4,
-                 reply->status.size == 0 ? T("正在想…", "thinking…") : reply->status.data,
-                 COLOR_WARN);
+        draw_fit(screen, area.x + 2, y + 1, area.width - 4, room_doing(room), COLOR_WARN);
         buffer_free(&role);
         buffer_free(&since);
     }

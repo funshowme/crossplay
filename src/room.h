@@ -75,6 +75,8 @@ bool room_paused(const Room *room);
 void room_continue(Room *room);
 /* Ends the current answer and sends everybody who is waiting away. */
 void room_stop(Room *room);
+/* What the speaker is doing now, in a few words. */
+const char *room_doing(const Room *room);
 /* Puts the conversation away and starts a new one. */
 bool room_restart(Room *room);
 

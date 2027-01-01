@@ -32,12 +32,18 @@ void menu_free(Menu *menu)
 
 bool menu_is_command(const char *text)
 {
-    if (*text == '/' && text[1 + strspn(text + 1, "abcdefghijklmnopqrstuvwxyz")] == '\0') {
-        return true;
+    static const char letters[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    if (*text != '/') {
+        return false;
     }
-    /* A name can follow, and other words do not make it a message for an AI. */
+    size_t length = 1 + strspn(text + 1, letters);
+    return text[length] == '\0' || (length > 1 && strchr(" \t\r\n", text[length]) != NULL);
+}
+
+bool menu_has(const char *command)
+{
     for (size_t i = 0; i < COMMAND_COUNT; i++) {
-        if (menu_rest(text, commands[i].name) != NULL) {
+        if (strcmp(command, commands[i].name) == 0) {
             return true;
         }
     }

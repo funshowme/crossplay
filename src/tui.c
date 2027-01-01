@@ -14,6 +14,7 @@
 #include "text.h"
 #include "view.h"
 
+#include <limits.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -763,13 +764,12 @@ static bool change_rights(Tui *tui, const char *name)
 static bool run_command(Tui *tui, const char *command, const char *rest)
 {
     Room *room = tui->room;
-    if (strcmp(command, "/help") == 0) {
-        open_popup(tui, POPUP_HELP);
-    } else if (strcmp(command, "/who") == 0) {
-        open_popup(tui, POPUP_WHO);
-    } else if (strcmp(command, "/copy") == 0) {
-        copy_answer(tui);
-    } else if (strcmp(command, "/add") == 0) {
+    if (!menu_has(command)) {
+        set_hint(tui, T("沒有這個指令。打 / 看全部，前面加空格會當成訊息送出",
+                        "No such command. Type / to see all, or a space first to send it"));
+        return false;
+    }
+    if (strcmp(command, "/add") == 0) {
         open_new(tui, &room->team, rest);
     } else if (strcmp(command, "/edit") == 0) {
         return change_member(tui, rest);
@@ -780,6 +780,16 @@ static bool run_command(Tui *tui, const char *command, const char *rest)
         if (*rest != '\0') {
             editor_set(&tui->form.texts[LINE_NAME], rest);
         }
+    } else if (*rest != '\0') {
+        /* This could be a message that was meant for somebody, so do not do anything yet. */
+        set_hint(tui, T("這個指令後面不能再加字", "This command takes no other words"));
+        return false;
+    } else if (strcmp(command, "/help") == 0) {
+        open_popup(tui, POPUP_HELP);
+    } else if (strcmp(command, "/who") == 0) {
+        open_popup(tui, POPUP_WHO);
+    } else if (strcmp(command, "/copy") == 0) {
+        copy_answer(tui);
     } else if (strcmp(command, "/new") == 0) {
         if (room->speaker >= 0) {
             set_hint(tui, T("還有人在回答，請先按 Esc 停止",
@@ -797,10 +807,6 @@ static bool run_command(Tui *tui, const char *command, const char *rest)
         room_stop(room);
     } else if (strcmp(command, "/quit") == 0) {
         tui->quit = true;
-    } else {
-        set_hint(tui, T("沒有這個指令，打 / 可以看全部的指令",
-                        "There is no such command. Type / to see all of them"));
-        return false;
     }
     return true;
 }
@@ -838,11 +844,14 @@ static void submit(Tui *tui)
     char *text = copy_text(buffer_string(&tui->editor.text));
     set_editor(tui, "");
     if (menu_is_command(text)) {
-        size_t length = strcspn(text, " ");
+        size_t length = strcspn(text, " \t\r\n");
         char *command = copy_bytes(text, length);
-        if (!run_command(tui, command, text + length + strspn(text + length, " "))) {
+        Buffer rest = {0};
+        text_fit(&rest, text + length, INT_MAX);    /* on one line */
+        if (!run_command(tui, command, buffer_string(&rest))) {
             set_editor(tui, text);      /* so that it can be corrected */
         }
+        buffer_free(&rest);
         free(command);
     } else if (text[strspn(text, " \t\n")] != '\0') {
         say(tui, text);

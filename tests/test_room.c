@@ -528,7 +528,9 @@ static void test_no_retry(void)
     next = *room_member(&room, 0);
     next.name = "新名字";
     CHECK(room_edit(&room, 0, &next, &problem) == CHANGE_AFTER_REPLY);
+    CHECK_TEXT(room_doing(&room), "正在想…");
     room_stop(&room);
+    CHECK_TEXT(room_doing(&room), "正在停下來…");
     run();
     check_chat("Sam: @大家 聊聊\n*: 已經請小克停下來。\n*: 小克改名叫新名字。\n");
     CHECK(room.waiting == 0 && room.speaker == -1);

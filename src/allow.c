@@ -134,16 +134,16 @@ static void add_risks(Buffer *out, const Allow *allow, const Room *room, bool co
         Member next = *member;
         next.can = allow->can[i];
         if ((next.can == CAN_RUN) == commands && lineup_risk(&next) != NULL) {
-            buffer_format(out, "%s%s", out->size == 0 ? T("提醒：", "Careful: ") : T("、", ", "),
-                          member->name);
+            /* The names come last, because a small window may not have room for all of them. */
+            const char *start = commands
+                ? T("提醒：執行指令前可能不會檢查，會直接改掉或刪掉檔案：",
+                    "Careful: commands may run without a check and change or delete files: ")
+                : T("提醒：沒辦法保證會照這個權限做：", "Careful: nobody can guarantee this for ");
+            buffer_format(out, "%s%s", out->size == 0 ? start : T("、", ", "), member->name);
         }
     }
     if (out->size != 0) {
-        buffer_text(out, commands
-                    ? T("執行指令前可能不會檢查，會直接改掉或刪掉檔案。",
-                        " may not check commands, and could change or delete files right away.")
-                    : T("不一定會照這個權限做，這一家沒辦法保證。",
-                        " may do more than this. Nobody can guarantee it."));
+        buffer_text(out, T("。", "."));
     }
 }
 

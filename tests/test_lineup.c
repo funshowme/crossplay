@@ -237,6 +237,13 @@ static void test_more_ais(void)
     /* In the table the human sees it, and there is nothing better. */
     lineup_member(&member, &team);
     CHECK(member.ai == ai_find("goose") && member.backup == NULL);
+    /* The second character gets another one. */
+    CHECK(fake_install("copilot", program));
+    team.members[team.count++] = (Member){.name = copy_text("Al"),
+                                          .ai = ai_find("github-copilot-cli")};
+    member_free(&member);
+    lineup_member(&member, &team);
+    CHECK(member.ai == ai_find("goose"));
     member_free(&member);
     install("claude");
     team.members[team.count++] = (Member){.name = copy_text("Bo"), .ai = ai_find("claude")};
