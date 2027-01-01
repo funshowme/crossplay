@@ -523,6 +523,9 @@ static void add_empty(Buffer *out, const Form *form, Line line)
         buffer_format(out, T("%s 自己的預設", "the default of %s"), ai_name(form->member.ai));
     } else if (line == LINE_PERSONA) {
         buffer_text(out, T("沒有特別設定", "nothing special"));
+    } else if (line == LINE_COMMAND) {
+        buffer_format(out, T("例如 %s", "for example %s"),
+                      ai_can_work(form->member.ai) ? "mybot --acp" : "ollama run gemma3:4b");
     }
 }
 
@@ -549,7 +552,14 @@ static const char *help_for(const Form *form)
     case LINE_PERSONA:
         return T("怎麼說話、怎麼做事。", "How this character talks and works.");
     case LINE_AI:
-        return T("同一家 AI 可以扮演好幾個角色。", "One AI can play several characters.");
+        return !ai_own_command(form->member.ai)
+            ? T("同一家 AI 可以扮演好幾個角色。", "One AI can play several characters.")
+            : ai_can_work(form->member.ai)
+            ? T("「其他 AI」是會說 ACP 的程式，可以改檔案。下一格寫它的指令。",
+                "\"other AI\" is a program that speaks ACP and can change files. Its command goes "
+                "into the next line.")
+            : T("「其他」是只能聊天的程式。下一格寫它的指令。",
+                "\"other\" is a program that can only chat. Its command goes into the next line.");
     case LINE_BACKUP:
         return T("原本的 AI 不能用的時候，由代打接手。",
                  "The backup steps in when the first AI does not work.");
@@ -558,21 +568,20 @@ static const char *help_for(const Form *form)
     }
 }
 
-/* Writes what the human has to know, and returns how many rows that took. */
-static int draw_note(const Form *form, Screen *screen, int x, int y, int width, const char *folder)
+/* Writes what the human has to know, and returns how many rows that took. When that would be
+   more than "most", the warning comes first. */
+static int draw_note(const Form *form, Screen *screen, int x, int y, int width, const char *folder,
+                     int most)
 {
     const Member *member = &form->member;
-    int top = y;
-    if (form->problem.size != 0) {
-        return draw_words(screen, x, y, width, form->problem.data, COLOR_BAD);
-    }
     Buffer text = {0};
-    if (form->sure) {
+    Buffer warning = {0};
+    if (form->problem.size != 0) {
+        buffer_text(&text, form->problem.data);
+    } else if (form->sure) {
         buffer_format(&text, T("要讓%s離開聊天室嗎？說過的話會留著。再選一次就移除。",
                                "Should %s leave the chat room? Everything that was said stays. "
-                               "Choose it again to remove."),
-                      form->member.name);
-        y += draw_words(screen, x, y, width, text.data, COLOR_BAD);
+                               "Choose it again to remove."), member->name);
     } else if (form->kind != FORM_ME) {
         if (ai_own_command(member->ai)) {
             buffer_text(&text, T("存檔後會直接執行上面的指令，Crossplay 管不到它做什麼。",
@@ -586,20 +595,26 @@ static int draw_note(const Form *form, Screen *screen, int x, int y, int width, 
                           path.data, team_can(member));
             buffer_free(&path);
         }
-        y += draw_words(screen, x, y, width, text.data, COLOR_WARN);
         Member now = *member;
         now.name = NULL;            /* it can still change */
-        buffer_clear(&text);
-        lineup_warning(&text, &now);
-        if (text.size != 0) {
-            y += draw_words(screen, x, y, width, text.data, COLOR_WARN);
-        }
+        lineup_warning(&warning, &now);
     }
+    bool bad = form->problem.size != 0 || form->sure;
+    Paragraph note[] = {
+        {buffer_string(&text), bad ? COLOR_BAD : COLOR_WARN}, {buffer_string(&warning), COLOR_WARN},
+        {form->sure || help_for(form) == NULL ? "" : help_for(form), COLOR_DIM}
+    };
+    /* What is said about a command of their own is the stronger warning already. */
+    if (warning.size != 0 && !ai_own_command(member->ai)
+        && draw_paragraphs(NULL, 0, 0, width, INT_MAX, note, 3) > most) {
+        Paragraph second = note[0];
+        note[0] = note[1];
+        note[1] = second;
+    }
+    int rows = draw_paragraphs(screen, x, y, width, most, note, 3);
     buffer_free(&text);
-    if (!form->sure && help_for(form) != NULL) {
-        y += draw_words(screen, x, y, width, help_for(form), COLOR_DIM);
-    }
-    return y - top;
+    buffer_free(&warning);
+    return rows;
 }
 
 /* Draws a text that can be longer than the line. It moves so that the caret stays visible. */
@@ -735,7 +750,7 @@ void form_draw(const Form *form, Screen *screen, const char *folder)
     int count = (int)lines_of(form, lines) - 1;     /* the buttons have their own place */
     int width = screen->width - 4 < FORM_WIDTH ? screen->width - 4 : FORM_WIDTH;
     int inside = width - 6;
-    int note = draw_note(form, NULL, 0, 0, inside, folder);
+    int note = draw_note(form, NULL, 0, 0, inside, folder, INT_MAX);
     int least = form->kind == FORM_ME ? 1 : NOTE_ROWS;
     int notes = note > least ? note : least;
     int gap = 1;
@@ -744,9 +759,12 @@ void form_draw(const Form *form, Screen *screen, const char *folder)
         gap = 0;
         notes = note;
     }
-    /* In a very low window the end of the notes is missing, and never all of the lines. */
+    /* In a very low window some of the notes are missing, and never all of the lines. */
     int most = screen->height - (count < LEAST_LINES ? count : LEAST_LINES) - 4 - 4 * gap;
-    notes = notes < most ? notes : most;
+    if (notes > most) {
+        notes = draw_note(form, NULL, 0, 0, inside, folder, most);
+        notes = notes < most ? notes : most;
+    }
     int room = screen->height - notes - 4 - 4 * gap;
     int shown = count < room ? count : room;
     int height = shown + notes + 4 + 4 * gap;
@@ -774,7 +792,7 @@ void form_draw(const Form *form, Screen *screen, const char *folder)
     }
     if (bottom >= list) {
         Area before = screen_clip(screen, (Area){box.x + 3, bottom, inside, notes});
-        draw_note(form, screen, box.x + 3, bottom, inside, folder);
+        draw_note(form, screen, box.x + 3, bottom, inside, folder, notes);
         screen_clip(screen, before);
     }
     bottom += notes + gap;

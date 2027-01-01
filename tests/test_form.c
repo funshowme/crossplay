@@ -304,11 +304,23 @@ static void check_small(FormKind kind)
         CHECK(button(T("存檔", "Save")) && button(T("取消", "Cancel")));
         CHECK(button(T("確定", "Yes")) && !visible(T("確定移除", "Yes, remove")));
     }
+    /* Not everything fits below the lines, so the warning comes first. */
+    go_to(LINE_AI);
+    while (form.member.ai != ai_find("gemini")) {
+        CHECK(press(KEY_RIGHT) == FORM_NOTHING);
+    }
+    go_to(LINE_CAN);
+    while (form.member.can != CAN_READ) {
+        CHECK(press(KEY_LEFT) == FORM_NOTHING);
+    }
+    CHECK(visible(T("這一家沒辦法保證", "nobody can guarantee")));
+    CHECK(visible(T("先問。", "may not ask first.")) && !visible(T("存檔後", "Once you save")));
     end();
 }
 
 static void test_small(void)
 {
+    CHECK(fake_install("gemini", mock));
     for (int language = 0; language < 2; language++) {
         lang_english = language != 0;
         check_small(FORM_NEW);
@@ -422,11 +434,17 @@ static void test_other(void)
         CHECK(press(KEY_RIGHT) == FORM_NOTHING);
     }
     CHECK(visible("指令") && !visible("權限"));
+    CHECK(visible("「其他」是只能聊天的程式。") && visible("例如 ollama run"));
+    CHECK(press(KEY_LEFT) == FORM_NOTHING && form.member.ai == ai_find("acp"));
+    CHECK(visible("「其他 AI」是會說 ACP 的程式，可以改檔案。") && visible("例如 mybot --acp"));
+    CHECK(press(KEY_RIGHT) == FORM_NOTHING);
     Member member;
     CHECK(!form_finish(&form, &member));
     look();
-    CHECK(form.line == LINE_COMMAND && visible("請寫要執行的指令"));
+    /* The help stays, because now it is needed most. */
+    CHECK(form.line == LINE_COMMAND && visible("請寫要執行的指令") && visible("從標準輸入傳給"));
     type("echo hi");
+    CHECK(!visible("例如"));
     CHECK(form_finish(&form, &member));
     CHECK_TEXT(member.command, "echo hi");
     CHECK(member.can == CAN_READ && member.model == NULL);

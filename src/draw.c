@@ -33,6 +33,23 @@ int draw_words(Screen *screen, int x, int y, int columns, const char *text, int 
     return rows;
 }
 
+int draw_paragraphs(Screen *screen, int x, int y, int columns, int most, const Paragraph *texts,
+                    size_t count)
+{
+    int rows = 0;
+    for (size_t i = 0; i < count; i++) {
+        if (*texts[i].text == '\0') {
+            continue;
+        }
+        int needed = draw_words(NULL, 0, 0, columns, texts[i].text, texts[i].look);
+        if (rows == 0 || rows + needed <= most) {
+            draw_words(screen, x, y + rows, columns, texts[i].text, texts[i].look);
+            rows += needed;
+        }
+    }
+    return rows;
+}
+
 int draw_button(Screen *screen, int x, int y, const char *label, int look, bool picked, int what)
 {
     Area area = {x, y, width_of(label) + 4, 1};

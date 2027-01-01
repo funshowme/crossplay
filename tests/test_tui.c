@@ -734,7 +734,8 @@ static void test_receiver(void)
         /* Whoever is chosen stays chosen while the message is being typed. */
         {"傳給 阿德", "你好", to_ade},
         {"│ 你好", ENTER, to_ade},
-        {"    @阿德 你好\n正在執行 make", "我還沒", to_ade},
+        /* The command has ended, so it must not look as if it still runs. */
+        {"    @阿德 你好\n正在想…\n↳ 執行了 make\n!正在執行", "我還沒", to_ade},
         {"│ 我還沒", CLICK "小吉", to_ade},
         {"傳給 小吉", "", let_go},
         {"    我是阿德\n!Esc 停止", "說完" ENTER, to_gigi},
@@ -878,6 +879,11 @@ static void test_permission(void)
         {"傳給 小艾", "/permission" ENTER, NULL},
         {"─ 每個角色的權限 ─\n全部的人\n小艾\n阿德\n小吉", RIGHT, NULL},
         {"可以改檔案", ESCAPE, NULL},
+        /* With a name it starts at this line. Only the chosen line shows all three. */
+        {"!─ 每個角色的權限 ─", "/permission 誰" ENTER, NULL},
+        {"這裡沒有叫這個名字的角色\n│ /permission 誰", CTRL_U "/permission 阿", NULL},
+        {"│ ● 阿德", ENTER, NULL},
+        {"─ 每個角色的權限 ─\n● 阿德     只能看檔案   可以改檔案   可以改檔案和執行指令", ESCAPE, NULL},
         {"!─ 每個角色的權限 ─", "/permission" ENTER, NULL},
         {"─ 每個角色的權限 ─", RIGHT RIGHT DOWN DOWN LEFT LEFT ENTER, NULL},
         {"!─ 每個角色的權限 ─\n※ 小艾現在可以改檔案，也能執行指令。\n"
@@ -911,7 +917,9 @@ static void test_name(void)
         {"這個名字已經有人用了", CTRL_U "Lee" ENTER, NULL},
         {"!─ 你的名字 ─\n你是 Lee\n※ Sam 改名叫 Lee。", "/name" ENTER, NULL},
         {"─ 你的名字 ─\n名字    Lee", ESCAPE, NULL},
-        {"!─ 你的名字 ─", "/quit" ENTER, NULL},
+        {"!─ 你的名字 ─", "/name 小明" ENTER, NULL},
+        {"─ 你的名字 ─\n名字    小明", ESCAPE, NULL},
+        {"!─ 你的名字 ─\n你是 Lee", "/quit" ENTER, NULL},
         {NULL, NULL, NULL}
     };
     CHECK(play(steps) == 0);
@@ -971,17 +979,33 @@ static void test_new_ai(void)
         {"想執行指令時\n這一家沒辦法保證", LEFT, NULL},
         {"想改檔案或執行指令時\n這一家沒辦法保證", ENTER, NULL},
         {"※ 阿德（工程師，Gemini CLI）加入了聊天室。", "/permission" ENTER, NULL},
-        {"─ 每個角色的權限 ─\n提醒：阿德用的 AI 或代打不一定會照這個權限做", ESCAPE, NULL},
+        {"─ 每個角色的權限 ─\n提醒：阿德不一定會照這個權限做，這一家沒辦法保證。", ESCAPE, NULL},
         {"!─ 每個角色的權限 ─", "/edit 小艾" ENTER, NULL},
         {"─ 改角色 ─\n!提醒", UP UP RIGHT, NULL},
         /* It can be a backup too, but nobody chooses that for the human. */
-        {"提醒：代打的 Gemini CLI 想改檔案或執行指令時", ESCAPE, NULL},
+        {"提醒：這一家沒辦法保證。代打的 Gemini CLI 想改檔案或執行指令時", ESCAPE, NULL},
         {"!─ 改角色 ─", "/quit" ENTER, NULL},
         {NULL, NULL, NULL}
     };
     CHECK(play(steps) == 0);
     CHECK(contains(".crossplay/team.ini", "[阿德]\nai = gemini\n"));
     CHECK(contains(".crossplay/team.ini", "can = read\n"));
+
+    /* Its conversation goes on after the window was closed. */
+    write_text("mock/acp-1.txt", "!resume\n第一次\n");
+    write_text("mock/acp-2.txt", "!resume\n第二次\n");
+    static const Step ask[] = {
+        {"傳給 小艾", "@阿德 嗨" ENTER, NULL},
+        {"    第一次\n!Esc 停止", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    static const Step again[] = {
+        {"    第一次", "@阿德 嗨" ENTER, NULL},
+        {"    第二次\n!Esc 停止", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(ask) == 0 && play(again) == 0);
+    CHECK(contains("mock/acp-2.input", "\"session/resume\""));
 
     /* With only one of the first AIs, it also joins the team of the first page. */
     begin("new-team", "claude");
@@ -1068,9 +1092,20 @@ static void test_acp(void)
     CHECK(contains("mock/acp-5.input", "\"initialize\"") && !exists("mock/acp-6.input"));
     CHECK(!exists("a.txt"));
 
-    write_text("mock/acp-6.txt", "我在。\n");
+    /* After the window was closed, nobody knows whether the command is still the same one. */
+    write_text("mock/acp-6.txt", "!resume\n歡迎回來。\n");
+    static const Step again[] = {
+        {"傳給 小艾", "我回來了" ENTER, NULL},
+        {"    歡迎回來。\n!Esc 停止", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(again) == 0);
+    CHECK(contains("mock/acp-6.input", "\"session/new\"")
+          && contains("mock/acp-6.input", "我看過了。"));
+
+    write_text("mock/acp-7.txt", "我在。\n");
     CHECK(command("check", NULL) == 0);
-    CHECK(shown("自訂的 AI") && contains("mock/acp-6.input", "\"session/prompt\""));
+    CHECK(shown("自訂的 AI") && contains("mock/acp-7.input", "\"session/prompt\""));
 }
 
 #define PASTE(text) "\x1b[200~" text "\x1b[201~"
@@ -1186,7 +1221,13 @@ static void nobody_changed(void)
 static void test_side(void)
 {
     use_three("side");
-    write_text("mock/claude-1.txt", "!write rules.md\n!wait go-1\n規則寫好了 @小吉");
+    write_text("mock/claude-1.txt", "!write rules.md\n"
+               "!event {\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\","
+               "\"id\":\"b\",\"name\":\"Bash\",\"input\":{\"command\":\"make test\"}}]},"
+               "\"parent_tool_use_id\":null}\n!wait go-1\n"
+               "!event {\"type\":\"user\",\"message\":{\"content\":[{\"tool_use_id\":\"b\","
+               "\"type\":\"tool_result\",\"content\":\"ok\",\"is_error\":false}]}}\n"
+               "規則寫好了 @小吉");
     write_text("mock/codex-1.txt", "!write guess.html\n!write rules.md\n寫好了");
     write_text("mock/codex-2.txt", "!fail not logged in");
     write_text("mock/claude-2.txt", "!fail You've hit your limit");
@@ -1195,9 +1236,10 @@ static void test_side(void)
         {"  Crossplay\n  角色\n  ● 小艾            產品經理\n    Claude\n"
          "  ● 阿德              工程師\n    Codex\n  ● 小吉              測試員\n    Antigravity\n"
          "  ＋ 新角色\n  你是 Sam           F1 說明", "@小艾 @阿德 開始" ENTER, nobody_changed},
-        {" 小艾                0 秒\n    正在修改 rules.md\n    排隊中，第 1 個\n"
-         "  改過的檔案\n  rules.md              小艾", "", let_go},
-        {"!Esc 停止\n    Claude · 說了 1 次\n    Codex · 說了 1 次\n    Antigravity · 說了 1 次\n"
+        /* A command is in the list below only after it has ended. */
+        {" 小艾                0 秒\n    正在執行 make test\n    排隊中，第 1 個\n"
+         "  改過的檔案\n  rules.md              小艾\n↳ 改了 rules.md\n!執行了", "", let_go},
+        {"!Esc 停止\n!正在執行\n執行了 make test\n    Claude · 說了 1 次\n    Codex · 說了 1 次\n    Antigravity · 說了 1 次\n"
          "  rules.md              阿德\n  guess.html            阿德", "@阿德 @小艾 再來" ENTER, NULL},
         {"!Esc 停止\n  ! 小艾            產品經理\n    改由 Antigravity 代打\n"
          "  ! 阿德              工程師\n    Codex 還沒有登入", CLICK "F1 說明", NULL},
@@ -1278,7 +1320,7 @@ static void test_looking_back(void)
         {" 第 9 句", CLICK "回到最新", NULL},
         {" 第 40 句\n!↓", "讀一下" ENTER, NULL},
         /* Whoever answers is already in the conversation, and the answer comes to this place. */
-        {"正在讀取 rules.md\n↳ 看了 rules.md", PAGE_UP, NULL},
+        {"正在想…\n↳ 看了 rules.md\n!正在讀取", PAGE_UP, NULL},
         {"↓ 回到最新\n!    讀一下", "", keep_rows},
         {"↓ 回到最新", "", let_go},
         {"↓ 有 1 則新的", "", same_rows},
@@ -1563,10 +1605,30 @@ static void test_nobody(void)
     }
     CHECK(!exists(".crossplay") && !exists("mock/claude-1.args"));
 
-    begin("no-ai", "");
-    CHECK(play(&(Step){NULL, NULL, NULL}) == EXIT_USAGE);
-    CHECK(shown("這台電腦找不到可以用的 AI。") && !shown("先用這一隊"));
+    begin("leave", "");
+    static const Step steps[] = {{"先創一個角色", ESCAPE, NULL}, {NULL, NULL, NULL}};
+    CHECK(play(steps) == EXIT_STOPPED);
     CHECK(!exists(".crossplay"));
+}
+
+/* Without any AI that Crossplay knows, somebody can still use a program of their own. */
+static void test_no_ai(void)
+{
+    begin("no-ai", "");
+    write_text("mock/custom-1.txt", "我在");
+    Buffer command = {0};
+    buffer_format(&command, "\"%s\"" ENTER, mock);
+    const Step steps[] = {
+        {"先創一個角色\n!先用這一隊", ENTER, NULL},
+        {"─ 新角色 ─\n指令    例如 ollama run", ENTER, NULL},
+        {"請寫要執行的指令", command.data, NULL},
+        {"傳給 小艾", "你好" ENTER, NULL},
+        {"    我在\n!Esc 停止", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(steps) == 0);
+    buffer_free(&command);
+    CHECK(contains(".crossplay/team.ini", "ai = custom\n"));
 }
 
 /* Nothing can be added to a folder, no matter who runs the tests. */
@@ -1824,6 +1886,7 @@ int main(int argc, char **argv)
     test_colors();
     test_full();
     test_nobody();
+    test_no_ai();
     test_not_saved();
     test_too_big();
     test_unknown_command();

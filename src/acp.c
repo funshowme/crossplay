@@ -715,15 +715,13 @@ static void handle_tool_update(Acp *acp, Reply *reply, Json update, bool is_new)
         report_tool_paths(reply, tool, update, false, state);
     } else if (strcmp(kind, "execute") == 0) {
         reply_ran(reply, target, state);
-    } else if (state == TOOL_STARTED && strcmp(kind, "think") != 0) {
+    } else if (strcmp(kind, "think") != 0) {
         const char *action = strcmp(kind, "search") == 0 ? T("正在搜尋", "searching for")
             : strcmp(kind, "fetch") == 0 ? T("正在讀取", "reading")
             : T("正在使用工具", "using");
         Buffer clean = {0};
         text_clean(&clean, target, strlen(target));
-        buffer_clear(&reply->status);
-        buffer_format(&reply->status, "%s%s%s", action, clean.size != 0 ? " " : "",
-                      buffer_string(&clean));
+        reply_status(reply, action, buffer_string(&clean), state);
         buffer_free(&clean);
     }
 }
@@ -823,7 +821,7 @@ static char *find_option(Json options, const char *kind)
     return NULL;
 }
 
-static void handle_permission(Acp *acp, Json id, Json params)
+static void handle_permission(Acp *acp, Reply *reply, Json id, Json params)
 {
     Json tool_call = json_member(params, "toolCall");
     AcpTool *tool = record_tool(acp, tool_call);
@@ -859,6 +857,9 @@ static void handle_permission(Acp *acp, Json id, Json params)
     free(inline_kind);
     if (tool != NULL) {
         tool->refused = !allowed;
+        if (!allowed) {
+            buffer_clear(&reply->status);
+        }
     }
 
     Json options = json_member(params, "options");
@@ -1460,7 +1461,7 @@ void acp_event(Acp *acp, Reply *reply, Json message)
             }
         } else if (valid_id(id)) {
             if (json_is(method, "session/request_permission")) {
-                handle_permission(acp, id, json_member(message, "params"));
+                handle_permission(acp, reply, id, json_member(message, "params"));
             } else {
                 send_method_not_found(acp, id);
             }

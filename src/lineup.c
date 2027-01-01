@@ -54,6 +54,13 @@ static size_t installed_ais(const Ai *found[AI_COUNT], bool all)
             found[count++] = &ais[i];
         }
     }
+    /* With nothing better, the table for a character starts with one of the others. There the
+       human sees the name before anything runs. */
+    for (size_t i = 0; all && count == 0 && i < AI_COUNT; i++) {
+        if (ais[i].common && ai_installed(&ais[i])) {
+            found[count++] = &ais[i];
+        }
+    }
     return count;
 }
 
@@ -130,14 +137,14 @@ bool lineup_make(Team *team)
 {
     const Ai *found[AI_COUNT];
     size_t count = installed_ais(found, false);
-    if (count == 0) {
-        return false;
-    }
     if (team->max_turns == 0) {
         team->max_turns = 12;
     }
     if (team->timeout_minutes == 0) {
         team->timeout_minutes = 15;
+    }
+    if (count == 0) {
+        return false;
     }
     size_t want = count >= 3 ? 3 : 2;
     for (size_t i = 0; i < want && team->count < MAX_MEMBERS; i++) {
@@ -232,10 +239,11 @@ void lineup_warning(Buffer *out, const Member *member)
         ? member->name : T("這個角色", "this character");
     Buffer text = {0};
     if (member->can != CAN_RUN) {
-        buffer_format(&text, T("提醒：%s%s 想%s時 Crossplay 會拒絕，但它不一定會先問，"
-                               "所以這一家沒辦法保證。",
-                               "Careful: Crossplay refuses when %s%s wants to %s, but it may not "
-                               "ask first. So nobody can guarantee this."),
+        /* A small window only has room for the start, so that says what matters most. */
+        buffer_format(&text, T("提醒：這一家沒辦法保證。%s%s 想%s時 Crossplay 會拒絕，"
+                               "但它不一定會先問。",
+                               "Careful: nobody can guarantee this. Crossplay refuses when %s%s "
+                               "wants to %s, but it may not ask first."),
                       backup, ai_name(ai), member->can == CAN_READ
                       ? T("改檔案或執行指令", "change files or run commands")
                       : T("執行指令", "run commands"));

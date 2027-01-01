@@ -397,6 +397,40 @@ static void test_list(void)
     CHECK(acp_count >= 30);
 }
 
+#define CLAUDE_STARTS(id, command) "{\"type\":\"assistant\",\"message\":{\"content\":[{" \
+    "\"type\":\"tool_use\",\"id\":\"" id "\",\"name\":\"Bash\"," \
+    "\"input\":{\"command\":\"" command "\"}}]}}\n"
+#define CLAUDE_ENDS(id) "{\"type\":\"user\",\"message\":{\"content\":[{" \
+    "\"type\":\"tool_result\",\"tool_use_id\":\"" id "\",\"is_error\":false}]}}\n"
+#define CODEX(event) "{\"type\":\"item." event "\",\"item\":{\"id\":\"1\"," \
+    "\"type\":\"command_execution\",\"command\":\"make\",\"exit_code\":0}}\n"
+#define AGY(state) "{\"event\":\"step_update\",\"step_update\":{\"step_type\":\"tool\"," \
+    "\"state\":\"" state "\",\"tool_name\":\"edit_file\"," \
+    "\"tool_info\":{\"parameters\":{\"Path\":\"a.c\"}}}}\n"
+
+static void check_status(const char *ai, const char *events, const char *status, size_t ran,
+                         size_t changed)
+{
+    Reply reply = read_events(ai, events);
+    CHECK_TEXT(buffer_string(&reply.status), status);
+    CHECK(reply.ran.count == ran && reply.changed.count == changed);
+    reply_free(&reply);
+}
+
+/* The chat room must not say that something is running and that it is done. */
+static void test_status_ends(void)
+{
+    check_status("claude", CLAUDE_STARTS("1", "make"), "正在執行 make", 0, 0);
+    check_status("claude", CLAUDE_STARTS("1", "make") CLAUDE_ENDS("1"), "", 1, 0);
+    /* The other one still runs. */
+    check_status("claude", CLAUDE_STARTS("1", "make") CLAUDE_STARTS("2", "ctest") CLAUDE_ENDS("1"),
+                 "正在執行 ctest", 1, 0);
+    check_status("codex", CODEX("started"), "正在執行 make", 0, 0);
+    check_status("codex", CODEX("started") CODEX("completed"), "", 1, 0);
+    check_status("agy", AGY("ACTIVE"), "正在修改 a.c", 0, 0);
+    check_status("agy", AGY("ACTIVE") AGY("DONE"), "", 0, 1);
+}
+
 int main(int argc, char **argv)
 {
     test_list();
@@ -404,6 +438,7 @@ int main(int argc, char **argv)
     test_recordings(argc > 1 ? argv[1] : "tests/events");
     test_tokens();
     test_details();
+    test_status_ends();
     test_failures();
     return check_failures != 0;
 }

@@ -34,6 +34,16 @@ int draw_fit(Screen *screen, int x, int y, int columns, const char *text, int lo
 /* Draws a text that may need several rows, and returns how many. With NULL as the screen it
    only counts them. Names and numbers get some room between Chinese characters. */
 int draw_words(Screen *screen, int x, int y, int columns, const char *text, int look);
+
+typedef struct {
+    const char *text;
+    int look;
+} Paragraph;
+
+/* Draws them below each other like draw_words. After the first one, it leaves out what would
+   need more than "most" rows, so that nothing ends in the middle of a sentence. */
+int draw_paragraphs(Screen *screen, int x, int y, int columns, int most, const Paragraph *texts,
+                    size_t count);
 /* Draws a button and returns the column after it. "what" is for screen_zone. */
 int draw_button(Screen *screen, int x, int y, const char *label, int look, bool picked, int what);
 /* Draws several values next to each other. The picked one stands out. When they do not fit before

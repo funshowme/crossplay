@@ -42,7 +42,8 @@ static void restore_memory(Room *room)
         }
         const Member *member = &room->team.members[index];
         const Ai *ai = ai_find(message->ai);
-        if (ai == NULL || !ai_can_work(ai)) {
+        /* Nobody knows whether a command was already the same one at that time. */
+        if (ai == NULL || ai_own_command(ai)) {
             continue;
         }
         size_t seen = message->seen < i ? message->seen : i;

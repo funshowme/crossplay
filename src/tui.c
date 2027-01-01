@@ -714,30 +714,53 @@ static void copy_answer(Tui *tui)
     set_hint(tui, T("還沒有可以複製的回答", "There is no answer to copy yet"));
 }
 
-/* Opens the table for somebody, or without a name for the one who gets the next message. */
-static bool change_member(Tui *tui, const char *name)
+/* Finds somebody by name. Otherwise it says so and returns -1. */
+static int find_named(Tui *tui, const char *name)
 {
     const Room *room = tui->room;
-    size_t found[MAX_MEMBERS];
-    if (name == NULL || *name == '\0') {
-        find_receivers(tui, found);
-        open_change(tui, found[0]);
-        return true;
-    }
     for (size_t i = 0; i < room->team.count; i++) {
         const Member *member = room_member(room, i);
         if (member != NULL && strlen(member->name) == strlen(name)
             && text_same(member->name, name, strlen(name))) {
-            open_change(tui, i);
-            return true;
+            return (int)i;
         }
     }
     set_hint(tui, T("這裡沒有叫這個名字的角色", "There is no character with this name"));
-    return false;
+    return -1;
 }
 
-/* Returns false when it does not work like this, and the human can correct it. */
-static bool run_command(Tui *tui, const char *command)
+/* Opens the table for somebody, or without a name for the one who gets the next message. */
+static bool change_member(Tui *tui, const char *name)
+{
+    size_t found[MAX_MEMBERS];
+    if (*name != '\0') {
+        int index = find_named(tui, name);
+        if (index >= 0) {
+            open_change(tui, (size_t)index);
+        }
+        return index >= 0;
+    }
+    find_receivers(tui, found);
+    open_change(tui, found[0]);
+    return true;
+}
+
+/* Without a name the table starts at the first line, which is for everybody. */
+static bool change_rights(Tui *tui, const char *name)
+{
+    int index = *name == '\0' ? -1 : find_named(tui, name);
+    if (*name != '\0' && index < 0) {
+        return false;
+    }
+    allow_open(&tui->allow, tui->room);
+    tui->allow.line = (size_t)(index + 1);
+    open_popup(tui, POPUP_ALLOW);
+    return true;
+}
+
+/* "rest" is what stands behind the command. Returns false when it does not work like this, and
+   the human can correct it. */
+static bool run_command(Tui *tui, const char *command, const char *rest)
 {
     Room *room = tui->room;
     if (strcmp(command, "/help") == 0) {
@@ -746,16 +769,17 @@ static bool run_command(Tui *tui, const char *command)
         open_popup(tui, POPUP_WHO);
     } else if (strcmp(command, "/copy") == 0) {
         copy_answer(tui);
-    } else if (strcmp(command, "/add") == 0 || menu_rest(command, "/add") != NULL) {
-        const char *name = menu_rest(command, "/add");
-        open_new(tui, &room->team, name == NULL ? "" : name);
-    } else if (strcmp(command, "/edit") == 0 || menu_rest(command, "/edit") != NULL) {
-        return change_member(tui, menu_rest(command, "/edit"));
+    } else if (strcmp(command, "/add") == 0) {
+        open_new(tui, &room->team, rest);
+    } else if (strcmp(command, "/edit") == 0) {
+        return change_member(tui, rest);
     } else if (strcmp(command, "/permission") == 0) {
-        allow_open(&tui->allow, room);
-        open_popup(tui, POPUP_ALLOW);
+        return change_rights(tui, rest);
     } else if (strcmp(command, "/name") == 0) {
         open_name(tui);
+        if (*rest != '\0') {
+            editor_set(&tui->form.texts[LINE_NAME], rest);
+        }
     } else if (strcmp(command, "/new") == 0) {
         if (room->speaker >= 0) {
             set_hint(tui, T("還有人在回答，請先按 Esc 停止",
@@ -814,9 +838,12 @@ static void submit(Tui *tui)
     char *text = copy_text(buffer_string(&tui->editor.text));
     set_editor(tui, "");
     if (menu_is_command(text)) {
-        if (!run_command(tui, text)) {
+        size_t length = strcspn(text, " ");
+        char *command = copy_bytes(text, length);
+        if (!run_command(tui, command, text + length + strspn(text + length, " "))) {
             set_editor(tui, text);      /* so that it can be corrected */
         }
+        free(command);
     } else if (text[strspn(text, " \t\n")] != '\0') {
         say(tui, text);
     } else if (room_paused(tui->room)) {
@@ -932,7 +959,7 @@ static void click(Tui *tui, int what)
         open_new(tui, &tui->room->team, "");
         break;
     case DO_EDIT:
-        change_member(tui, NULL);
+        change_member(tui, "");
         break;
     case DO_NAME:
         open_name(tui);
@@ -1324,7 +1351,7 @@ TuiResult tui_start(const char *folder, Team *team, bool (*interrupted)(void))
     if (team->me == NULL) {
         team->me = lineup_me();
     }
-    lineup_make(team);
+    lineup_make(team);      /* when that is not possible, the first page says why */
     Room room = {.folder = copy_text(folder), .team = *team, .speaker = -1};
     Tui tui = {.page = PAGE_START, .room = &room};
     TuiResult result = run_page(&tui, interrupted);

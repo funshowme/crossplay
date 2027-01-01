@@ -329,11 +329,19 @@ void reply_add_text(Reply *reply, Json value)
     put_text(reply, value, false);
 }
 
-static void set_status(Reply *reply, const char *action, const char *target)
+void reply_status(Reply *reply, const char *action, const char *target, ToolState state)
 {
-    buffer_clear(&reply->status);
-    buffer_format(&reply->status, "%s%s%s", action,
-                  *action != '\0' && *target != '\0' ? " " : "", target);
+    Buffer status = {0};
+    buffer_format(&status, "%s%s%s", action, *action != '\0' && *target != '\0' ? " " : "",
+                  target);
+    bool shown = strcmp(buffer_string(&status), buffer_string(&reply->status)) == 0;
+    if (state == TOOL_STARTED || shown) {
+        buffer_clear(&reply->status);
+    }
+    if (state == TOOL_STARTED) {
+        buffer_text(&reply->status, buffer_string(&status));
+    }
+    buffer_free(&status);
 }
 
 void reply_remark(Reply *reply, Json value)
@@ -346,7 +354,7 @@ void reply_remark(Reply *reply, Json value)
         const char *trimmed = text_trim(buffer_string(&clean), &length);
         if (length != 0) {
             char *remark = copy_bytes(trimmed, length);
-            set_status(reply, "", remark);
+            reply_status(reply, "", remark, TOOL_STARTED);
             free(remark);
         }
         buffer_free(&clean);
@@ -395,9 +403,8 @@ void reply_read(Reply *reply, const char *path, ToolState state)
 {
     Buffer name = {0};
     add_short_path(&name, reply->folder, path);
-    if (state == TOOL_STARTED) {
-        set_status(reply, T("正在讀取", "reading"), buffer_string(&name));
-    } else if (state == TOOL_DONE) {
+    reply_status(reply, T("正在讀取", "reading"), buffer_string(&name), state);
+    if (state == TOOL_DONE) {
         add_to(&reply->read, buffer_string(&name));
     }
     buffer_free(&name);
@@ -407,9 +414,8 @@ void reply_changed(Reply *reply, const char *path, ToolState state)
 {
     Buffer name = {0};
     add_short_path(&name, reply->folder, path);
-    if (state == TOOL_STARTED) {
-        set_status(reply, T("正在修改", "changing"), buffer_string(&name));
-    } else if (state == TOOL_DONE) {
+    reply_status(reply, T("正在修改", "changing"), buffer_string(&name), state);
+    if (state == TOOL_DONE) {
         add_to(&reply->changed, buffer_string(&name));
     }
     buffer_free(&name);
@@ -421,9 +427,8 @@ void reply_ran(Reply *reply, const char *command, ToolState state)
     Buffer line = {0};
     text_clean(&clean, command, strlen(command));
     text_fit(&line, buffer_string(&clean), MAX_COMMAND);
-    if (state == TOOL_STARTED) {
-        set_status(reply, T("正在執行", "running"), buffer_string(&line));
-    } else if (line.size != 0) {
+    reply_status(reply, T("正在執行", "running"), buffer_string(&line), state);
+    if (state != TOOL_STARTED && line.size != 0) {
         if (state == TOOL_FAILED) {
             buffer_text(&line, T("（沒有成功）", " (failed)"));
         }
@@ -482,10 +487,10 @@ void reply_tool(Reply *reply, Json name, Json input, ToolState state)
         i++;
     }
     if (tool == NULL || i == count) {
-        if (tool != NULL && state == TOOL_STARTED) {
+        if (tool != NULL) {
             Buffer clean = {0};
             text_clean(&clean, tool, strlen(tool));
-            set_status(reply, T("正在使用工具", "using"), buffer_string(&clean));
+            reply_status(reply, T("正在使用工具", "using"), buffer_string(&clean), state);
             buffer_free(&clean);
         }
         free(tool);
@@ -498,15 +503,15 @@ void reply_tool(Reply *reply, Json name, Json input, ToolState state)
         reply_ran(reply, target, state);
     } else if (tools[i].act == ACT_READ) {
         reply_read(reply, target, state);
-    } else if (state == TOOL_STARTED) {
+    } else {
         Buffer shown = {0};
         if (tools[i].act == ACT_LIST) {
             add_short_path(&shown, reply->folder, target);
         } else {
             text_clean(&shown, target, strlen(target));
         }
-        set_status(reply, tools[i].act == ACT_LIST ? T("正在讀取", "reading")
-                   : T("正在搜尋", "searching for"), buffer_string(&shown));
+        reply_status(reply, tools[i].act == ACT_LIST ? T("正在讀取", "reading")
+                     : T("正在搜尋", "searching for"), buffer_string(&shown), state);
         buffer_free(&shown);
     }
     free(target);

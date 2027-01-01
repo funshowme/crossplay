@@ -50,28 +50,6 @@ void setup_agree(const char *folder, const Team *team)
     }
 }
 
-/* Whether the human can make a character now. */
-static bool can_create(bool chat)
-{
-    if (!chat) {
-        terminal_print(TO_ERROR, T("這個資料夾還沒有角色。請先執行 crossplay 創一個。\n",
-                                   "This folder has no characters yet. Please run crossplay to make "
-                                   "one.\n"));
-        return false;
-    }
-    for (size_t i = 0; i < AI_COUNT; i++) {
-        if (ai_installed(&ais[i])) {
-            return true;
-        }
-    }
-    terminal_print(TO_ERROR, T("這台電腦找不到可以用的 AI。請先安裝並登入至少一家的命令列工具，\n"
-                   "例如 Claude Code 或 Codex。全部的名單和安裝方式在 README。\n",
-                   "There is no AI on this computer. Please install the command-line tool of at\n"
-                   "least one, for example Claude Code or Codex, and sign in. The README lists\n"
-                   "all of them and explains how.\n"));
-    return false;
-}
-
 static char *data_path(const char *folder, const char *name)
 {
     Buffer path = {0};
@@ -101,8 +79,12 @@ Setup setup_project(const char *folder, bool chat, Team *team)
                            "Please run crossplay once, look at the team and decide whether to "
                            "use it.\n"));
         }
-    } else if (can_create(chat)) {
+    } else if (chat) {
         setup = SETUP_EMPTY;
+    } else {
+        terminal_print(TO_ERROR, T("這個資料夾還沒有角色。請先執行 crossplay 創一個。\n",
+                                   "This folder has no characters yet. Please run crossplay to make "
+                                   "one.\n"));
     }
     buffer_free(&text);
     buffer_free(&problem);

@@ -1455,6 +1455,34 @@ static void test_join(void)
 }
 
 /* Any program that reads text and prints an answer can join, for example a local model. */
+/* A program that speaks ACP may stay in its mode for reading, so it starts a new conversation
+   after other rights. The others just go on. */
+static void test_new_rights(const char *mock)
+{
+    Buffer roster = {0};
+    buffer_format(&roster, "me = Sam\n[小波]\nai = acp\ncommand = \"%s\" --acp\n"
+                  "[小克]\nai = claude\n", mock);
+    begin("new-rights", roster.data);
+    write_text("mock/acp-1.txt", "!resume\n收到。\n");
+    say("@大家 嗨");
+    CHECK(room.memory[0][0].session != NULL && room.memory[1][0].session != NULL);
+    Buffer problem = {0};
+    for (size_t i = 0; i < 2; i++) {
+        Member next = *room_member(&room, i);
+        next.role = "測試員";
+        CHECK(room_edit(&room, i, &next, &problem) == CHANGE_NOW);
+        CHECK(room.memory[i][0].session != NULL);
+        next = *room_member(&room, i);
+        next.can = CAN_RUN;
+        CHECK(room_edit(&room, i, &next, &problem) == CHANGE_NOW);
+    }
+    CHECK(room.memory[0][0].session == NULL && room.memory[0][0].seen == 0);
+    CHECK(room.memory[1][0].session != NULL);
+    end();
+    buffer_free(&roster);
+    buffer_free(&problem);
+}
+
 static void test_custom(const char *mock)
 {
     Buffer roster = {0};
@@ -1649,6 +1677,7 @@ int main(int argc, char **argv)
     test_unsaved_prompt(argv[1]);
     test_archive();
     test_join();
+    test_new_rights(argv[1]);
     test_custom(argv[1]);
     test_own_program(argv[1]);
     test_prompt_history();

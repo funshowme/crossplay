@@ -1103,8 +1103,13 @@ static void test_refused_tools(void)
     Acp acp;
     Reply reply;
     start_at_prompt(&acp, &reply, CAN_READ, "/project");
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+         "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"a\","
+         "\"kind\":\"execute\",\"status\":\"pending\",\"rawInput\":{\"command\":\"rm a.c\"}}}}");
+    CHECK_TEXT(buffer_string(&reply.status), "正在執行 rm a.c");
     CHECK(!allows(&acp, &reply, "\"toolCallId\":\"a\",\"kind\":\"execute\","
                   "\"rawInput\":{\"command\":\"rm a.c\"}"));
+    CHECK_TEXT(buffer_string(&reply.status), "");
     tool_ends(&acp, &reply, "a", "failed");
     CHECK(reply.ran.count == 0);
     CHECK(!allows(&acp, &reply, "\"toolCallId\":\"b\",\"kind\":\"edit\","
@@ -1120,7 +1125,9 @@ static void test_refused_tools(void)
     feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
          "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"d\","
          "\"kind\":\"execute\",\"status\":\"pending\",\"rawInput\":{\"command\":\"false\"}}}}");
+    CHECK_TEXT(buffer_string(&reply.status), "正在執行 false");
     tool_ends(&acp, &reply, "d", "failed");
+    CHECK_TEXT(buffer_string(&reply.status), "");
     CHECK(reply.ran.count == 2 && strcmp(reply.ran.items[1], "false（沒有成功）") == 0);
     acp_free(&acp);
     reply_free(&reply);

@@ -4,6 +4,7 @@
 #include "lineup.h"
 #include "text.h"
 
+#include <limits.h>
 #include <string.h>
 
 enum {
@@ -122,13 +123,9 @@ AllowChoice allow_click(Allow *allow, const Room *room, int what)
     return ALLOW_NOTHING;
 }
 
-/* Names everybody whose AI or backup may run commands unchecked, or else do more than it may.
-   Returns how many rows that took. */
-static int draw_risks(const Allow *allow, Screen *screen, int x, int y, int width,
-                      const Room *room, bool commands)
+/* Names everybody whose AI or backup may run commands unchecked, or else do more than it may. */
+static void add_risks(Buffer *out, const Allow *allow, const Room *room, bool commands)
 {
-    Buffer text = {0};
-    int rows = 0;
     for (size_t i = 0; i < allow->count; i++) {
         const Member *member = room_member(room, i);
         if (member == NULL) {
@@ -136,33 +133,31 @@ static int draw_risks(const Allow *allow, Screen *screen, int x, int y, int widt
         }
         Member next = *member;
         next.can = allow->can[i];
-        if (has_rights(room, i) && (next.can == CAN_RUN) == commands && lineup_risk(&next) != NULL) {
-            buffer_format(&text, "%s%s", text.size == 0 ? T("提醒：", "Careful: ") : T("、", ", "),
+        if ((next.can == CAN_RUN) == commands && lineup_risk(&next) != NULL) {
+            buffer_format(out, "%s%s", out->size == 0 ? T("提醒：", "Careful: ") : T("、", ", "),
                           member->name);
         }
     }
-    if (text.size != 0) {
-        buffer_text(&text, commands
-                    ? T("用的 AI 或代打，執行指令前可能不會檢查，會直接改掉或刪掉檔案。",
-                        " – the AI or the backup may not check commands, so it could change or "
-                        "delete files right away.")
-                    : T("用的 AI 或代打不一定會照這個權限做，這一家沒辦法保證。",
-                        " – the AI or the backup may do more than this. Nobody can guarantee "
-                        "it."));
-        rows = draw_words(screen, x, y, width, text.data, COLOR_WARN);
+    if (out->size != 0) {
+        buffer_text(out, commands
+                    ? T("執行指令前可能不會檢查，會直接改掉或刪掉檔案。",
+                        " may not check commands, and could change or delete files right away.")
+                    : T("不一定會照這個權限做，這一家沒辦法保證。",
+                        " may do more than this. Nobody can guarantee it."));
     }
-    buffer_free(&text);
-    return rows;
 }
 
-/* Writes what the human has to know, and returns how many rows that took. */
-static int draw_note(const Allow *allow, Screen *screen, int x, int y, int width, const Room *room)
+/* Writes what the human has to know, and returns how many rows that took. When that would be
+   more than "most", the warnings come first. */
+static int draw_note(const Allow *allow, Screen *screen, int x, int y, int width, const Room *room,
+                     int most)
 {
-    int top = y;
     if (allow->problem.size != 0) {
         return draw_words(screen, x, y, width, allow->problem.data, COLOR_BAD);
     }
     Buffer text = {0};
+    Buffer commands = {0};
+    Buffer others = {0};
     if (allow->line >= 1 && allow->line <= allow->count && has_rights(room, allow->line - 1)) {
         Member member = *room_member(room, allow->line - 1);
         member.can = allow->can[allow->line - 1];
@@ -171,12 +166,23 @@ static int draw_note(const Allow *allow, Screen *screen, int x, int y, int width
     buffer_text(&text, T("從下一次回答開始照新的權限，之後打開這個資料夾也一樣。",
                          "This counts from the next answer on, also when you open this folder "
                          "again."));
-    y += draw_words(screen, x, y, width, text.data, COLOR_WARN);
-
-    y += draw_risks(allow, screen, x, y, width, room, true);
-    y += draw_risks(allow, screen, x, y, width, room, false);
+    add_risks(&commands, allow, room, true);
+    add_risks(&others, allow, room, false);
+    Paragraph note[] = {
+        {text.data, COLOR_WARN}, {buffer_string(&commands), COLOR_WARN},
+        {buffer_string(&others), COLOR_WARN}
+    };
+    if (draw_paragraphs(NULL, 0, 0, width, INT_MAX, note, 3) > most) {
+        Paragraph last = note[0];
+        note[0] = note[1];
+        note[1] = note[2];
+        note[2] = last;
+    }
+    int rows = draw_paragraphs(screen, x, y, width, most, note, 3);
     buffer_free(&text);
-    return y - top;
+    buffer_free(&commands);
+    buffer_free(&others);
+    return rows;
 }
 
 static void draw_line(const Allow *allow, Screen *screen, Area area, const Room *room, size_t line,
@@ -241,17 +247,20 @@ void allow_draw(const Allow *allow, Screen *screen, const Room *room)
     int most = width / 3 < MOST_NAME ? width / 3 : MOST_NAME;
     names = names < most ? names : most;
 
-    int note = draw_note(allow, NULL, 0, 0, inside, room);
+    int note = draw_note(allow, NULL, 0, 0, inside, room, INT_MAX);
     int notes = note < 2 ? 2 : note;
     int gap = 1;
     if (count + notes + 9 > screen->height) {
         gap = 0;
         notes = note;
     }
-    /* In a very low window the end of the notes is missing, and never all of the lines. */
+    /* In a very low window some of the notes are missing, and never all of the lines. */
     int least = count < LEAST_LINES ? count : LEAST_LINES;
     int notes_most = screen->height - least - 4 - 5 * gap;
-    notes = notes < notes_most ? notes : notes_most;
+    if (notes > notes_most) {
+        notes = draw_note(allow, NULL, 0, 0, inside, room, notes_most);
+        notes = notes < notes_most ? notes : notes_most;
+    }
     int room_left = screen->height - notes - 4 - 5 * gap;
     int shown = count < room_left ? count : room_left;
     int height = shown + notes + 4 + 5 * gap;
@@ -269,7 +278,7 @@ void allow_draw(const Allow *allow, Screen *screen, const Room *room)
     }
     y = box.y + height - 3 - notes - 2 * gap;
     Area before = screen_clip(screen, (Area){box.x + 3, y, inside, notes});
-    draw_note(allow, screen, box.x + 3, y, inside, room);
+    draw_note(allow, screen, box.x + 3, y, inside, room, notes);
     screen_clip(screen, before);
     y += notes + gap;
     bool on_buttons = allow->line == allow->count + 1;

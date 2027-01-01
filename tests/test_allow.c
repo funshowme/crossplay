@@ -150,6 +150,10 @@ static void test_warning(void)
 {
     begin(100, 30);
     CHECK(visible("提醒") && visible("小吉"));
+    int warning = 0;
+    int words = 0;
+    CHECK(fake_find(&window, "提醒", NULL, &warning)
+          && fake_find(&window, "從下一次回答", NULL, &words) && words < warning);
     for (int i = 0; i < 3; i++) {
         CHECK(press(KEY_DOWN) == ALLOW_NOTHING);
     }
@@ -228,6 +232,11 @@ static void test_custom_only(void)
         }
         CHECK(press(KEY_DOWN) == ALLOW_NOTHING);
     }
+    CHECK(!visible("提醒"));
+    /* But the backup of such a program may be an AI that can do more than chat. */
+    room.team.members[1].backup = ai_find("gemini");
+    look();
+    CHECK(visible("提醒：阿德不一定會照這個權限做，這一家沒辦法保證。"));
     end();
 }
 
@@ -293,6 +302,18 @@ static void test_eight(void)
         look();
         check_eight();
         CHECK(visible(T("提醒", "Careful")));
+        end();
+
+        /* Both warnings fit, also with the names of two characters. */
+        begin(40, 12);
+        room.team.members[2].name = lang_english ? "Gigi" : "小吉";
+        room.team.members[3] = (Member){.name = lang_english ? "Ama" : "阿碼",
+                                        .ai = ai_find("gemini"), .can = CAN_READ};
+        allow_open(&allow, &room);
+        look();
+        CHECK(visible(T("提醒：小吉執行指令前", "Careful: Gigi may not check")));
+        CHECK(visible(T("這一家沒辦法保證。", "Nobody can guarantee it.")));
+        CHECK(!visible(T("從下一次", "This counts")));      /* there is no room for all of it */
         end();
     }
     lang_english = false;

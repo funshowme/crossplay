@@ -32,10 +32,16 @@ void menu_free(Menu *menu)
 
 bool menu_is_command(const char *text)
 {
-    /* These two can have a name behind them. */
-    return *text == '/' && (text[1 + strspn(text + 1, "abcdefghijklmnopqrstuvwxyz")] == '\0'
-                            || menu_rest(text, "/add") != NULL
-                            || menu_rest(text, "/edit") != NULL);
+    if (*text == '/' && text[1 + strspn(text + 1, "abcdefghijklmnopqrstuvwxyz")] == '\0') {
+        return true;
+    }
+    /* A name can follow, and other words do not make it a message for an AI. */
+    for (size_t i = 0; i < COMMAND_COUNT; i++) {
+        if (menu_rest(text, commands[i].name) != NULL) {
+            return true;
+        }
+    }
+    return false;
 }
 
 const char *menu_rest(const char *text, const char *command)
@@ -85,6 +91,7 @@ static void find_items(Menu *menu, const Room *room, const char *text, size_t ca
     /* A command is the whole message, and nothing comes after the caret. */
     if (*text == '/' && text[caret] == '\0') {
         const char *name = menu_rest(text, "/edit");
+        name = name == NULL ? menu_rest(text, "/permission") : name;
         menu->from = 0;
         if (name != NULL) {
             menu->from = (size_t)(name - text);

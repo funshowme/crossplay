@@ -280,6 +280,29 @@ static void test_popup(void)
     end();
 }
 
+/* Only whole paragraphs, but always the first one. */
+static void test_paragraphs(void)
+{
+    static const Paragraph texts[] = {
+        {"", COLOR_TEXT}, {"one two", COLOR_TEXT}, {"three four five", COLOR_DIM}, {"six", COLOR_BAD}
+    };
+    CHECK(draw_paragraphs(NULL, 0, 0, 7, 99, texts, 4) == 5);
+    begin(20, 5);
+    CHECK(draw_paragraphs(&screen, 1, 0, 7, 3, texts, 4) == 2);
+    look();
+    check_row(0, " one two");
+    check_row(1, " six");
+    check_row(2, "");
+    end();
+    begin(20, 5);
+    CHECK(draw_paragraphs(&screen, 0, 1, 7, 1, texts + 2, 2) == 3);
+    look();
+    check_row(1, "three");
+    check_row(3, "five");
+    CHECK(!visible("six"));
+    end();
+}
+
 int main(void)
 {
     lang_english = false;
@@ -290,5 +313,6 @@ int main(void)
     test_keys();
     test_button();
     test_popup();
+    test_paragraphs();
     return check_failures != 0;
 }

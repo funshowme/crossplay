@@ -118,6 +118,8 @@ void reply_text(Reply *reply, Json text);
 void reply_add_text(Reply *reply, Json text);
 /* A remark before the real answer. It is only shown as the current status. */
 void reply_remark(Reply *reply, Json text);
+/* Shows what the AI is doing. When that has ended, it is thinking again. */
+void reply_status(Reply *reply, const char *action, const char *target, ToolState state);
 void reply_tool(Reply *reply, Json name, Json input, ToolState state);
 void reply_read(Reply *reply, const char *path, ToolState state);
 void reply_changed(Reply *reply, const char *path, ToolState state);
