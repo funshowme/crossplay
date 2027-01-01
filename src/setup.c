@@ -99,6 +99,16 @@ static char *data_path(const char *folder, const char *name)
     return path.data;
 }
 
+bool setup_has_roster(const char *folder)
+{
+    char *roster = data_path(folder, "/team.ini");
+    Buffer text = {0};
+    bool exists = file_is_link(roster) || file_read(roster, &text) != FILE_MISSING;
+    buffer_free(&text);
+    free(roster);
+    return exists;
+}
+
 Setup setup_project(const char *folder, bool ask, Team *team)
 {
     char *roster = data_path(folder, "/team.ini");
@@ -151,7 +161,7 @@ static void allow(const char *folder, const Team *team, const Member *member)
 static void remember_name(const char *me)
 {
     char *known = known_name();
-    if (known == NULL) {
+    if (known == NULL || strcmp(known, me) != 0) {
         home_save_name(me);
     }
     free(known);

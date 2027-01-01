@@ -10,9 +10,9 @@ static const char *const can_choices[] = {
 };
 enum { CAN_COUNT = sizeof(can_choices) / sizeof(*can_choices) };
 
-bool create_start(Create *create, Team *team)
+bool create_start(Create *create, Team *team, bool can_change_me)
 {
-    *create = (Create){.team = team};
+    *create = (Create){.team = team, .can_change_me = can_change_me && team->count == 0};
     create->first = team->me == NULL ? ASK_ME : ASK_NAME;
     create->question = create->first;
     for (size_t i = 0; i < AI_COUNT; i++) {
@@ -33,6 +33,16 @@ void create_free(Create *create)
     *create = (Create){0};
 }
 
+bool create_back(Create *create)
+{
+    if (!create->can_change_me || create->question != ASK_NAME) {
+        return false;
+    }
+    create->first = ASK_ME;
+    create->question = ASK_ME;
+    return true;
+}
+
 static void add_choice(Buffer *out, size_t number, const char *text)
 {
     buffer_format(out, "  %u  %s\n", (unsigned)number, text);
@@ -44,11 +54,20 @@ void create_ask(Buffer *title, Buffer *details, const Create *create)
     Buffer text = {0};
     switch (create->question) {
     case ASK_ME:
-        buffer_text(&text, "大家要怎麼稱呼你？");
-        buffer_text(details, "角色會這樣叫你。名字會記下來，以後不會再問。\n");
+        buffer_text(&text, "先認識你：你叫什麼名字？");
+        buffer_text(details, "這是問你自己，不是 AI 角色。角色會這樣叫你，之後不會再問。"
+                    "下一題才是創 AI 角色。\n");
         break;
     case ASK_NAME:
-        buffer_text(&text, "角色叫什麼名字？");
+        if (create->team->count == 0) {
+            buffer_text(&text, "接著創第一個 AI 角色，這個角色叫什麼名字？");
+            if (create->team->me != NULL) {
+                buffer_format(details, "你是 %s。%s\n", create->team->me,
+                              create->can_change_me ? "按 Esc 可以改自己的名字。" : "");
+            }
+        } else {
+            buffer_text(&text, "角色叫什麼名字？");
+        }
         buffer_text(details, "聊天時用 @名字 找這個角色，所以名字裡不能有空格。\n");
         break;
     case ASK_AI:
@@ -146,6 +165,12 @@ static const Ai *choose_backup(const Create *create)
     return last;
 }
 
+static bool same_as_me(const Team *team, const char *name)
+{
+    return team->me != NULL && strlen(team->me) == strlen(name)
+        && text_same(team->me, name, strlen(name));
+}
+
 bool create_answer(Create *create, const char *text, Buffer *problem)
 {
     Member *member = &create->member;
@@ -156,18 +181,36 @@ bool create_answer(Create *create, const char *text, Buffer *problem)
     bool skipped = *answer == '\0';
     bool good = true;
     switch (create->question) {
-    case ASK_ME:
-    case ASK_NAME: {
+    case ASK_ME: {
         const char *wrong = team_name_problem(answer);
-        if (wrong == NULL && team_has(create->team, answer)) {
+        if (wrong == NULL && !same_as_me(create->team, answer)
+            && team_has(create->team, answer)) {
             wrong = "這個名字已經有人用了，請換一個";
         }
         good = wrong == NULL;
         if (!good) {
             buffer_format(problem, "%s。", wrong);
-        } else if (create->question == ASK_ME) {
-            create->team->me = copy_text(answer);
         } else {
+            free(create->team->me);
+            create->team->me = copy_text(answer);
+        }
+        break;
+    }
+    case ASK_NAME: {
+        const char *wrong = team_name_problem(answer);
+        if (wrong == NULL && same_as_me(create->team, answer)) {
+            wrong = create->can_change_me
+                ? "這是你自己的名字，AI 角色要取別的名字。想改自己的名字，請按 Esc"
+                : "這是你自己的名字，AI 角色要取別的名字。"
+                  "想改自己的名字，請改 .crossplay/team.ini 的 me，再重新執行 crossplay";
+        } else if (wrong == NULL && team_has(create->team, answer)) {
+            wrong = "這個名字已經有人用了，請換一個";
+        }
+        good = wrong == NULL;
+        if (!good) {
+            buffer_format(problem, "%s。", wrong);
+        } else {
+            free(member->name);
             member->name = copy_text(answer);
         }
         break;
@@ -206,7 +249,7 @@ void create_line(Buffer *out, const Create *create, Question question)
     const Member *member = &create->member;
     switch (question) {
     case ASK_ME:
-        buffer_format(out, "  稱呼  %s\n", create->team->me);
+        buffer_format(out, "  你是  %s\n", create->team->me);
         break;
     case ASK_NAME:
         buffer_format(out, "  名字  %s\n", member->name);

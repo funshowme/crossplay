@@ -60,11 +60,12 @@ bool terminal_colors(int stream)
 }
 
 static int columns = 100;
+static int screen_rows = 30;
 
 void terminal_size(int *width, int *height)
 {
     *width = columns;
-    *height = 30;
+    *height = screen_rows;
 }
 
 /* Only the test that changes the roster during confirmation answers yes. */
@@ -224,9 +225,9 @@ static void test_first_time(void)
     write_text("mock/codex.txt", "嗨 Sam，我是小艾");
     write_text("mock/agy.txt", "我是小吉");
     static const Step steps[] = {
-        {"大家要怎麼稱呼你？", ENTER, NULL},
+        {"第 1 步：認識你 · Ctrl+C 離開，不會存", ENTER, NULL},
         {"※ 名字不能是空的。", "Sam" ENTER, NULL},
-        {"角色叫什麼名字？", "小 艾" ENTER, NULL},
+        {"接著創第一個 AI 角色，這個角色叫什麼名字？", "小 艾" ENTER, NULL},
         {"※ 名字裡不能有空格", CTRL_U "小艾" ENTER, NULL},
         {"由哪一家 AI 扮演小艾？", "4" ENTER, NULL},
         {"※ 沒有「4」這個選項。請輸入 1 到 3", "2" ENTER, NULL},
@@ -235,7 +236,9 @@ static void test_first_time(void)
         {"小艾能做什麼？", "2" ENTER, NULL},
         {"傳給 小艾 · /add 加角色", "你好" ENTER, NULL},
         {"  嗨 Sam，我是小艾", "/add" ENTER, NULL},
-        {"角色叫什麼名字？", "小艾" ENTER, NULL},
+        {"角色叫什麼名字？", "sam" ENTER, NULL},
+        {"※ 這是你自己的名字，AI 角色要取別的名字。"
+         "想改自己的名字，請改 .crossplay/team.ini 的 me", CTRL_U "小艾" ENTER, NULL},
         {"※ 這個名字已經有人用了", CTRL_U "小吉" ENTER, NULL},
         {"同一家 AI 可以扮演好幾個角色。", "3" ENTER, NULL},
         {"小吉的職務是什麼？", ENTER, NULL},
@@ -246,6 +249,8 @@ static void test_first_time(void)
         {NULL, NULL, NULL}
     };
     CHECK(play(steps) == 0);
+    CHECK(shown("先認識你：你叫什麼名字？") && shown("這是問你自己，不是 AI 角色"));
+    CHECK(shown("  你是  Sam") && shown("你是 Sam。按 Esc 可以改自己的名字。"));
     CHECK(shown("  3  Antigravity") && !shown("OpenCode") && !shown("Grok"));
     CHECK(shown("現在只有一個角色。輸入 /add 可以再加"));
     CHECK(shown("跟小艾打聲招呼") && !shown("要使用這份名單嗎"));
@@ -280,7 +285,7 @@ static void test_first_time(void)
     process_setenv("USERPROFILE", home);
     free(home);
     static const Step second[] = {
-        {"第 1 題，共 5 題 · Ctrl+C 離開，不會存", "小艾" ENTER, NULL},
+        {"第 1 題，共 5 題 · Esc 改自己名字 · Ctrl+C 離開，不會存", "小艾" ENTER, NULL},
         {"由哪一家 AI 扮演小艾？", "1" ENTER, NULL},
         {"小艾的職務", ENTER, NULL},
         {"小艾的個性", ENTER, NULL},
@@ -289,8 +294,114 @@ static void test_first_time(void)
         {NULL, NULL, NULL}
     };
     CHECK(play(second) == 0);
-    CHECK(!shown("大家要怎麼稱呼你？"));
+    CHECK(!shown("先認識你：你叫什麼名字？"));
+    CHECK(shown("你是 Sam。按 Esc 可以改自己的名字。"));
     CHECK(contains(".crossplay/team.ini", "me = Sam\n"));
+}
+
+/* Going back from ASK_NAME to ASK_ME works for fresh and remembered names, and updates rc. */
+static void test_change_me(void)
+{
+    begin("change-me", "claude");
+    static const Step fresh[] = {
+        {"先認識你：你叫什麼名字？", "小克" ENTER, NULL},
+        {"接著創第一個 AI 角色，這個角色叫什麼名字？", "小克" ENTER, NULL},
+        {"※ 這是你自己的名字，AI 角色要取別的名字。想改自己的名字，請按 Esc。", ESCAPE, NULL},
+        {"› 小克", CTRL_U "Sean" ENTER, NULL},
+        {"你是 Sean。按 Esc 可以改自己的名字。", "小克" ENTER, NULL},
+        {"由哪一家 AI 扮演小克？", ESCAPE, NULL},
+        {"按 Ctrl+C 可以離開", "1" ENTER, NULL},
+        {"小克的職務", ENTER, NULL},
+        {"小克的個性", ENTER, NULL},
+        {"小克能做什麼？", ENTER, NULL},
+        {"傳給 小克", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(fresh) == 0);
+    CHECK(contains(".crossplay/team.ini", "me = Sean\n"));
+    CHECK(contains(".crossplay/team.ini", "\n[小克]\n"));
+    CHECK(contains("home/.crossplayrc", "{\"me\":\"Sean\"}"));
+
+    /* A remembered name can be changed via Esc, and canceling does not update .crossplayrc. */
+    char *home = path_of("home");
+    begin("change-me-cancel", "claude");
+    process_setenv("HOME", home);
+    process_setenv("USERPROFILE", home);
+    static const Step canceled[] = {
+        {"你是 Sean。按 Esc 可以改自己的名字。", ESCAPE, NULL},
+        {"› Sean", CTRL_U "Temp" ENTER, NULL},
+        {"你是 Temp。按 Esc 可以改自己的名字。", CTRL_C, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(canceled) == EXIT_STOPPED);
+    CHECK(!exists(".crossplay"));
+    Buffer rc = {0};
+    Buffer rc_path = {0};
+    buffer_format(&rc_path, "%s/.crossplayrc", home);
+    CHECK(file_read(rc_path.data, &rc) == FILE_OK);
+    CHECK(strstr(buffer_string(&rc), "Temp") == NULL);
+    buffer_free(&rc);
+
+    /* Finishing with the changed name updates .crossplayrc for later projects. */
+    begin("change-me-second", "claude");
+    process_setenv("HOME", home);
+    process_setenv("USERPROFILE", home);
+    static const Step updated[] = {
+        {"你是 Sean。按 Esc 可以改自己的名字。", ESCAPE, NULL},
+        {"› Sean", CTRL_U "Alex" ENTER, NULL},
+        {"你是 Alex。按 Esc 可以改自己的名字。", "小艾" ENTER, NULL},
+        {"由哪一家 AI 扮演小艾？", "1" ENTER, NULL},
+        {"小艾的職務", ENTER, NULL},
+        {"小艾的個性", ENTER, NULL},
+        {"小艾能做什麼？", ENTER, NULL},
+        {"傳給 小艾", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(updated) == 0);
+    CHECK(contains(".crossplay/team.ini", "me = Alex\n"));
+    CHECK(file_read(rc_path.data, &rc) == FILE_OK);
+    CHECK(strstr(buffer_string(&rc), "{\"me\":\"Alex\"}") != NULL);
+    buffer_free(&rc);
+    buffer_free(&rc_path);
+
+    /* A third project picks up the updated name from .crossplayrc. */
+    begin("change-me-third", "claude");
+    process_setenv("HOME", home);
+    process_setenv("USERPROFILE", home);
+    free(home);
+    static const Step third[] = {
+        {"你是 Alex。按 Esc 可以改自己的名字。", CTRL_C, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(third) == EXIT_STOPPED);
+}
+
+/* Even in a very short and narrow terminal, the question title stays visible. */
+static void test_small_create_window(void)
+{
+    begin("small-window", "claude");
+    columns = 24;
+    screen_rows = 7;
+    static const Step steps[] = {
+        {"先認識你", "Sam" ENTER, NULL},
+        {"接著創第一個", "Sam" ENTER, NULL},
+        {"※ 這是你自己的名字", CTRL_C, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(steps) == EXIT_STOPPED);
+    const char *error = strstr(buffer_string(&output), "※ 這是你自己的名字");
+    CHECK(error != NULL && strstr(error, "接著創第一個") != NULL
+          && strstr(error, "名字？") != NULL);
+
+    columns = 30;
+    screen_rows = 6;
+    static const Step tiny[] = {
+        {"先認識你：你叫什麼名字？", CTRL_C, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(tiny) == EXIT_STOPPED);
+    columns = 100;
+    screen_rows = 30;
 }
 
 /* Whoever stops in the middle finds everything as it was before. */
@@ -298,8 +409,8 @@ static void test_cancel(void)
 {
     begin("cancel", "claude opencode");
     static const Step leave[] = {
-        {"大家要怎麼稱呼你？", "Sam" ENTER, NULL},
-        {"角色叫什麼名字？", "小艾" ENTER, NULL},
+        {"先認識你：你叫什麼名字？", "Sam" ENTER, NULL},
+        {"接著創第一個 AI 角色", "小艾" ENTER, NULL},
         {"由哪一家 AI", "1" ENTER, NULL},
         {"小艾的職務", "打到一半", NULL},
         {"打到一半", ESCAPE, NULL},
@@ -312,8 +423,8 @@ static void test_cancel(void)
 
     /* OpenCode does not check what it runs, and the human should know that. */
     static const Step warn[] = {
-        {"大家要怎麼稱呼你？", "Sam" ENTER, NULL},
-        {"角色叫什麼名字？", "小艾" ENTER, NULL},
+        {"先認識你：你叫什麼名字？", "Sam" ENTER, NULL},
+        {"接著創第一個 AI 角色", "小艾" ENTER, NULL},
         {"由哪一家 AI", "2" ENTER, NULL},
         {"小艾的職務", ENTER, NULL},
         {"小艾的個性", ENTER, NULL},
@@ -378,7 +489,10 @@ static void test_changed_roster(void)
     CHECK(command("say", "嗨") == EXIT_USAGE);
     CHECK(shown("這個資料夾還沒有角色。請先執行 crossplay 創一個。"));
     static const Step steps[] = {
-        {"第 1 題，共 5 題", "小艾" ENTER, NULL},
+        {"第 1 題，共 5 題 · Ctrl+C 離開，不會存", "sam" ENTER, NULL},
+        {"※ 這是你自己的名字，AI 角色要取別的名字。"
+         "想改自己的名字，請改 .crossplay/team.ini 的 me", ESCAPE, NULL},
+        {"按 Ctrl+C 可以離開", CTRL_U "小艾" ENTER, NULL},
         {"由哪一家 AI", "1" ENTER, NULL},
         {"小艾的職務", ENTER, NULL},
         {"小艾的個性", ENTER, NULL},
@@ -394,7 +508,8 @@ static void test_changed_roster(void)
         {NULL, NULL, NULL}
     };
     CHECK(play(steps) == 0);
-    CHECK(!shown("大家要怎麼稱呼你？"));
+    CHECK(!shown("先認識你：你叫什麼名字？"));
+    CHECK(shown("你是 Sam。") && !shown("按 Esc 可以改自己的名字"));
     CHECK(contains(".crossplay/team.ini", "can = run\n\n[小吉]\nai = claude\n"));
     /* The human only agreed to the rights that this character had in the chat room. */
     CHECK(play(&(Step){NULL, NULL, NULL}) == EXIT_USAGE);
@@ -403,8 +518,8 @@ static void test_changed_roster(void)
     /* The same for somebody who came in while the human made the first character. */
     begin("stranger", "claude");
     static const Step first[] = {
-        {"大家要怎麼稱呼你？", "Sam" ENTER, NULL},
-        {"角色叫什麼名字？", "小艾" ENTER, NULL},
+        {"先認識你：你叫什麼名字？", "Sam" ENTER, NULL},
+        {"接著創第一個 AI 角色", "小艾" ENTER, NULL},
         {"由哪一家 AI", "1" ENTER, NULL},
         {"小艾的職務", ENTER, NULL},
         {"小艾的個性", ENTER, NULL},
@@ -431,8 +546,8 @@ static void test_busy(void)
     begin("busy", "claude");
     write_text("mock/claude-1.txt", "!wait go-1\n我說完了");
     static const Step steps[] = {
-        {"大家要怎麼稱呼你？", "Sam" ENTER, NULL},
-        {"角色叫什麼名字？", "小艾" ENTER, NULL},
+        {"先認識你：你叫什麼名字？", "Sam" ENTER, NULL},
+        {"接著創第一個 AI 角色", "小艾" ENTER, NULL},
         {"由哪一家 AI", "1" ENTER, NULL},
         {"小艾的職務", ENTER, NULL},
         {"小艾的個性", ENTER, NULL},
@@ -511,7 +626,7 @@ static void test_nobody(void)
 
     begin("no-ai", "");
     CHECK(play(&(Step){NULL, NULL, NULL}) == EXIT_USAGE);
-    CHECK(shown("這台電腦找不到可以用的 AI。") && !shown("稱呼"));
+    CHECK(shown("這台電腦找不到可以用的 AI。") && !shown("先認識你"));
     CHECK(!exists(".crossplay"));
 }
 
@@ -619,7 +734,7 @@ static void test_linked_roster(void)
     file_remove(path);
     CHECK(symlink("../mine.txt", path) == 0);
     static const Step steps[] = {
-        {"角色叫什麼名字？", "甲" ENTER, NULL},
+        {"接著創第一個 AI 角色", "甲" ENTER, NULL},
         {"哪一家 AI", "1" ENTER, NULL},
         {"職務是什麼？", ENTER, NULL},
         {"個性和說話方式是什麼？", ENTER, NULL},
@@ -649,6 +764,8 @@ int main(int argc, char **argv)
     folder_create(path.data);
     work = path.data;
     test_first_time();
+    test_change_me();
+    test_small_create_window();
     test_cancel();
     test_confirmation();
     test_changed_roster();

@@ -19,15 +19,19 @@ typedef enum {
 typedef struct {
     Question first;
     Question question;          /* the one that waits for an answer */
+    bool can_change_me;         /* whether ASK_NAME can go back to ASK_ME */
     Team *team;                 /* the team that the character is for */
     const Ai *ais[AI_COUNT];    /* the ones on this computer */
     size_t count;
     Member member;
 } Create;
 
-/* Begins with the first question. Returns false when no AI is installed. */
-bool create_start(Create *create, Team *team);
+/* Begins with the first question. "can_change_me" is true when no team.ini exists yet.
+   Returns false when no AI is installed. */
+bool create_start(Create *create, Team *team, bool can_change_me);
 void create_free(Create *create);
+/* Goes back from ASK_NAME to ASK_ME when allowed. Returns false otherwise. */
+bool create_back(Create *create);
 
 /* Adds the current question, and separately the choices and what happens without an answer. */
 void create_ask(Buffer *title, Buffer *details, const Create *create);

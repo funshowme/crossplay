@@ -174,6 +174,10 @@ static const char *add_member(Team *team, const char *name)
     if (wrong != NULL) {
         return wrong;
     }
+    if (team->me != NULL && same_word(team->me, name)) {
+        return T("這是你自己的名字（上面的 me），角色要取別的名字",
+                 "This is your own name (me, further up). A character needs another one");
+    }
     if (team_has(team, name)) {
         return T("這個名字已經有人用了", "Somebody already has this name");
     }

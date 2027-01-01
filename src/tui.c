@@ -77,7 +77,7 @@ typedef struct {
 
 static View view_of(const Tui *tui)
 {
-    return (View){.width = tui->width - 1, .color = tui->color};
+    return (View){.width = tui->width > 1 ? tui->width - 1 : 1, .color = tui->color};
 }
 
 /* Without members there is no chat room yet, only the questions about the first character. */
@@ -181,9 +181,14 @@ static void add_hint(Buffer *out, const Tui *tui)
     if (tui->hint.size != 0) {
         buffer_text(&hint, tui->hint.data);
     } else if (tui->creating) {
-        if (tui->create.question != ASK_ME && tui->create.question != ASK_DONE) {
+        if (tui->create.question == ASK_ME) {
+            buffer_text(&hint, "第 1 步：認識你 · ");
+        } else if (tui->create.question != ASK_DONE) {
             buffer_format(&hint, "第 %d 題，共 %d 題 · ", tui->create.question - ASK_NAME + 1,
                           ASK_DONE - ASK_NAME);
+            if (tui->create.question == ASK_NAME && tui->create.can_change_me) {
+                buffer_text(&hint, "Esc 改自己名字 · ");
+            }
         }
         buffer_text(&hint, is_first(tui) ? "Ctrl+C 離開，不會存" : "Esc 取消，不會存");
     } else if (is_command(text)) {
@@ -207,7 +212,7 @@ static void add_hint(Buffer *out, const Tui *tui)
         buffer_text(&hint, " · /help 說明");
     }
     buffer_text(out, tui->color ? (tui->hint.size != 0 ? view_warning : view_dim) : "");
-    text_fit(out, buffer_string(&hint), tui->width - 3);
+    text_fit(out, buffer_string(&hint), tui->width > 3 ? tui->width - 3 : 1);
     buffer_text(out, tui->color ? view_plain : "");
     buffer_free(&hint);
 }
@@ -217,40 +222,64 @@ static int input_width(const Tui *tui)
     return tui->width - 3 < 4 ? 4 : tui->width - 3;
 }
 
-/* Adds at most this many rows of wrapped text. Returns how many there were. */
-static int add_rows(Buffer *out, const Tui *tui, const char *style, const char *text, int most)
+static int count_lines(const char *text)
 {
-    Buffer lines = {0};
+    int count = 0;
+    for (const char *p = text; (p = strchr(p, '\n')) != NULL; p++) {
+        count++;
+    }
+    return count;
+}
+
+/* Adds at most this many rows of already wrapped text. Returns how many were added. */
+static int add_wrapped(Buffer *out, const Tui *tui, const char *style, const char *lines, int most)
+{
     int rows = 0;
-    view_text(&lines, text, view_of(tui));
-    for (const char *line = buffer_string(&lines); *line != '\0' && rows < most; rows++) {
+    for (const char *line = lines; *line != '\0' && rows < most; rows++) {
         size_t length = strcspn(line, "\n");
         buffer_text(out, tui->color ? style : "");
         buffer_add(out, line, length);
         buffer_text(out, tui->color ? view_plain : "");
         buffer_text(out, "\r\n");
-        line += length + 1;
+        line += length + (line[length] == '\n');
     }
-    buffer_free(&lines);
     return rows;
 }
 
-/* The question about the new character. After a wrong answer the reason comes first. */
+/* The question about the new character. When the window is short, the title comes first so
+   that the human can always see what is being asked. */
 static int add_question(Buffer *out, const Tui *tui, int most)
 {
+    if (most <= 0) {
+        return 0;
+    }
     Buffer reason = {0};
     Buffer title = {0};
     Buffer details = {0};
+    Buffer wrapped[3] = {{0}, {0}, {0}};
     if (tui->problem.size != 0) {
         buffer_format(&reason, "※ %s", tui->problem.data);
     }
     create_ask(&title, &details, &tui->create);
-    int rows = add_rows(out, tui, view_warning, buffer_string(&reason), most);
-    rows += add_rows(out, tui, view_bold, buffer_string(&title), most - rows);
-    rows += add_rows(out, tui, view_plain, buffer_string(&details), most - rows);
+    View view = view_of(tui);
+    view_text(&wrapped[0], buffer_string(&reason), view);
+    view_text(&wrapped[1], buffer_string(&title), view);
+    view_text(&wrapped[2], buffer_string(&details), view);
+    int title_rows = count_lines(buffer_string(&wrapped[1]));
+    int reason_rows = count_lines(buffer_string(&wrapped[0]));
+    int shown_title = title_rows < most ? title_rows : most;
+    int left = most - shown_title;
+    int shown_reason = reason_rows < left ? reason_rows : left;
+    int shown_details = left - shown_reason;
+    int rows = add_wrapped(out, tui, view_warning, buffer_string(&wrapped[0]), shown_reason);
+    rows += add_wrapped(out, tui, view_bold, buffer_string(&wrapped[1]), shown_title);
+    rows += add_wrapped(out, tui, view_plain, buffer_string(&wrapped[2]), shown_details);
     buffer_free(&reason);
     buffer_free(&title);
     buffer_free(&details);
+    for (size_t i = 0; i < 3; i++) {
+        buffer_free(&wrapped[i]);
+    }
     return rows;
 }
 
@@ -273,7 +302,8 @@ static int build_frame(const Tui *tui, Buffer *out, Place *caret)
     buffer_text(out, "\r\n");
     rows++;
     if (tui->creating) {
-        rows += add_question(out, tui, tui->height - rows - 4);
+        /* Leave at least two rows below: one for the input and one for the hint. */
+        rows += add_question(out, tui, tui->height - rows - 2);
     }
 
     Place place = editor_place(&tui->editor, tui->editor.caret, width);
@@ -441,9 +471,10 @@ static void set_editor(Tui *tui, const char *text)
 
 static void start_create(Tui *tui)
 {
+    bool can_change_me = is_first(tui) && !setup_has_roster(tui->room->folder);
     if (tui->room->team.count == MAX_MEMBERS) {
         buffer_format(&tui->hint, "已經有 %d 個角色了，不能再加", MAX_MEMBERS);
-    } else if (!create_start(&tui->create, &tui->room->team)) {
+    } else if (!create_start(&tui->create, &tui->room->team, can_change_me)) {
         set_hint(tui, "這台電腦找不到可以用的 AI，安裝方式請看 README");
     } else {
         tui->creating = true;
@@ -725,6 +756,14 @@ static void handle_key(Tui *tui, const Key *key, bool more)
     case KEY_ESCAPE:
         if (!tui->creating) {
             room_stop(tui->room);
+        } else if (tui->create.can_change_me && tui->create.question == ASK_NAME) {
+            bool had_me_line = tui->create.first == ASK_ME;
+            create_back(&tui->create);
+            buffer_clear(&tui->problem);
+            set_editor(tui, tui->room->team.me == NULL ? "" : tui->room->team.me);
+            if (had_me_line) {
+                redraw_all(tui);
+            }
         } else if (is_first(tui)) {
             set_hint(tui, "按 Ctrl+C 可以離開，不會存任何東西");
         } else {

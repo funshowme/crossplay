@@ -65,7 +65,7 @@ static void test_parse(void)
     check_problem("[甲]\nai = custom\ncommand = x\ncan = read\n",
                   "第 1 行：custom 只能聊天，不能設定 can。");
     check_problem("[甲]\nai = codex\ncommand = x\n", "第 1 行：command 只能和 ai = custom 一起用。");
-    check_problem("me = 甲\n[甲]\nai = codex\n", "第 2 行：這個名字已經有人用了。");
+    check_problem("me = 甲\n[甲]\nai = codex\n", "第 2 行：這是你自己的名字（上面的 me），角色要取別的名字。");
     check_problem("[使用者]\nai = codex\n", "第 2 行：me 不能和角色同名。");
     check_problem("[甲]\nai = codex\nhello\n", "第 3 行：看不懂這一行，設定要寫成 名稱 = 內容。");
     check_problem("[甲]\nai = codex\nrole = a\nrole = b\n", "第 4 行：這個設定重複了。");
