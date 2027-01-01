@@ -260,7 +260,7 @@ To select text with the mouse, hold Shift while you drag (Fn in the Terminal of 
 | `/stop` | The same as Esc |
 | `/quit` | Leave. The conversation stays and goes on next time |
 
-A message that starts with `/` and a word, such as `/edit` or `/edit Ade`, is a command. It never goes to an AI, even when it is misspelled. A path such as `/src/main.c` is not a command and is sent as usual. To send a message that looks like a command, put a space in front of it.
+A message that starts with `/` and English letters, such as `/edit` or `/edit Ade`, is a command. It never goes to an AI, even when it is misspelled. When a digit or a sign follows the letters, as in `/src/main.c`, it is not a command and is sent as usual. To send a message that looks like a command, put a space in front of it.
 
 ### Usage
 
