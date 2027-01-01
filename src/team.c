@@ -377,7 +377,7 @@ void team_free(Team *team)
 const char *team_can(const Member *member)
 {
     if (!ai_can_work(member->ai)) {
-        return T("只能聊天，看不到檔案", "can chat but cannot see files");
+        return T("只能聊天，不會拿到檔案", "can only chat, without any files");
     }
     if (member->can == CAN_READ) {
         return T("只能看檔案", "can only read files");

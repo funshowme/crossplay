@@ -49,7 +49,7 @@ typedef struct {
     char *session;
     Buffer text;            /* stays empty when the AI only worked and said nothing */
     Buffer status;          /* one line about what the AI is doing now */
-    List doing;             /* ongoing actions; the newest one is shown as status */
+    List doing;             /* what it has started and not ended, the newest one last */
     List read;              /* files it looked at while working (not saved) */
     List changed;           /* files it wrote */
     List ran;               /* commands it ran */
@@ -119,8 +119,10 @@ void reply_text(Reply *reply, Json text);
 void reply_add_text(Reply *reply, Json text);
 /* A remark before the real answer. It is only shown as the current status. */
 void reply_remark(Reply *reply, Json text);
-/* Shows what the AI is doing. When that has ended, it is thinking again. */
+/* Shows what the AI is doing. When that has ended, something else may still go on. */
 void reply_status(Reply *reply, const char *action, const char *target, ToolState state);
+/* Shows the newest thing in "doing" as the status. */
+void reply_doing(Reply *reply);
 void reply_tool(Reply *reply, Json name, Json input, ToolState state);
 void reply_read(Reply *reply, const char *path, ToolState state);
 void reply_changed(Reply *reply, const char *path, ToolState state);

@@ -329,7 +329,7 @@ void reply_add_text(Reply *reply, Json value)
     put_text(reply, value, false);
 }
 
-static void show_doing(Reply *reply)
+void reply_doing(Reply *reply)
 {
     buffer_clear(&reply->status);
     if (reply->doing.count != 0) {
@@ -351,7 +351,7 @@ void reply_status(Reply *reply, const char *action, const char *target, ToolStat
     } else {
         list_remove(&reply->doing, status.data);
     }
-    show_doing(reply);
+    reply_doing(reply);
     buffer_free(&status);
 }
 

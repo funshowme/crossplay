@@ -78,7 +78,7 @@ static void end_message(Acp *acp)
 static void clear_doing(Reply *reply)
 {
     list_free(&reply->doing);
-    buffer_clear(&reply->status);
+    reply_doing(reply);
 }
 
 static void fail_acp(Acp *acp, Reply *reply, Failure failure, const char *message)
@@ -687,14 +687,6 @@ static void report_tool_paths(Reply *reply, const AcpTool *tool, Json tool_call,
     list_free(&paths);
 }
 
-static void refresh_status(Reply *reply)
-{
-    buffer_clear(&reply->status);
-    if (reply->doing.count != 0) {
-        buffer_text(&reply->status, reply->doing.items[reply->doing.count - 1]);
-    }
-}
-
 static void clear_tool_shown(AcpTool *tool, Reply *reply)
 {
     if (tool == NULL || tool->shown.count == 0) {
@@ -704,7 +696,7 @@ static void clear_tool_shown(AcpTool *tool, Reply *reply)
         list_remove(&reply->doing, tool->shown.items[i]);
     }
     list_free(&tool->shown);
-    refresh_status(reply);
+    reply_doing(reply);
 }
 
 static void run_tool_report(Reply *reply, const AcpTool *tool, Json update, const char *kind,
@@ -767,13 +759,12 @@ static void handle_tool_update(Acp *acp, Reply *reply, Json update, bool is_new)
     const char *target = tool != NULL && tool->target != NULL ? tool->target : "";
     clear_tool_shown(tool, reply);
     if (tool != NULL && state != TOOL_STARTED) {
-        /* This tool's own status was removed above; keep other ongoing tools untouched. */
-        List saved = reply->doing;
+        /* Its own lines are gone already. Another tool may show the same one and still run. */
+        List others = reply->doing;
         reply->doing = (List){0};
         run_tool_report(reply, tool, update, kind, target, state);
-        list_free(&reply->doing);
-        reply->doing = saved;
-        refresh_status(reply);
+        reply->doing = others;
+        reply_doing(reply);
         return;
     }
     size_t before = reply->doing.count;
@@ -914,14 +905,17 @@ static void handle_permission(Acp *acp, Reply *reply, Json id, Json params)
         allowed = is_read_kind(kind) && !outside;
     }
     free(inline_kind);
+
+    /* Before its answer begins, and after it has ended, nobody wants anything from the AI. */
+    bool answering = acp->phase == ACP_PROMPT && !acp->cancelled;
     Json options = json_member(params, "options");
     char *chosen = NULL;
     bool granted = false;
-    if (!acp->cancelled && allowed) {
+    if (answering && allowed) {
         chosen = find_option(options, "allow_once");
         granted = chosen != NULL;
     }
-    if (!acp->cancelled && chosen == NULL) {
+    if (answering && chosen == NULL) {
         chosen = find_option(options, "reject_once");
         if (chosen == NULL) {
             chosen = find_option(options, "reject_always");

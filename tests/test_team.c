@@ -36,7 +36,7 @@ static void test_parse(void)
     CHECK(member->can == CAN_RUN);
     CHECK_TEXT(team.members[1].command, "ollama run gemma3:4b");
     CHECK_TEXT(team.members[1].role, "隊員");
-    CHECK_TEXT(team_can(&team.members[1]), "只能聊天，看不到檔案");
+    CHECK_TEXT(team_can(&team.members[1]), "只能聊天，不會拿到檔案");
     team_free(&team);
 
     /* Without members it is still a good file. The human makes the first one in the program. */

@@ -332,7 +332,7 @@ role = Engineer
 can = edit
 ```
 
-**"other"** is a program that only chats and does not see any files. It has to read text from standard input (the channel a program reads text from) and print its answer. One example is a model that runs on your own computer with [Ollama](https://ollama.com/):
+**"other"** is a program that only chats. Crossplay gives it the conversation and no files. It has to read text from standard input (the channel a program reads text from) and print its answer. It runs in the project folder, and Crossplay cannot limit what it does, so only use a program that you trust. One example is a model that runs on your own computer with [Ollama](https://ollama.com/):
 
 ```ini
 [Olly]
