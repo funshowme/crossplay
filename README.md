@@ -384,3 +384,7 @@ ctest --test-dir build-windows --output-on-failure
 - [Codex 命令列工具](https://learn.chatgpt.com/docs/codex/cli)
 - [Antigravity 的 headless 模式](https://antigravity.google/docs/cli/headless/)、[沙箱](https://antigravity.google/docs/sandbox/)、[權限](https://antigravity.google/docs/permissions/)
 - [OpenCode 命令列工具](https://opencode.ai/docs/cli/)、[權限](https://opencode.ai/docs/permissions/)
+
+## 授權
+
+Crossplay 用 [MIT 授權](LICENSE)：可以自由使用、修改和散布，包括商業用途，只要保留授權聲明。
