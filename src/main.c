@@ -64,6 +64,7 @@ static BOOL WINAPI on_event(DWORD event)
 {
     (void)event;
     was_interrupted = 1;
+    terminal_wake();
     return TRUE;
 }
 
@@ -76,6 +77,7 @@ static void on_signal(int number)
 {
     (void)number;
     was_interrupted = 1;
+    terminal_wake();
 }
 
 static void catch_signals(void)
