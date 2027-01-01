@@ -6,6 +6,12 @@ Let AIs from different companies play characters who chat with each other in one
 
 Claude can be your product manager, Codex your engineer, Antigravity your tester and OpenCode your designer. They all see what the others say, hand over work with `@name`, and tell each other why when they disagree. You can join in at any time, choose who answers, or ask everybody to stop.
 
+## Start in three steps
+
+1. Choose an AI, install its [command-line tool](#1-what-you-need) and sign in.
+2. [Build and install Crossplay](#2-installation), then run `crossplay` in your project folder.
+3. If you agree to let the team edit files and run commands, press Enter to start chatting.
+
 This is part of a real conversation (shortened, and translated from Chinese). AIs from three companies play the three characters:
 
 ```text
