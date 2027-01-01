@@ -137,9 +137,21 @@ static bool ends_with_question(const char *text)
     return strchr(line, '?') != NULL || strstr(line, "？") != NULL;
 }
 
+size_t room_mentions(const Room *room, const char *text, size_t found[MAX_MEMBERS])
+{
+    size_t all = team_mentions(&room->team, text, MENTION_NOBODY, found);
+    size_t count = 0;
+    for (size_t i = 0; i < all; i++) {
+        if (room_member(room, found[i]) != NULL) {
+            found[count++] = found[i];
+        }
+    }
+    return count;
+}
+
 size_t room_listener(const Room *room)
 {
-    if (room->speaker >= 0) {
+    if (room->speaker >= 0 && !room->removing) {
         return (size_t)room->speaker;
     }
     bool newest = true;     /* the next one is the last member who spoke before the human */
@@ -147,20 +159,21 @@ size_t room_listener(const Room *room)
         const Message *message = &room->chat.messages[i];
         if (message->name != NULL && message->ai == NULL) {
             size_t found[MAX_MEMBERS];
-            if (team_mentions(&room->team, message->text, MENTION_NOBODY, found) != 0) {
+            if (room_mentions(room, message->text, found) != 0) {
                 return found[0];
             }
             newest = true;
         } else if (newest) {
             int index = room_find(room, message->ai != NULL ? message->name : message->about);
             /* This member asked something, was stopped or could not answer. */
-            if (index >= 0 && (message->ai == NULL || ends_with_question(message->text))) {
+            if (index >= 0 && room_member(room, (size_t)index) != NULL
+                && (message->ai == NULL || ends_with_question(message->text))) {
                 return (size_t)index;
             }
             newest = index < 0;
         }
     }
-    return 0;
+    return room_member(room, 0) != NULL ? 0 : 1;
 }
 
 static void remove_waiting(Room *room, size_t member)
@@ -183,7 +196,7 @@ void room_say(Room *room, const char *text)
     }
     char *body = copy_bytes(text, length);
     size_t found[MAX_MEMBERS];
-    size_t count = team_mentions(&room->team, body, MENTION_NOBODY, found);
+    size_t count = room_mentions(room, body, found);
     if (count == 0) {
         found[count++] = room_listener(room);
     }
@@ -340,12 +353,18 @@ static void add_reply(Room *room)
     }
 }
 
+/* The human has changed or removed the speaker. Nothing may start with the old rights then. */
+static bool is_changing(const Room *room)
+{
+    return room->removing || room->pending.name != NULL;
+}
+
 /* Some AIs stop without a word, for example after a command was refused. Then nobody knows
    what happened, so ask for it once. */
 static bool ask_for_words(Room *room)
 {
     Reply *reply = &room->turn.reply;
-    if (reply->text.size != 0 || reply->session == NULL || room->silent) {
+    if (reply->text.size != 0 || reply->session == NULL || room->silent || is_changing(room)) {
         return false;
     }
     List changed = take_list(&reply->changed);
@@ -566,8 +585,8 @@ static Change missing_member(Buffer *problem)
 
 enum { NOBODY = -1, THE_HUMAN = -2 };
 
-/* A name must be free both now and after the reply. The parser checks the latter. "except" is
-   the member who gets this name, or one of the two words above. */
+/* A name must be free both now and after the reply. "except" is the member who gets this name,
+   or one of the two words above. */
 static bool free_name(const Room *room, const char *name, int except, Buffer *problem)
 {
     const char *wrong = team_name_problem(name == NULL ? "" : name);
@@ -581,7 +600,9 @@ static bool free_name(const Room *room, const char *name, int except, Buffer *pr
     } else if (except != NOBODY) {
         take_out(&others, (size_t)except);
     }
-    if (team_has(&others, name)) {
+    Team changing = {.count = 1, .members = {room->pending}};
+    bool taken = except != room->speaker && room->pending.name != NULL && team_has(&changing, name);
+    if (taken || team_has(&others, name)) {
         buffer_text(problem, T("這個名字已經有人用了。", "Somebody already has this name."));
         return false;
     }
@@ -754,7 +775,7 @@ static bool try_again(Room *room)
     const Reply *reply = &room->turn.reply;
     Failure failure = reply->failure;
     if (failure == FAIL_STOPPED || failure == FAIL_TIMEOUT || room->turn.input_failed
-        || reply->changed.count != 0 || reply->ran.count != 0) {
+        || reply->changed.count != 0 || reply->ran.count != 0 || is_changing(room)) {
         return false;
     }
     room->silent = false;
@@ -844,7 +865,7 @@ bool room_step(Room *room)
     if (room->removing) {
         apply_removal(room, (size_t)room->speaker);
         room->removing = false;
-    } else if (room->pending.name != NULL) {
+    } else if (is_changing(room)) {
         apply_edit(room, (size_t)room->speaker, room->pending);
         room->pending = (Member){0};
     }

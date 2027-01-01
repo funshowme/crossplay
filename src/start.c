@@ -540,13 +540,14 @@ void start_draw(Start *start, Screen *screen, const Team *team, const char *fold
         y += draw_wrapped(screen, x0, y, block_w, problem, COLOR_BAD, false);
         y++;
     }
+    bool roomy = block_w >= 50;
     int bx = x0;
-    bx = draw_button(screen, bx, y, T("用這一隊開始", "Use this team"), COLOR_SOFT,
-                     !start->on_cards && start->button == 0, DO_ITEM + 0);
-    bx = draw_button(screen, bx + 2, y, T("改一下", "Change it"), COLOR_SOFT,
-                     !start->on_cards && start->button == 1, DO_ITEM + 1);
-    draw_button(screen, bx + 2, y, T("自己從頭創", "Make my own"), COLOR_SOFT,
-                !start->on_cards && start->button == 2, DO_ITEM + 2);
+    bx = draw_button(screen, bx, y, roomy ? T("用這一隊開始", "Use this team") : T("開始", "Start"),
+                     COLOR_SOFT, !start->on_cards && start->button == 0, DO_ITEM + 0);
+    bx = draw_button(screen, bx + 2, y, roomy ? T("改一下", "Change it") : T("改一下", "Change"),
+                     COLOR_SOFT, !start->on_cards && start->button == 1, DO_ITEM + 1);
+    draw_button(screen, bx + 2, y, roomy ? T("自己從頭創", "Make my own") : T("自己創", "My own"),
+                COLOR_SOFT, !start->on_cards && start->button == 2, DO_ITEM + 2);
     y += 1 + hint_gap;
 
     if (start->on_cards) {
@@ -816,14 +817,23 @@ void agree_draw(Agree *agree, Screen *screen, const Team *team, const char *fold
     bool compact = screen->height <= 18;
     int y = compact ? 0 : 1;
 
-    /* Fixed header: title and full folder path (never truncated, controls escaped). */
+    /* Fixed header: title and folder path, with every control character made visible. */
     y += draw_wrapped(screen, x0, y, block_w,
                       T("這份名單裡的程式或權限，你還沒有同意過",
                         "You have not agreed to the programs or rights of this team yet"),
                       COLOR_WARN | LOOK_BOLD, false);
     Buffer path = {0};
     escape_visible(&path, folder != NULL ? folder : "");
-    y += draw_wrapped(screen, x0, y, block_w, buffer_string(&path), COLOR_TEXT, true);
+    /* A very long path must not push the buttons out of the window. Its end says the most. */
+    const char *shown = buffer_string(&path);
+    int path_rows = compact ? 2 : 6;
+    while (width_of(shown) > path_rows * (block_w - 1)) {
+        shown += text_glyph(shown).bytes;
+    }
+    if (shown != buffer_string(&path)) {
+        draw_fit(screen, x0, y++, block_w, T("（前面省略）", "(the start is left out)"), COLOR_DIM);
+    }
+    y += draw_wrapped(screen, x0, y, block_w, shown, COLOR_TEXT, true);
     buffer_free(&path);
     int head_end = y + (compact ? 0 : 1);
 

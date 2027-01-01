@@ -78,6 +78,9 @@ void room_stop(Room *room);
 /* Puts the conversation away and starts a new one. */
 bool room_restart(Room *room);
 
+/* The members that a message of the human mentions, without the one who is about to leave.
+   Returns how many there are. */
+size_t room_mentions(const Room *room, const char *text, size_t found[MAX_MEMBERS]);
 /* The member who gets a message without a mention: whoever is speaking, or asked the human
    something, or was mentioned by the human before. Otherwise the first member. */
 size_t room_listener(const Room *room);

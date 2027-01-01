@@ -242,7 +242,7 @@ static void test_conflict(void)
     Member next = *room_member(&room, 1);
     next.role = "Writer";
     CHECK(room_edit(&room, 1, &next, &problem) == CHANGE_FAILED);
-    CHECK_TEXT(problem.data, "team.ini 剛剛被改過，請重新打開 crossplay。");
+    CHECK_TEXT(problem.data, ".crossplay/team.ini 剛剛被改過，請重新打開 crossplay。");
     buffer_clear(&problem);
     can[0] = CAN_RUN;
     CHECK(room_allow(&room, can, &problem) == CHANGE_FAILED);
@@ -317,6 +317,12 @@ static void test_pending(void)
     CHECK(room_edit(&room, 1, &next, &problem) == CHANGE_FAILED);
     buffer_clear(&problem);
     CHECK(!room_rename_me(&room, "阿明", &problem));
+    CHECK_TEXT(problem.data, "這個名字已經有人用了。");
+    buffer_clear(&problem);
+    Member third = *room_member(&room, 0);
+    third.name = "阿明";
+    CHECK(!room_add(&room, &third, &problem) && room.team.count == 3);
+    CHECK_TEXT(problem.data, "這個名字已經有人用了。");
     buffer_clear(&problem);
     CHECK(!room_rename_me(&room, "阿德", &problem));
     buffer_clear(&problem);
@@ -447,13 +453,6 @@ static void test_entire_reply(void)
     write_text("mock/agy-2.txt", "做完了");
     room_say(&room, "再來");
     CHECK(room_step(&room) && room.resumed);
-    Buffer problem = {0};
-    Member next = *room_member(&room, 0);
-    next.ai = ai_find("codex");
-    next.backup = NULL;
-    next.can = CAN_RUN;
-    CHECK(room_edit(&room, 0, &next, &problem) == CHANGE_AFTER_REPLY);
-    CHECK(home_allows(folder, "小克 codex run\n阿德 codex edit\n小吉 agy run\n"));
     run();
     CHECK(contains("mock/claude-2.args", "claude-session-1"));
     CHECK(!contains("mock/claude-3.args", "--resume"));
@@ -462,17 +461,64 @@ static void test_entire_reply(void)
     CHECK(contains("mock/agy-2.args", "write_file(*)"));
     CHECK(contains("mock/agy-2.args", "--conversation\nagy-session-1\n"));
     CHECK(contains("mock/agy-2.input", "沒有留下任何文字"));
-    CHECK(room.chat.count == 6 && room.chat.messages[4].changed.count == 1);
+    CHECK(room.chat.count == 5 && room.chat.messages[4].changed.count == 1);
     CHECK_TEXT(room.chat.messages[4].name, "小克");
     CHECK_TEXT(room.chat.messages[4].ai, "agy");
     CHECK_TEXT(room.chat.messages[4].text, "做完了");
-    CHECK_TEXT(room.chat.messages[5].text,
-               "小克改由 Codex 扮演，不再請其他 AI 代打，現在可以改檔案，也能在沙箱裡執行指令。");
+    CHECK(room.on_backup[0]);
+    end();
+}
+
+/* What the human has changed or removed meanwhile does not start again the old way. */
+static void test_no_retry(void)
+{
+    begin("no-retry", team_of_three);
+    say("你好");
+    Buffer problem = {0};
+    write_text("mock/claude-2.txt", "!fail thread not found");
+    room_say(&room, "再來");
+    CHECK(room_step(&room) && room.resumed);
+    Member next = *room_member(&room, 0);
+    next.ai = ai_find("codex");
+    next.backup = NULL;
+    next.can = CAN_RUN;
+    CHECK(room_edit(&room, 0, &next, &problem) == CHANGE_AFTER_REPLY);
+    CHECK(home_allows(folder, "小克 codex run\n阿德 codex edit\n小吉 agy run\n"));
+    run();
+    CHECK(!exists("mock/claude-3.args") && !exists("mock/agy-1.args"));
+    check_chat("Sam: 你好\n小克: 收到。\nSam: 再來\n"
+               "*: 小克沒辦法回答：Claude 發生問題。\n原始訊息：thread not found\n"
+               "*: 小克改由 Codex 扮演，不再請其他 AI 代打，現在可以改檔案，也能在沙箱裡執行指令。\n");
     CHECK(room.team.members[0].ai == ai_find("codex") && !room.on_backup[0]);
     CHECK(room.memory[0][0].session == NULL && room.memory[0][1].session == NULL);
     CHECK(room.trouble[0].failure == FAIL_NONE);
     say("還有一件事");
     CHECK(contains("mock/codex-1.args", "workspace-write") && !contains("mock/codex-1.args", "resume"));
+    end();
+
+    /* No backup for somebody who leaves. */
+    begin("no-backup", team_of_three);
+    write_text("mock/claude-1.txt", "!fail You've hit your limit");
+    room_say(&room, "嗨");
+    CHECK(room_step(&room));
+    CHECK(room_remove(&room, 0, &problem) == CHANGE_AFTER_REPLY);
+    run();
+    CHECK(!exists("mock/agy-1.args") && room.team.count == 2);
+    end();
+
+    /* Gigi has lost the right to run commands, and nobody asks for more words then. */
+    begin("no-words", team_of_three);
+    write_text("mock/agy-1.txt", "!write task.txt");
+    room_say(&room, "@小吉 嗨");
+    CHECK(room_step(&room));
+    next = *room_member(&room, 2);
+    next.can = CAN_READ;
+    CHECK(room_edit(&room, 2, &next, &problem) == CHANGE_AFTER_REPLY);
+    run();
+    CHECK(exists("mock/agy-1.args") && !exists("mock/agy-2.args"));
+    CHECK_TEXT(room.chat.messages[1].text, "（沒有留下文字）");
+    CHECK(room.chat.messages[1].changed.count == 1);
+    CHECK(room.team.members[2].can == CAN_READ);
     end();
 
     begin("stopped", team_of_three);
@@ -968,6 +1014,32 @@ static void test_listener(void)
     CHECK_TEXT(room.chat.messages[room.chat.count - 1].name, "小吉");
     CHECK(room_listener(&room) == 0);
     end();
+}
+
+/* Who leaves after the answer gets no new messages. */
+static void test_leaving(void)
+{
+    begin("leaving", team_of_three);
+    Buffer problem = {0};
+    size_t found[MAX_MEMBERS];
+    room_say(&room, "@小克 嗨");
+    CHECK(room_step(&room) && room.speaker == 0);
+    CHECK(room_listener(&room) == 0);
+    CHECK(room_mentions(&room, "@阿德 @小克", found) == 2 && found[0] == 1 && found[1] == 0);
+    CHECK(room_remove(&room, 0, &problem) == CHANGE_AFTER_REPLY);
+    CHECK(room_mentions(&room, "@阿德 @小克", found) == 1 && found[0] == 1);
+    CHECK(room_mentions(&room, "@小克", found) == 0);
+    CHECK(room_mentions(&room, "@大家", found) == 2 && found[0] == 1 && found[1] == 2);
+    CHECK(room_listener(&room) == 1);
+    room_say(&room, "@小克 還在嗎");
+    CHECK(room.waiting == 1 && room.queue[0] == 1);
+    room_say(&room, "@小克 @小吉 還在嗎");
+    CHECK(room.waiting == 2 && room.queue[0] == 2 && room.queue[1] == 1);
+    run();
+    CHECK(room.team.count == 2 && !exists("mock/claude-2.args"));
+    CHECK(exists("mock/codex-1.args") && exists("mock/agy-1.args"));
+    end();
+    buffer_free(&problem);
 }
 
 static void test_limit(void)
@@ -1549,6 +1621,7 @@ int main(int argc, char **argv)
     test_pending();
     test_removal();
     test_entire_reply();
+    test_no_retry();
     test_edit_memory();
     test_rename();
     test_permissions(argv[1]);
@@ -1561,6 +1634,7 @@ int main(int argc, char **argv)
     test_code_blocks();
     test_order();
     test_listener();
+    test_leaving();
     test_limit();
     test_backup();
     test_problems();

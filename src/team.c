@@ -47,6 +47,11 @@ const char *team_name_problem(const char *name)
             return T("名字裡不能有空格或換行，也不能有 @ [ ] / \" ` 這些符號",
                      "A name cannot have spaces, line breaks or the symbols @ [ ] / \" `");
         }
+        /* Two names must not look the same. */
+        if ((glyph.code >= 128 && glyph.code < 160) || text_hidden(glyph.code)) {
+            return T("名字裡有看不見的字，請重新打一次",
+                     "This name has letters that cannot be seen. Please type it again");
+        }
         i += (size_t)glyph.bytes;
     }
     for (size_t i = 0; i < sizeof(everyone) / sizeof(*everyone); i++) {
@@ -685,8 +690,8 @@ bool team_patch(Buffer *out, const Buffer *ini, const Team *before, const Team *
     team_free(&read);
     buffer_free(&reason);
     if (!match) {
-        buffer_text(problem, T("team.ini 剛剛被改過，請重新打開 crossplay。",
-                               "team.ini just changed. Please reopen crossplay."));
+        buffer_text(problem, T(".crossplay/team.ini 剛剛被改過，請重新打開 crossplay。",
+                               ".crossplay/team.ini just changed. Please reopen crossplay."));
         return false;
     }
     bool ok = after->me != NULL && after->count <= MAX_MEMBERS;

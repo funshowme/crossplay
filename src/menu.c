@@ -52,26 +52,33 @@ static bool starts_with(const char *text, const char *start)
     return text_same(text, start, strlen(start));
 }
 
-static void add_item(Menu *menu, const char *name, const char *about, int member)
+static void add_item(Menu *menu, const char *name, const char *about)
 {
     if (menu->count < MAX_ITEMS) {
-        menu->items[menu->count++] = (Item){name, about, member};
+        menu->items[menu->count++] = (Item){name, about, -1, NULL};
     }
 }
 
-static void add_members(Menu *menu, const Team *team, const char *typed)
+/* Somebody who is leaving is not there. A new name already counts for "saved", but everybody
+   uses the old one until the speaker has finished. */
+static void add_members(Menu *menu, const Room *room, const char *typed, bool saved)
 {
-    for (size_t i = 0; i < team->count; i++) {
-        const Member *member = &team->members[i];
+    for (size_t i = 0; i < room->team.count; i++) {
+        const Member *member = room_member(room, i);
+        if (member == NULL) {
+            continue;
+        }
+        member = saved ? member : &room->team.members[i];
         /* "@co" finds the member played by Codex, which is easier to type than Chinese. */
-        if (starts_with(member->name, typed) || starts_with(member->ai->id, typed)
-            || starts_with(member->ai->name, typed)) {
-            add_item(menu, member->name, member->role, (int)i);
+        if (menu->count < MAX_ITEMS
+            && (starts_with(member->name, typed) || starts_with(member->ai->id, typed)
+                || starts_with(member->ai->name, typed))) {
+            menu->items[menu->count++] = (Item){member->name, member->role, (int)i, member->ai};
         }
     }
 }
 
-static void find_items(Menu *menu, const Team *team, const char *text, size_t caret)
+static void find_items(Menu *menu, const Room *room, const char *text, size_t caret)
 {
     menu->count = 0;
     menu->to = caret;
@@ -81,12 +88,11 @@ static void find_items(Menu *menu, const Team *team, const char *text, size_t ca
         menu->from = 0;
         if (name != NULL) {
             menu->from = (size_t)(name - text);
-            add_members(menu, team, name);
+            add_members(menu, room, name, true);
         } else {
             for (size_t i = 0; i < COMMAND_COUNT; i++) {
                 if (starts_with(commands[i].name, text)) {
-                    add_item(menu, commands[i].name, T(commands[i].chinese, commands[i].english),
-                             -1);
+                    add_item(menu, commands[i].name, T(commands[i].chinese, commands[i].english));
                 }
             }
         }
@@ -107,10 +113,10 @@ static void find_items(Menu *menu, const Team *team, const char *text, size_t ca
         return;                 /* an e-mail address */
     }
     char *typed = copy_bytes(text + start, caret - start);
-    add_members(menu, team, typed);
-    if (team->count > 1 && (starts_with("大家", typed) || starts_with("all", typed)
-                            || starts_with("everyone", typed))) {
-        add_item(menu, T("大家", "everyone"), T("每一位都回答", "All of them answer"), -1);
+    add_members(menu, room, typed, false);
+    if (room->team.count > 1 && (starts_with("大家", typed) || starts_with("all", typed)
+                                 || starts_with("everyone", typed))) {
+        add_item(menu, T("大家", "everyone"), T("每一位都回答", "All of them answer"));
     }
     /* With the whole name there is nothing left to choose. */
     if (menu->count == 1 && strcmp(menu->items[0].name, typed) == 0) {
@@ -119,7 +125,7 @@ static void find_items(Menu *menu, const Team *team, const char *text, size_t ca
     free(typed);
 }
 
-void menu_update(Menu *menu, const Team *team, const Editor *editor)
+void menu_update(Menu *menu, const Room *room, const Editor *editor)
 {
     char *typed = copy_bytes(buffer_string(&editor->text), editor->caret);
     if (menu->typed == NULL || strcmp(menu->typed, typed) != 0) {
@@ -128,7 +134,7 @@ void menu_update(Menu *menu, const Team *team, const Editor *editor)
     }
     free(menu->typed);
     menu->typed = typed;
-    find_items(menu, team, buffer_string(&editor->text), editor->caret);
+    find_items(menu, room, buffer_string(&editor->text), editor->caret);
     if (menu->closed) {
         menu->count = 0;
     }
@@ -167,8 +173,7 @@ void menu_complete(Menu *menu, Editor *editor)
     buffer_free(&filled);
 }
 
-void menu_draw(const Menu *menu, Screen *screen, int x, int top, int bottom, int width,
-               const Team *team)
+void menu_draw(const Menu *menu, Screen *screen, int x, int top, int bottom, int width)
 {
     if (menu->count == 0) {
         return;
@@ -179,8 +184,8 @@ void menu_draw(const Menu *menu, Screen *screen, int x, int top, int bottom, int
         const Item *item = &menu->items[i];
         int name = text_width(item->name, strlen(item->name)) + (item->member >= 0 ? 2 : 0);
         int about = text_width(item->about, strlen(item->about));
-        if (item->member >= 0) {
-            const char *ai = ai_name(team->members[item->member].ai);
+        if (item->ai != NULL) {
+            const char *ai = ai_name(item->ai);
             about += text_width(" · ", strlen(" · ")) + text_width(ai, strlen(ai));
         }
         names = name > names ? name : names;
@@ -219,8 +224,8 @@ void menu_draw(const Menu *menu, Screen *screen, int x, int top, int bottom, int
         int column = left + names + 2;
         Buffer about = {0};
         buffer_text(&about, item->about);
-        if (item->member >= 0) {
-            buffer_format(&about, " · %s", ai_name(team->members[item->member].ai));
+        if (item->ai != NULL) {
+            buffer_format(&about, " · %s", ai_name(item->ai));
         }
         draw_fit(screen, column, y, end - column, about.data, picked ? COLOR_TEXT : COLOR_DIM);
         buffer_free(&about);

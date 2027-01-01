@@ -162,7 +162,7 @@ static size_t find_receivers(const Tui *tui, size_t found[MAX_MEMBERS])
 {
     const Room *room = tui->room;
     const char *text = buffer_string(&tui->editor.text);
-    size_t count = team_mentions(&room->team, text, MENTION_NOBODY, found);
+    size_t count = room_mentions(room, text, found);
     if (count == 0) {
         found[count++] = tui->target >= 0 ? (size_t)tui->target : room_listener(room);
     }
@@ -180,9 +180,18 @@ static void keep_receiver(Tui *tui)
     }
 }
 
+static void say_leaving(Tui *tui)
+{
+    set_hint(tui, T("這個角色說完就會離開", "This character leaves after the answer"));
+}
+
 static void choose_receiver(Tui *tui, size_t member)
 {
     const Team *team = &tui->room->team;
+    if (room_member(tui->room, member) == NULL) {
+        say_leaving(tui);
+        return;
+    }
     const char *text = buffer_string(&tui->editor.text);
     size_t found[MAX_MEMBERS];
     size_t count = team_mentions(team, text, MENTION_NOBODY, found);
@@ -209,6 +218,7 @@ static void choose_receiver(Tui *tui, size_t member)
 static void choose_next(Tui *tui, bool forward)
 {
     size_t count = tui->room->team.count;
+    size_t step = forward ? 1 : count - 1;
     size_t found[MAX_MEMBERS];
     if (count == 1) {
         set_hint(tui, T("現在只有一個角色，用 /add 可以再加",
@@ -216,7 +226,9 @@ static void choose_next(Tui *tui, bool forward)
         return;
     }
     find_receivers(tui, found);
-    choose_receiver(tui, (found[0] + (forward ? 1 : count - 1)) % count);
+    size_t next = (found[0] + step) % count;
+    /* At most one of them is about to leave. */
+    choose_receiver(tui, room_member(tui->room, next) != NULL ? next : (next + step) % count);
 }
 
 /* Where the conversation and the input are. */
@@ -376,7 +388,7 @@ static void draw_chat(Tui *tui)
     }
     if (layout.wide) {
         side_draw(&tui->side, screen, (Area){0, 0, SIDE_WIDTH, tui->height}, room, chosen,
-                  tui->step);
+                  found[0], tui->step);
     } else {
         side_draw_line(screen, (Area){0, 0, tui->width, 1}, room, chosen, tui->step);
     }
@@ -401,7 +413,7 @@ static void draw_chat(Tui *tui)
     }
     draw_editor(screen, &tui->editor, (Area){x + 1, box.y + 1, width - 2, rows}, first);
     draw_hints(tui, x + 1, tui->height - 1, x + width);
-    menu_draw(&tui->menu, screen, box.x, top, box.y, box.width, &room->team);
+    menu_draw(&tui->menu, screen, box.x, top, box.y, box.width);
 }
 
 /* The lines that do not start with a space are titles. */
@@ -522,6 +534,7 @@ static void open_popup(Tui *tui, Popup popup)
 {
     tui->popup = popup;
     tui->popup_top = 0;
+    menu_close(&tui->menu);     /* the names in it can change now */
 }
 
 /* Opens the table for a new character, which has sensible values already. */
@@ -553,8 +566,7 @@ static void open_change(Tui *tui, size_t index)
 {
     const Member *member = room_member(tui->room, index);
     if (member == NULL) {
-        set_hint(tui, T("這個角色說完就會離開，不能再改",
-                        "This character leaves after the answer and cannot be changed"));
+        say_leaving(tui);
         return;
     }
     form_free(&tui->form);
@@ -569,20 +581,19 @@ static void open_name(Tui *tui)
     open_popup(tui, POPUP_FORM);
 }
 
-/* When somebody leaves the room, the others get another number. */
-static void follow_members(Tui *tui)
+/* The others get new numbers when somebody has left after the answer. */
+static void member_left(Tui *tui, int index)
 {
-    const Room *room = tui->room;
-    Form *form = &tui->form;
-    for (size_t i = 0; tui->popup == POPUP_FORM && form->kind == FORM_CHANGE
-         && i < room->team.count; i++) {
-        const Member *member = room_member(room, i);
-        if (member != NULL && strcmp(member->name, form->member.name) == 0) {
-            form->index = i;
-        }
+    if (tui->target == index) {
+        tui->target = -1;
+        tui->chosen = false;
+    } else if (tui->target > index) {
+        tui->target--;
     }
-    if (tui->popup == POPUP_ALLOW && tui->allow.count != room->team.count) {
-        allow_open(&tui->allow, room);
+    if (tui->popup == POPUP_FORM) {
+        form_left(&tui->form, (size_t)index);
+    } else if (tui->popup == POPUP_ALLOW) {
+        allow_open(&tui->allow, tui->room);
     }
 }
 
@@ -786,7 +797,7 @@ static void say(Tui *tui, const char *text)
     Room *room = tui->room;
     Buffer message = {0};
     size_t found[MAX_MEMBERS];
-    if (team_mentions(&room->team, text, MENTION_NOBODY, found) == 0 && tui->target >= 0
+    if (room_mentions(room, text, found) == 0 && tui->target >= 0
         && (size_t)tui->target != room_listener(room)) {
         /* The room would choose somebody else. With a name in the message, everybody who reads
            it later also knows who was meant. A code block has to start on a line of its own. */
@@ -1015,13 +1026,15 @@ static void begin(Tui *tui, StartChoice choice)
     }
 }
 
-static void page_key(Tui *tui, const Key *key)
+static void page_key(Tui *tui, const Key *key, bool pasted)
 {
     int what = key->kind == KEY_CLICK ? screen_touched(&tui->screen, key->x, key->y) : -1;
     if (key->kind == KEY_REDRAW) {
         screen_forget(&tui->screen);
     } else if (key->kind == KEY_INTERRUPT || key->kind == KEY_CLOSE) {
         tui->quit = true;
+    } else if (pasted) {
+        return;             /* only a key that was really pressed can start or agree */
     } else if (tui->page == PAGE_START) {
         begin(tui, what >= 0 ? start_click(&tui->start, what) : start_key(&tui->start, key));
     } else {
@@ -1043,7 +1056,7 @@ static bool table_key(Tui *tui, const Key *key, bool pasted)
     }
     if (tui->popup == POPUP_ALLOW) {
         use_allow(tui, key->kind == KEY_CLICK ? allow_click(&tui->allow, tui->room, what)
-                  : allow_key(&tui->allow, tui->room, key->kind));
+                  : pasted ? ALLOW_NOTHING : allow_key(&tui->allow, tui->room, key->kind));
         return true;
     }
     return false;
@@ -1058,7 +1071,7 @@ static int input_width(const Tui *tui)
 static void set_pasting(Tui *tui, bool pasting)
 {
     tui->pasting = pasting;
-    menu_update(&tui->menu, &tui->room->team, &tui->editor);
+    menu_update(&tui->menu, tui->room, &tui->editor);
     menu_close(&tui->menu);
 }
 
@@ -1082,11 +1095,13 @@ static void handle_key(Tui *tui, const Key *key, bool more)
     bool pasted = (tui->pasting || more) && (key->kind == KEY_ENTER || key->kind == KEY_TAB);
     bool after_enter = tui->pasted_enter;
     tui->pasted_enter = pasted && key->kind == KEY_ENTER;
-    if (table_key(tui, key, pasted && (tui->pasting || key->kind == KEY_ENTER))) {
+    /* Somebody who is fast with Tab does not paste. */
+    bool no_press = pasted && (tui->pasting || key->kind == KEY_ENTER);
+    if (table_key(tui, key, no_press)) {
         return;
     }
     if (tui->page != PAGE_CHAT) {
-        page_key(tui, key);
+        page_key(tui, key, no_press);
         return;
     }
     int what = key->kind == KEY_CLICK ? screen_touched(&tui->screen, key->x, key->y) : -1;
@@ -1095,7 +1110,7 @@ static void handle_key(Tui *tui, const Key *key, bool more)
         return;
     }
     if (!pasted && menu_key(tui, key->kind)) {
-        menu_update(&tui->menu, &tui->room->team, &tui->editor);
+        menu_update(&tui->menu, tui->room, &tui->editor);
         keep_receiver(tui);
         return;
     }
@@ -1167,7 +1182,7 @@ static void handle_key(Tui *tui, const Key *key, bool more)
     }
     keep_receiver(tui);
     if (!tui->pasting) {
-        menu_update(&tui->menu, &tui->room->team, &tui->editor);
+        menu_update(&tui->menu, tui->room, &tui->editor);
     }
 }
 
@@ -1251,9 +1266,16 @@ static void run_window(Tui *tui, bool (*interrupted)(void))
     bool active = false;
     bool saved = true;
     while (!tui->quit && !interrupted()) {
+        int speaker = room->speaker;
+        size_t count = room->team.count;
         if (room_step(room)) {
             tui->dirty = true;
-            follow_members(tui);
+            if (room->team.count < count) {
+                member_left(tui, speaker);
+            }
+            if (tui->menu.count != 0) {
+                menu_update(&tui->menu, room, &tui->editor);    /* it does not own the names */
+            }
         }
         uint64_t now = process_now_ms();
         if (active && !room_active(room) && now - tui->said >= BELL_MS) {

@@ -225,22 +225,17 @@ static void draw_files(const Side *side, Screen *screen, Area area, const Room *
 }
 
 /* The ways to a new character, and to the settings of the one who gets the message. */
-static void draw_links(Screen *screen, int x, int y, int end, const Room *room,
-                       const bool chosen[MAX_MEMBERS])
+static void draw_links(Screen *screen, int x, int y, int end, const Room *room, size_t receiver)
 {
     if (room->team.count < MAX_MEMBERS) {
         int after = screen_text(screen, x, y, T("＋ 新角色", "+ New character"), COLOR_ACCENT);
         screen_zone(screen, (Area){x - 2, y, after - x + 2, 1}, DO_ADD);
         x = after + 2;
     }
-    size_t index = 0;
-    while (index + 1 < room->team.count && !chosen[index]) {
-        index++;
-    }
     Buffer text = {0};
     Buffer spaced = {0};
     Buffer label = {0};
-    buffer_format(&text, T("改%s", "Edit %s"), room->team.members[index].name);
+    buffer_format(&text, T("改%s", "Edit %s"), room->team.members[receiver].name);
     text_space(&spaced, text.data);
     text_fit(&label, spaced.data, end - x);
     int width = text_width(label.data, label.size);
@@ -252,7 +247,7 @@ static void draw_links(Screen *screen, int x, int y, int end, const Room *room,
 }
 
 void side_draw(Side *side, Screen *screen, Area area, const Room *room,
-               const bool chosen[MAX_MEMBERS], unsigned step)
+               const bool chosen[MAX_MEMBERS], size_t first, unsigned step)
 {
     int x = area.x + 2;
     int inside = area.width - 4;
@@ -278,7 +273,7 @@ void side_draw(Side *side, Screen *screen, Area area, const Room *room,
                     step);
         y += rows;
     }
-    draw_links(screen, x, y, x + inside, room, chosen);
+    draw_links(screen, x, y, x + inside, room, first);
     y += rows;
     find_files(side, room);
     draw_files(side, screen, (Area){area.x, y, area.width, bottom - FOOT_ROWS - y}, room);

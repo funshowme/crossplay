@@ -26,9 +26,10 @@ void side_free(Side *side);
 /* Whether everybody fits into a column of this height. */
 bool side_fits(const Room *room, int height);
 /* Draws who is here, what they do and what they changed. "chosen" are the ones who will get
-   the message that is being typed, and "step" moves the sign of the one who is answering. */
+   the message that is being typed, and the link to the settings is for the first of them.
+   "step" moves the sign of the one who is answering. */
 void side_draw(Side *side, Screen *screen, Area area, const Room *room,
-               const bool chosen[MAX_MEMBERS], unsigned step);
+               const bool chosen[MAX_MEMBERS], size_t first, unsigned step);
 /* The same in one line, for a narrow window. */
 void side_draw_line(Screen *screen, Area area, const Room *room,
                     const bool chosen[MAX_MEMBERS], unsigned step);

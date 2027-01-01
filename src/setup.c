@@ -156,8 +156,8 @@ bool setup_save(const char *folder, const Team *before, const Team *after, Buffe
     FileResult result = linked(folder, roster) ? FILE_ERROR : file_read(roster, &old);
     bool ok = false;
     if (result == FILE_MISSING) {
-        buffer_text(problem, T("team.ini 剛剛被改過，請重新打開 crossplay。",
-                               "team.ini just changed. Please reopen crossplay."));
+        buffer_text(problem, T(".crossplay/team.ini 剛剛被改過，請重新打開 crossplay。",
+                               ".crossplay/team.ini just changed. Please reopen crossplay."));
     } else if (result != FILE_OK) {
         save_problem(problem);
     } else if (team_patch(&changed, &old, before, after, problem)) {
@@ -194,13 +194,14 @@ bool setup_begin(const char *folder, const Team *team, Buffer *problem)
         save_problem(problem);
     } else if (team_parse(&empty, buffer_string(&old), problem)) {
         if (empty.count != 0) {
-            buffer_text(problem, T("team.ini 已經有角色了，請重新打開 crossplay。",
-                                   "team.ini already has characters. Please reopen crossplay."));
+            buffer_text(problem, T(".crossplay/team.ini 已經有角色了，請重新打開 crossplay。",
+                                   ".crossplay/team.ini already has characters. Please reopen "
+                                   "crossplay."));
         } else if (result == FILE_OK && (strcmp(empty.me, team->me) != 0
                    || empty.max_turns != team->max_turns
                    || empty.timeout_minutes != team->timeout_minutes)) {
-            buffer_text(problem, T("team.ini 剛剛被改過，請重新打開 crossplay。",
-                                   "team.ini just changed. Please reopen crossplay."));
+            buffer_text(problem, T(".crossplay/team.ini 剛剛被改過，請重新打開 crossplay。",
+                                   ".crossplay/team.ini just changed. Please reopen crossplay."));
         } else if (team_patch(&changed, &old, &empty, team, problem)) {
             ok = result == FILE_MISSING ? write_new(folder, roster, &changed)
                 : file_replace(roster, changed.data, changed.size);

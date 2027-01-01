@@ -13,6 +13,7 @@ enum {
     LABEL_WIDTH = 8,
     NOTE_ROWS = 3,          /* the buttons stay in the same place when less is written there */
     LIST_ROWS = 8,
+    LEAST_LINES = 3,
     LINE_COUNT = LINE_BUTTONS + 1,
     MAX_CHOICES = AI_COUNT + 1,
     /* What can be clicked. */
@@ -58,7 +59,8 @@ static void find_ais(Form *form)
     for (size_t i = 0; i < AI_COUNT; i++) {
         if (is_custom(&ais[i])) {
             custom = &ais[i];
-        } else if (ai_installed(&ais[i]) || &ais[i] == form->member.ai) {
+        } else if (ai_installed(&ais[i]) || &ais[i] == form->member.ai
+                   || &ais[i] == form->member.backup) {
             form->ais[form->ai_count++] = &ais[i];
         }
     }
@@ -80,6 +82,17 @@ void form_open(Form *form, FormKind kind, const Team *team, size_t index, const 
     form->member = member_copy(member);
     form->own_backup = kind == FORM_CHANGE;
     find_ais(form);
+}
+
+void form_left(Form *form, size_t index)
+{
+    if (form->index > index) {
+        form->index--;
+    }
+    form->sure = false;
+    if (form->team->count == 1 && form->button == 2) {
+        form->button = 1;       /* "cancel" is there now, because the last one cannot be removed */
+    }
 }
 
 /* Which lines there are, from top to bottom. */
@@ -169,7 +182,8 @@ static void choose(Form *form, size_t number)
         editor_set(&form->texts[LINE_MODEL], "");   /* every AI has other models */
     }
     if (!form->own_backup || member->backup == member->ai) {
-        set_backup(form, lineup_backup(member->ai, member->can));
+        /* Nobody expects that a program of their own hands the chat to a company. */
+        set_backup(form, is_custom(member->ai) ? NULL : lineup_backup(member->ai, member->can));
     }
 }
 
@@ -296,7 +310,9 @@ FormChoice form_key(Form *form, const Key *key, bool pasted)
     buffer_clear(&form->problem);
     form->sure = false;
     if (form->listing) {
-        list_key(form, key);
+        if (!pasted) {
+            list_key(form, key);
+        }
         return FORM_NOTHING;
     }
     switch (key->kind) {
@@ -407,17 +423,23 @@ static const char *wrong_name(const Form *form, const char *name)
     return wrong;
 }
 
-/* In team.ini every setting has one line, without anything that cannot be seen. */
+/* In team.ini every setting has one line. Letters that cannot be seen only belong into a
+   sentence, for example inside of an emoji. Names and commands must be what they look like. */
 static char *clean(const Form *form, Line line)
 {
+    bool sentence = line == LINE_ROLE || line == LINE_PERSONA;
     Buffer text = {0};
-    text_fit(&text, text_of(form, line), INT_MAX);
-    const char *start = buffer_string(&text);
-    start += strspn(start, " ");
-    size_t length = strlen(start);
-    while (length != 0 && start[length - 1] == ' ') {
-        length--;
+    for (const char *typed = text_of(form, line); *typed != '\0';) {
+        Glyph glyph = text_glyph(typed);
+        if (glyph.code < 32 || (glyph.code >= 127 && glyph.code < 160)) {
+            buffer_text(&text, " ");
+        } else if (sentence || !text_hidden(glyph.code)) {
+            buffer_add(&text, typed, (size_t)glyph.bytes);
+        }
+        typed += glyph.bytes;
     }
+    size_t length = text.size;
+    const char *start = text_trim(buffer_string(&text), &length);
     char *result = copy_bytes(start, length);
     buffer_free(&text);
     return result;
@@ -477,7 +499,7 @@ static const char *label_of(Line line)
     switch (line) {
     case LINE_NAME: return T("名字", "Name");
     case LINE_ROLE: return T("職務", "Job");
-    case LINE_COMMAND: return T("指令", "Runs");
+    case LINE_COMMAND: return T("指令", "Command");
     case LINE_MODEL: return T("模型", "Model");
     case LINE_PERSONA: return T("個性", "Style");
     case LINE_AI: return "AI";
@@ -493,7 +515,7 @@ static void add_empty(Buffer *out, const Form *form, Line line)
     if (line == LINE_ROLE) {
         buffer_text(out, USUAL_ROLE);
     } else if (line == LINE_MODEL) {
-        buffer_format(out, T("%s 自己的預設", "the usual one of %s"), ai_name(form->member.ai));
+        buffer_format(out, T("%s 自己的預設", "the default of %s"), ai_name(form->member.ai));
     } else if (line == LINE_PERSONA) {
         buffer_text(out, T("沒有特別設定", "nothing special"));
     }
@@ -514,7 +536,7 @@ static const char *help_for(const Form *form)
         return T("對話會從標準輸入傳給這個程式，它印出來的字就是回答。",
                  "The program gets the chat on its standard input. What it prints is the answer.");
     case LINE_MODEL:
-        return T("留空就用它自己的預設。", "Leave this empty for the usual one.");
+        return T("留空就用它自己的預設。", "Leave this empty for the default.");
     case LINE_PERSONA:
         return T("怎麼說話、怎麼做事。", "How this character talks and works.");
     case LINE_AI:
@@ -688,7 +710,7 @@ static void draw_form_keys(const Form *form, Screen *screen, int x, int y, int e
     if (choice) {
         hints[count++] = (KeyHint){"← →", T("換選項", "choose"), -1};
         if (form->line != LINE_CAN) {
-            hints[count++] = (KeyHint){T("空白鍵", "Space"), T("全部", "all"), -1};
+            hints[count++] = (KeyHint){T("空白鍵", "Space"), T("清單", "list"), -1};
         }
     } else if (form->line == LINE_BUTTONS) {
         hints[count++] = (KeyHint){"← →", T("換按鈕", "choose"), -1};
@@ -714,6 +736,9 @@ void form_draw(const Form *form, Screen *screen, const char *folder)
         gap = 0;
         notes = note;
     }
+    /* In a very low window the end of the notes is missing, and never all of the lines. */
+    int most = screen->height - (count < LEAST_LINES ? count : LEAST_LINES) - 4 - 4 * gap;
+    notes = notes < most ? notes : most;
     int room = screen->height - notes - 4 - 4 * gap;
     int shown = count < room ? count : room;
     int height = shown + notes + 4 + 4 * gap;
@@ -740,7 +765,9 @@ void form_draw(const Form *form, Screen *screen, const char *folder)
         list = draw_list(form, screen, box.x + 2, y + picked - first + 1, width - 4, keys);
     }
     if (bottom >= list) {
+        Area before = screen_clip(screen, (Area){box.x + 3, bottom, inside, notes});
         draw_note(form, screen, box.x + 3, bottom, inside, folder);
+        screen_clip(screen, before);
     }
     bottom += notes + gap;
     FormChoice buttons[3];
@@ -749,9 +776,11 @@ void form_draw(const Form *form, Screen *screen, const char *folder)
     for (size_t i = 0; i < button_count; i++) {
         const char *label = buttons[i] == FORM_SAVE ? T("存檔", "Save")
             : buttons[i] == FORM_CANCEL ? T("取消", "Cancel")
-            : form->sure ? T("確定移除", "Yes, remove") : T("移除", "Remove");
-        x = draw_button(screen, x, bottom, label, buttons[i] == FORM_REMOVE ? COLOR_BAD : COLOR_SOFT,
-                        i == form->button, CLICK_BUTTON + (int)i) + 2;
+            : !form->sure ? T("移除", "Remove")
+            : inside < 40 ? T("確定", "Yes") : T("確定移除", "Yes, remove");
+        x = draw_button(screen, x, bottom, label,
+                        buttons[i] == FORM_REMOVE ? COLOR_BAD : COLOR_SOFT, i == form->button,
+                        CLICK_BUTTON + (int)i) + 2;
     }
     draw_form_keys(form, screen, box.x + 3, keys, box.x + width - 2);
 }

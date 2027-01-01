@@ -27,7 +27,7 @@ static const char usage_chinese[] =
     "Crossplay：讓不同公司的 AI 扮演角色，在終端機裡一起聊天、一起工作。\n"
     "\n"
     "用法：\n"
-    "  crossplay             打開目前資料夾的聊天室，第一次會請你先創一個角色\n"
+    "  crossplay             打開目前資料夾的聊天室，第一次會先幫你配好一隊\n"
     "  crossplay say 訊息    說一句話，等大家回答完就結束，適合寫在腳本裡\n"
     "  crossplay check       請每個 AI 回一句話，確認都能使用\n"
     "  crossplay log         印出全部的對話\n"
@@ -44,7 +44,7 @@ static const char usage_english[] =
     "\n"
     "Usage:\n"
     "  crossplay                open the chat room of this folder. The first time\n"
-    "                           you make a character\n"
+    "                           it puts a team together for you\n"
     "  crossplay say MESSAGE    say one thing and leave when everybody has\n"
     "                           answered. Made for scripts\n"
     "  crossplay check          ask every AI for a word, to see that it works\n"
@@ -303,11 +303,18 @@ static int explain_end(TuiResult result)
         return EXIT_STOPPED;
     }
     if (result == TUI_UNUSABLE) {
-        terminal_print(TO_ERROR, T("這個終端機沒辦法顯示聊天室，請改用 Windows Terminal。"
-                                   "已經有角色的話，也可以用 crossplay say。\n",
-                                   "This terminal cannot show the chat room. Please use Windows "
-                                   "Terminal. If you already have characters, crossplay say "
-                                   "works too.\n"));
+#ifdef _WIN32
+        const char *other = "Windows Terminal";
+#else
+        const char *other = T("一般的終端機視窗", "a normal terminal window");
+#endif
+        Buffer text = {0};
+        buffer_format(&text, T("這裡沒辦法顯示聊天室，請改用%s。已經有角色的話，也可以用 "
+                               "crossplay say。\n",
+                               "The chat room cannot be shown here. Please use %s. If you already "
+                               "have characters, crossplay say works too.\n"), other);
+        terminal_print(TO_ERROR, "%s", text.data);
+        buffer_free(&text);
         return EXIT_USAGE;
     }
     return 0;

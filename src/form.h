@@ -54,6 +54,8 @@ typedef struct {
    It looks again which AIs this computer has. */
 void form_open(Form *form, FormKind kind, const Team *team, size_t index, const Member *member);
 void form_free(Form *form);
+/* Somebody else has left the room, so the others have new numbers. */
+void form_left(Form *form, size_t index);
 
 /* "pasted" says that this key is a part of a longer text. */
 FormChoice form_key(Form *form, const Key *key, bool pasted);

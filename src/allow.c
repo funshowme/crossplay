@@ -10,6 +10,7 @@ enum {
     MOST_NAME = 20,
     CAN_COUNT = CAN_RUN + 1,
     BUTTON_COUNT = 2,
+    LEAST_LINES = 3,
     /* What can be clicked. */
     CLICK_LINE = DO_ITEM,
     CLICK_BUTTON = CLICK_LINE + MAX_MEMBERS + 2,
@@ -133,8 +134,9 @@ static int draw_note(const Allow *allow, Screen *screen, int x, int y, int width
         member.can = allow->can[allow->line - 1];
         buffer_format(&text, T("%s%s。", "%s %s. "), member.name, team_can(&member));
     }
-    buffer_text(&text, T("從下一次回答開始照新的權限，也會寫進 team.ini。",
-                         "This counts from the next answer on, and is saved in team.ini."));
+    buffer_text(&text, T("從下一次回答開始照新的權限，之後打開這個資料夾也一樣。",
+                         "This counts from the next answer on, also when you open this folder "
+                         "again."));
     y += draw_words(screen, x, y, width, text.data, COLOR_WARN);
 
     buffer_clear(&text);
@@ -170,6 +172,15 @@ static void draw_line(const Allow *allow, Screen *screen, Area area, const Room 
     if (line == 0) {
         screen_text(screen, x, area.y, T("全部的人", "Everybody"),
                     picked ? COLOR_ACCENT | LOOK_BOLD : COLOR_DIM);
+        bool any = false;
+        for (size_t i = 0; i < allow->count; i++) {
+            any |= has_rights(room, i);
+        }
+        if (!any) {
+            draw_fit(screen, value, area.y, end - value,
+                     T("由各自的指令決定", "depends on their commands"), COLOR_DIM);
+            return;
+        }
     } else {
         const Member *member = room_member(room, line - 1);
         int look = (COLOR_MEMBER + (int)line - 1) | LOOK_BOLD;
@@ -201,7 +212,8 @@ void allow_draw(const Allow *allow, Screen *screen, const Room *room)
     int count = (int)allow->count + 1;
     int names = text_width(T("全部的人", "Everybody"), strlen(T("全部的人", "Everybody")));
     for (size_t i = 0; i < allow->count; i++) {
-        const char *name = room->team.members[i].name;
+        const Member *member = room_member(room, i);
+        const char *name = member == NULL ? room->team.members[i].name : member->name;
         int columns = text_width(name, strlen(name)) + 2;
         names = columns > names ? columns : names;
     }
@@ -215,6 +227,10 @@ void allow_draw(const Allow *allow, Screen *screen, const Room *room)
         gap = 0;
         notes = note;
     }
+    /* In a very low window the end of the notes is missing, and never all of the lines. */
+    int least = count < LEAST_LINES ? count : LEAST_LINES;
+    int notes_most = screen->height - least - 4 - 5 * gap;
+    notes = notes < notes_most ? notes : notes_most;
     int room_left = screen->height - notes - 4 - 5 * gap;
     int shown = count < room_left ? count : room_left;
     int height = shown + notes + 4 + 5 * gap;
@@ -231,7 +247,9 @@ void allow_draw(const Allow *allow, Screen *screen, const Room *room)
         y += first + i == 0 ? 1 + gap : 1;
     }
     y = box.y + height - 3 - notes - 2 * gap;
+    Area before = screen_clip(screen, (Area){box.x + 3, y, inside, notes});
     draw_note(allow, screen, box.x + 3, y, inside, room);
+    screen_clip(screen, before);
     y += notes + gap;
     bool on_buttons = allow->line == allow->count + 1;
     int x = draw_button(screen, box.x + 3, y, T("存檔", "Save"), COLOR_SOFT, allow->button == 0,

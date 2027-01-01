@@ -242,7 +242,7 @@ static void test_rejected_patch(void)
     buffer_clear(&problem);
     buffer_text(&ini, "can=run\n");
     CHECK(!team_patch(&out, &ini, &team, &team, &problem));
-    CHECK_TEXT(problem.data, "team.ini 剛剛被改過，請重新打開 crossplay。");
+    CHECK_TEXT(problem.data, ".crossplay/team.ini 剛剛被改過，請重新打開 crossplay。");
     CHECK_TEXT(out.data, "unchanged");
     team_free(&team);
     buffer_free(&ini);

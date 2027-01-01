@@ -606,8 +606,8 @@ static void test_changed_roster(void)
         {"─ 新角色 ─", DOWN DOWN DOWN DOWN DOWN LEFT LEFT ENTER, NULL},
         {"傳給 小艾", "/add 小吉" ENTER, keeps_settings},
         {"─ 新角色 ─", ENTER, break_roster},
-        {"team.ini 剛剛被改過，請重新打開 crossplay。", ENTER, raise_rights},
-        {"team.ini 剛剛被改過，請重新打開 crossplay。", ESCAPE, NULL},
+        {"請重新打開 crossplay。", ENTER, raise_rights},
+        {"請重新打開 crossplay。", ESCAPE, NULL},
         {"!小吉\n傳給 小艾", "/quit" ENTER, NULL},
         {NULL, NULL, NULL}
     };
@@ -625,9 +625,9 @@ static void test_changed_roster(void)
     static const Step first[] = {
         {"用這一隊開始", OWN, NULL},
         {"─ 新角色 ─", ENTER, add_stranger},
-        {"team.ini 已經有角色了，請重新打開 crossplay。", ESCAPE, NULL},
+        {"team.ini 已經有角色了", ESCAPE, NULL},
         {"!新角色 ─\n用這一隊開始", LEFT LEFT ENTER, NULL},
-        {"team.ini 已經有角色了，請重新打開 crossplay。", ESCAPE, NULL},
+        {"team.ini 已經有角色了", ESCAPE, NULL},
         {NULL, NULL, NULL}
     };
     CHECK(play(first) == EXIT_STOPPED);
@@ -814,6 +814,54 @@ static void test_edit(void)
                "can = run\n\n# 寫程式的\n");
     buffer_free(&roster);
     CHECK(!contains("mock/claude-1.args", "Bash") && contains("mock/claude-2.args", "Bash"));
+}
+
+/* Whoever leaves after the answer gets nothing new, and the others get other numbers then. */
+static void test_gone(void)
+{
+    use_three("gone");
+    write_text("mock/claude.txt", "!wait go-1\n再見");
+    write_text("mock/agy.txt", "我是小吉");
+    static const Step steps[] = {
+        {"傳給 小艾", "嗨" ENTER, NULL},
+        {"正在想…", "/edit 小艾" ENTER, NULL},
+        {"─ 改角色 ─\n名字    小艾", UP RIGHT ENTER, NULL},
+        {"要讓小艾離開聊天室嗎？", ENTER, NULL},
+        /* With these spaces it is the name in the column on the left. */
+        {"!─ 改角色 ─\n傳給 阿德\n改阿德", CLICK "小艾   ", to_ade},
+        {"這個角色說完就會離開\n傳給 阿德", "/edit ", NULL},
+        {"│ /edit \n│ ● 阿德  工程師 · Codex\n!│ ● 小艾  產品經理", CTRL_U "@", NULL},
+        {"│ @\n│ ● 阿德  工程師 · Codex\n!│ ● 小艾  產品經理", CTRL_U TAB, NULL},
+        {"傳給 小吉", "你看", to_gigi},
+        {"│ 你看\n傳給 小吉\n改小吉", "", let_go},
+        {"※ 小艾離開了聊天室。\n傳給 小吉\n改小吉\n!Esc 停止", ENTER, NULL},
+        {"    @小吉 你看\n  我是小吉\n!Esc 停止", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(steps) == 0);
+    CHECK(!contains(".crossplay/team.ini", "小艾"));
+}
+
+/* Until the speaker has finished, the old name is for the talk and the new one for the tables.
+   The list of names is open when that changes. */
+static void test_new_name(void)
+{
+    use_three("new-name");
+    write_text("mock/claude.txt", "!wait go-1\n好");
+    static const Step steps[] = {
+        {"傳給 小艾", "嗨" ENTER, NULL},
+        {"正在想…", "/edit 小艾" ENTER, NULL},
+        {"─ 改角色 ─\n名字    小艾", CTRL_U "名字很長很長的小愛" ENTER, NULL},
+        {"存好了，等小艾說完這一次就會生效", "/edit ", NULL},
+        {"│ ● 名字很長很長的小愛  產品經理 · Claude", CTRL_U "/permission" ENTER, NULL},
+        {"─ 每個角色的權限 ─\n● 名字很長很長的小愛  ", ESCAPE, NULL},
+        {"!─ 每個角色的權限 ─", "@", NULL},
+        {"│ ● 小艾  產品經理 · Claude", "", let_go},
+        {"※ 小艾改名叫名字很長很長的小愛。\n│ ● 名字很長很長的小愛  產品經理 · Claude", ENTER, NULL},
+        {"│ @名字很長很長的小愛 \n傳給 名字很長很長的小愛", CTRL_U "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(steps) == 0);
 }
 
 /* One table for what everybody may do. */
@@ -1620,6 +1668,8 @@ int main(int argc, char **argv)
     test_changed_roster();
     test_change_proposal();
     test_edit();
+    test_gone();
+    test_new_name();
     test_permission();
     test_name();
     test_list();

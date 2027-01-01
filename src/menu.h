@@ -2,16 +2,18 @@
 #define CROSSPLAY_MENU_H
 
 #include "editor.h"
+#include "room.h"
 #include "screen.h"
-#include "team.h"
 
 /* The list that appears above the input after "/" or "@". */
 
 /* One line of it. */
 typedef struct {
-    const char *name;       /* a command, or somebody who can be mentioned */
+    const char *name;       /* a command, or somebody who can be mentioned. Like "about", it
+                               is only good until the team changes */
     const char *about;
     int member;             /* who it is, or -1 */
+    const Ai *ai;
 } Item;
 
 enum { MAX_ITEMS = 16 };
@@ -28,15 +30,14 @@ typedef struct {
 
 void menu_free(Menu *menu);
 /* Looks at the message that is being typed and finds what fits. */
-void menu_update(Menu *menu, const Team *team, const Editor *editor);
+void menu_update(Menu *menu, const Room *room, const Editor *editor);
 /* Goes to another line. After the last one comes the first one. */
 void menu_move(Menu *menu, int lines);
 void menu_close(Menu *menu);
 /* Puts the chosen line into the message. */
 void menu_complete(Menu *menu, Editor *editor);
 /* Draws the list so that it ends above "bottom". */
-void menu_draw(const Menu *menu, Screen *screen, int x, int top, int bottom, int width,
-               const Team *team);
+void menu_draw(const Menu *menu, Screen *screen, int x, int top, int bottom, int width);
 
 /* Whether the whole text is a command. Anything else that starts with "/" is a message. */
 bool menu_is_command(const char *text);
