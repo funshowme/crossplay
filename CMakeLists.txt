@@ -93,6 +93,7 @@ if(BUILD_TESTING)
     add_test(NAME tui COMMAND test_tui "$<TARGET_FILE:mock_ai>" "${work}/tui")
     set_tests_properties(files start lineup form acp process turn room tui
         PROPERTIES FIXTURES_REQUIRED files TIMEOUT 60)
+    set_tests_properties(terminal PROPERTIES TIMEOUT 60)
     # This one starts the whole program, which would use the language of the computer.
     set_tests_properties(tui PROPERTIES ENVIRONMENT "CROSSPLAY_LANG=zh")
 

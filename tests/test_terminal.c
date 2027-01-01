@@ -304,6 +304,30 @@ static void test_sigwinch_wake(void)
     close(human);
 }
 
+/* macOS waits in terminal_stop until somebody has read everything that was printed. A real
+   terminal always does, and here another process has to. */
+static void stop_while_reading(int human, Buffer *seen)
+{
+    int result[2];
+    if (pipe(result) != 0) {
+        CHECK(false);
+        return;
+    }
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (pid == 0) {
+        drain_fd(human, seen, 5000);
+        ssize_t count = write(result[1], buffer_string(seen), seen->size);
+        _exit(count == (ssize_t)seen->size ? 0 : 1);
+    }
+    close(result[1]);
+    terminal_stop();
+    drain_fd(result[0], seen, 5000);
+    close(result[0]);
+    int status = 1;
+    CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
+
 static void test_palette_and_pty(void)
 {
     int saved_in = dup(STDIN_FILENO);
@@ -423,8 +447,7 @@ static void test_palette_and_pty(void)
     CHECK_TEXT(buffer_string(&seen), "好\r\n");
 
     buffer_clear(&seen);
-    terminal_stop();
-    drain_fd(human, &seen, 50);
+    stop_while_reading(human, &seen);
     CHECK_TEXT(buffer_string(&seen), expected_leave);
     CHECK(tcgetattr(STDIN_FILENO, &after) == 0);
     check_termios_restored(&before, &after);
