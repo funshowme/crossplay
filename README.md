@@ -451,6 +451,46 @@ ctest --test-dir build-windows --output-on-failure
 
 各家工具的輸出格式之後可能會改，遇到問題請先執行 `crossplay check`。
 
+## 十一、更多 AI
+
+### 照公開資料加的，還沒測過
+
+| AI | 名單裡的寫法 | 要找的程式 | 登入方式 |
+| --- | --- | --- | --- |
+| [Amp](https://github.com/tao12345666333/amp-acp) | `amp-acp` | `amp-acp` | 執行 `amp login` |
+| [Auggie CLI](https://www.augmentcode.com/) | `auggie` | `auggie` | 執行 `auggie login` |
+| [Autohand Code](https://github.com/autohandai/code-cli/blob/main/docs/guides/ACP.md) | `autohand` | `autohand` | 執行 `autohand --login` |
+| [Bob](https://bob.ibm.com) | `bob` | `bob` | 執行 `bob` |
+| [Cline](https://cline.bot/cli) | `cline` | `cline` | 執行 `cline auth` |
+| [Codebuddy Code](https://www.codebuddy.cn/cli/) | `codebuddy-code` | `codebuddy` | 執行 `codebuddy` |
+| [Cortex Code](https://docs.snowflake.com/en/user-guide/cortex-code/cortex-code) | `cortex-code` | `cortex` | 執行 `cortex auth login` |
+| [crow-cli](https://crow-ai.dev) | `crow-cli` | `crow-cli` | 執行 `crow-cli init` |
+| [Cursor](https://cursor.com/docs/cli/acp) | `cursor` | `cursor-agent` | 執行 `cursor-agent login` |
+| [DeepAgents](https://docs.langchain.com/oss/javascript/deepagents/overview) | `deepagents` | `deepagents-acp` | 照它的說明 |
+| [Devin](https://docs.devin.ai/cli) | `devin` | `devin` | 執行 `devin auth login` |
+| [DimCode](https://dimagent.cn/) | `dimcode` | `dimcode` | 照它的說明 |
+| [Dirac](https://dirac.run) | `dirac` | `dirac` | 執行 `dirac auth` |
+| [Gemini CLI](https://geminicli.com) | `gemini` | `gemini` | 執行 `gemini` |
+| [GitHub Copilot](https://github.com/features/copilot/cli/) | `github-copilot-cli` | `copilot` | 執行 `copilot login` |
+| [GitLab Duo](https://docs.gitlab.com/user/gitlab_duo_cli/use/#use-the-gitlab-duo-cli-in-an-acp-client) | `gitlab-duo` | `duo` | 執行 `glab auth login` |
+| [GLM Agent](https://github.com/stefandevo/glm-acp-agent) | `glm-acp-agent` | `glm-acp-agent` | 執行 `glm-acp-agent --setup` |
+| [goose](https://block.github.io/goose/) | `goose` | `goose` | 執行 `goose configure` |
+| [Harn](https://harnlang.com) | `harn` | `harn` | 照它的說明 |
+| [Junie](https://junie.jetbrains.com) | `junie` | `junie` | 執行 `junie` |
+| [Kilo](https://kilo.ai/) | `kilo` | `kilo` | 執行 `kilo auth` |
+| [Kimchi](https://kimchi.dev) | `kimchi` | `kimchi` | 執行 `kimchi login` |
+| [Kimi Code](https://moonshotai.github.io/kimi-code/) | `kimi-code` | `kimi` | 執行 `kimi` |
+| [Kiro CLI](https://kiro.dev/docs/cli/acp/) | `kiro` | `kiro-cli` | 執行 `kiro-cli login` |
+| [MiniMax Code](https://agent.minimax.io) | `minimax-code` | `mcode` | 執行 `mcode login` |
+| [Minion Code](https://github.com/femto/minion-code) | `minion-code` | `minion-code` | 照它的說明 |
+| [Mistral Vibe](https://mistral.ai/products/vibe) | `mistral-vibe` | `vibe-acp` | 執行 `vibe` |
+| [Muse Code](https://dev.meta.ai/docs/muse-code) | `muse-code` | `muse` | 執行 `muse` |
+| [Nova](https://www.compassap.ai/portfolio/nova.html) | `nova` | `nova` | 執行 `nova setup` |
+| [pi ACP](https://github.com/svkozak/pi-acp) | `pi-acp` | `pi-acp` | 照它的說明 |
+| [Poolside](https://poolside.ai) | `poolside` | `pool` | 執行 `pool login` |
+| [Qwen Code](https://qwenlm.github.io/qwen-code-docs/en/users/overview) | `qwen-code` | `qwen` | 執行 `qwen` |
+| [Stakpak](https://stakpak.dev) | `stakpak` | `stakpak` | 執行 `stakpak auth login` |
+
 ## 參考資料
 
 - [Grok Bot 介紹](https://docs.grok.com/grok-bot/overview)、[Grok Bot 的群組聊天](https://docs.grok.com/grok-bot/chat-and-collaboration)

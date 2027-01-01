@@ -54,3 +54,26 @@ foreach(system IN LISTS systems)
         endif()
     endforeach()
 endforeach()
+
+# Every AI in ai.c that starts a program over ACP has to be in both README tables.
+file(STRINGS "${SOURCE}/src/ai.c" listed REGEX "\\.program = .*\\.acp = ")
+list(LENGTH listed count)
+if(count LESS 30)
+    message(SEND_ERROR "src/ai.c has only ${count} AIs with .program and .acp; "
+                       "README.md and README.en.md need at least 30")
+endif()
+foreach(row IN LISTS listed)
+    string(REGEX REPLACE ".*\\.id = \"([^\"]*)\".*" "\\1" id "${row}")
+    string(REGEX REPLACE ".*\\.name = \"([^\"]*)\".*" "\\1" name "${row}")
+    string(REGEX REPLACE ".*\\.program = \"([^\"]*)\".*" "\\1" program "${row}")
+    foreach(readme README.md README.en.md)
+        file(READ "${SOURCE}/${readme}" text)
+        string(REGEX MATCH
+            "\\[${name}\\]\\(https:[^)]*\\) \\| \`${id}\` \\| \`${program}\` \\|"
+            found "${text}")
+        if(found STREQUAL "")
+            message(SEND_ERROR "${readme} is missing or has a wrong row for "
+                               "${name} (${id}, ${program})")
+        endif()
+    endforeach()
+endforeach()

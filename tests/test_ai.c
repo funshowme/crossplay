@@ -4,6 +4,7 @@
 #include "ai.h"
 #include "check.h"
 #include "files.h"
+#include "text.h"
 
 #include <stdlib.h>
 
@@ -344,8 +345,60 @@ static void test_failures(void)
                   FAIL_OTHER, "took 14290 ms");
 }
 
+/* The list has each AI once, good names and login text, and the ACP rows. */
+static void test_list(void)
+{
+    static const char *const first[] = {"claude", "codex", "agy", "opencode", "grok"};
+    size_t acp_count = 0;
+    CHECK(AI_COUNT == 39);
+    for (size_t i = 0; i < 5; i++) {
+        CHECK_TEXT(ais[i].id, first[i]);
+    }
+    CHECK_TEXT(ais[AI_COUNT - 1].id, "custom");
+
+    for (size_t i = 0; i < AI_COUNT; i++) {
+        const Ai *ai = &ais[i];
+        CHECK(ai->id != NULL && ai->id[0] != '\0');
+        if (ai->id == NULL) {
+            continue;
+        }
+        size_t length = strlen(ai->id) + 1;
+        CHECK(ai_find(ai->id) == ai);
+        for (const char *p = ai->id; *p != '\0'; p++) {
+            CHECK((*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') || *p == '-');
+        }
+        for (size_t j = 0; j < AI_COUNT; j++) {
+            if (j == i) {
+                continue;
+            }
+            CHECK(!text_same(ai->id, ais[j].id, length));
+            CHECK(ais[j].name != NULL && !text_same(ai->id, ais[j].name, length));
+        }
+        if (ai->acp == NULL) {
+            continue;
+        }
+        acp_count++;
+        if (ai->program != NULL) {
+            CHECK(ai->prepare == NULL && ai->event == NULL);
+        }
+        CHECK(ai->name != NULL && ai->name[0] != '\0');
+        CHECK(ai->login[0] != NULL && ai->login[0][0] != '\0');
+        CHECK(ai->login[1] != NULL && ai->login[1][0] != '\0');
+        if (ai->login[1] == NULL) {
+            continue;
+        }
+        for (const char *p = ai->login[1]; *p != '\0';) {
+            Glyph glyph = text_glyph(p);
+            CHECK(glyph.code < 0x3000);
+            p += glyph.bytes;
+        }
+    }
+    CHECK(acp_count >= 30);
+}
+
 int main(int argc, char **argv)
 {
+    test_list();
     test_commands();
     test_recordings(argc > 1 ? argv[1] : "tests/events");
     test_tokens();

@@ -10,6 +10,10 @@ enum { MAX_LISTED = 100, MAX_COMMAND = 200, MAX_ERROR = 600 };   /* the last two
 
 static void custom_prepare(Launch *launch, const Ask *ask);
 
+/* How the human signs in, in both languages. */
+#define RUN(command) {"執行 " command, "run " command}
+#define SEE_ITS_HELP {"照它的說明登入", "sign in the way it explains"}
+
 const Ai ais[AI_COUNT] = {
     {.id = "claude", .name = "Claude", .program = "claude", .variable = "CROSSPLAY_CLAUDE",
      .login = {"執行 claude，再輸入 /login", "run claude, then type /login"},
@@ -27,6 +31,69 @@ const Ai ais[AI_COUNT] = {
     {.id = "grok", .name = "Grok", .program = "grok", .variable = "CROSSPLAY_GROK",
      .login = {"執行 grok login", "run grok login"},
      .guarded = true, .prepare = grok_prepare, .event = claude_event},
+    /* These speak the Agent Client Protocol (acp.c). One line for each, with the options that
+       start it. */
+    {.id = "amp-acp", .name = "Amp", .program = "amp-acp", .acp = "", .login = RUN("amp login")},
+    {.id = "auggie", .name = "Auggie CLI", .program = "auggie", .acp = "--acp",
+     .login = RUN("auggie login")},
+    {.id = "autohand", .name = "Autohand Code", .program = "autohand", .acp = "--acp",
+     .login = RUN("autohand --login")},
+    {.id = "bob", .name = "Bob", .program = "bob", .acp = "acp", .common = true,
+     .login = RUN("bob")},
+    {.id = "cline", .name = "Cline", .program = "cline", .acp = "--acp",
+     .login = RUN("cline auth")},
+    {.id = "codebuddy-code", .name = "Codebuddy Code", .program = "codebuddy", .acp = "--acp",
+     .login = RUN("codebuddy")},
+    {.id = "cortex-code", .name = "Cortex Code", .program = "cortex", .acp = "acp serve",
+     .common = true, .login = RUN("cortex auth login")},
+    {.id = "crow-cli", .name = "crow-cli", .program = "crow-cli", .acp = "acp",
+     .login = RUN("crow-cli init")},
+    {.id = "cursor", .name = "Cursor", .program = "cursor-agent", .acp = "acp",
+     .login = RUN("cursor-agent login")},
+    {.id = "deepagents", .name = "DeepAgents", .program = "deepagents-acp", .acp = "",
+     .login = SEE_ITS_HELP},
+    {.id = "devin", .name = "Devin", .program = "devin", .acp = "acp",
+     .login = RUN("devin auth login")},
+    {.id = "dimcode", .name = "DimCode", .program = "dimcode", .acp = "acp", .login = SEE_ITS_HELP},
+    {.id = "dirac", .name = "Dirac", .program = "dirac", .acp = "--acp",
+     .login = RUN("dirac auth")},
+    {.id = "gemini", .name = "Gemini CLI", .program = "gemini", .acp = "--acp",
+     .login = RUN("gemini")},
+    {.id = "github-copilot-cli", .name = "GitHub Copilot", .program = "copilot", .acp = "--acp",
+     .common = true, .login = RUN("copilot login")},
+    {.id = "gitlab-duo", .name = "GitLab Duo", .program = "duo", .acp = "acp", .common = true,
+     .login = RUN("glab auth login")},
+    {.id = "glm-acp-agent", .name = "GLM Agent", .program = "glm-acp-agent", .acp = "",
+     .login = RUN("glm-acp-agent --setup")},
+    {.id = "goose", .name = "goose", .program = "goose", .acp = "acp", .common = true,
+     .login = RUN("goose configure")},
+    {.id = "harn", .name = "Harn", .program = "harn", .acp = "serve acp", .login = SEE_ITS_HELP},
+    {.id = "junie", .name = "Junie", .program = "junie", .acp = "--acp=true",
+     .login = RUN("junie")},
+    {.id = "kilo", .name = "Kilo", .program = "kilo", .acp = "acp", .common = true,
+     .login = RUN("kilo auth")},
+    {.id = "kimchi", .name = "Kimchi", .program = "kimchi", .acp = "--mode acp",
+     .login = RUN("kimchi login")},
+    {.id = "kimi-code", .name = "Kimi Code", .program = "kimi", .acp = "acp", .login = RUN("kimi")},
+    {.id = "kiro", .name = "Kiro CLI", .program = "kiro-cli", .acp = "acp",
+     .login = RUN("kiro-cli login")},
+    {.id = "minimax-code", .name = "MiniMax Code", .program = "mcode", .acp = "acp", .common = true,
+     .login = RUN("mcode login")},
+    {.id = "minion-code", .name = "Minion Code", .program = "minion-code", .acp = "acp",
+     .login = SEE_ITS_HELP},
+    {.id = "mistral-vibe", .name = "Mistral Vibe", .program = "vibe-acp", .acp = "",
+     .login = RUN("vibe")},
+    {.id = "muse-code", .name = "Muse Code", .program = "muse", .acp = "acp", .common = true,
+     .login = RUN("muse")},
+    {.id = "nova", .name = "Nova", .program = "nova", .acp = "acp", .common = true,
+     .login = RUN("nova setup")},
+    {.id = "pi-acp", .name = "pi ACP", .program = "pi-acp", .acp = "", .login = SEE_ITS_HELP},
+    {.id = "poolside", .name = "Poolside", .program = "pool", .acp = "acp", .common = true,
+     .login = RUN("pool login")},
+    {.id = "qwen-code", .name = "Qwen Code", .program = "qwen", .acp = "--acp",
+     .login = RUN("qwen")},
+    {.id = "stakpak", .name = "Stakpak", .program = "stakpak", .acp = "acp",
+     .login = RUN("stakpak auth login")},
     {.id = "custom", .name = "自訂程式",
      .login = {"照那個程式的說明登入", "sign in the way that program explains"},
      .prepare = custom_prepare}
@@ -54,7 +121,7 @@ const char *ai_login(const Ai *ai)
 
 static char *program_of(const Ai *ai)
 {
-    char *program = process_getenv(ai->variable);
+    char *program = ai->variable == NULL ? NULL : process_getenv(ai->variable);
     return program == NULL ? copy_text(ai->program) : program;
 }
 

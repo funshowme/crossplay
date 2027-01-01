@@ -90,7 +90,7 @@ typedef struct {
     void (*event)(Reply *reply, Json event);    /* NULL when the output is plain text */
 } Ai;
 
-enum { AI_COUNT = 6 };
+enum { AI_COUNT = 39 };
 extern const Ai ais[AI_COUNT];
 
 /* Returns NULL for an unknown word. */

@@ -454,6 +454,46 @@ Not tested yet:
 
 The output of these tools may change later. If something does not work, please run `crossplay check` first.
 
+## 11. More AIs
+
+### Added from public information, not tried yet
+
+| AI | In the team file | Program | Signing in |
+| --- | --- | --- | --- |
+| [Amp](https://github.com/tao12345666333/amp-acp) | `amp-acp` | `amp-acp` | Run `amp login` |
+| [Auggie CLI](https://www.augmentcode.com/) | `auggie` | `auggie` | Run `auggie login` |
+| [Autohand Code](https://github.com/autohandai/code-cli/blob/main/docs/guides/ACP.md) | `autohand` | `autohand` | Run `autohand --login` |
+| [Bob](https://bob.ibm.com) | `bob` | `bob` | Run `bob` |
+| [Cline](https://cline.bot/cli) | `cline` | `cline` | Run `cline auth` |
+| [Codebuddy Code](https://www.codebuddy.cn/cli/) | `codebuddy-code` | `codebuddy` | Run `codebuddy` |
+| [Cortex Code](https://docs.snowflake.com/en/user-guide/cortex-code/cortex-code) | `cortex-code` | `cortex` | Run `cortex auth login` |
+| [crow-cli](https://crow-ai.dev) | `crow-cli` | `crow-cli` | Run `crow-cli init` |
+| [Cursor](https://cursor.com/docs/cli/acp) | `cursor` | `cursor-agent` | Run `cursor-agent login` |
+| [DeepAgents](https://docs.langchain.com/oss/javascript/deepagents/overview) | `deepagents` | `deepagents-acp` | See its documentation |
+| [Devin](https://docs.devin.ai/cli) | `devin` | `devin` | Run `devin auth login` |
+| [DimCode](https://dimagent.cn/) | `dimcode` | `dimcode` | See its documentation |
+| [Dirac](https://dirac.run) | `dirac` | `dirac` | Run `dirac auth` |
+| [Gemini CLI](https://geminicli.com) | `gemini` | `gemini` | Run `gemini` |
+| [GitHub Copilot](https://github.com/features/copilot/cli/) | `github-copilot-cli` | `copilot` | Run `copilot login` |
+| [GitLab Duo](https://docs.gitlab.com/user/gitlab_duo_cli/use/#use-the-gitlab-duo-cli-in-an-acp-client) | `gitlab-duo` | `duo` | Run `glab auth login` |
+| [GLM Agent](https://github.com/stefandevo/glm-acp-agent) | `glm-acp-agent` | `glm-acp-agent` | Run `glm-acp-agent --setup` |
+| [goose](https://block.github.io/goose/) | `goose` | `goose` | Run `goose configure` |
+| [Harn](https://harnlang.com) | `harn` | `harn` | See its documentation |
+| [Junie](https://junie.jetbrains.com) | `junie` | `junie` | Run `junie` |
+| [Kilo](https://kilo.ai/) | `kilo` | `kilo` | Run `kilo auth` |
+| [Kimchi](https://kimchi.dev) | `kimchi` | `kimchi` | Run `kimchi login` |
+| [Kimi Code](https://moonshotai.github.io/kimi-code/) | `kimi-code` | `kimi` | Run `kimi` |
+| [Kiro CLI](https://kiro.dev/docs/cli/acp/) | `kiro` | `kiro-cli` | Run `kiro-cli login` |
+| [MiniMax Code](https://agent.minimax.io) | `minimax-code` | `mcode` | Run `mcode login` |
+| [Minion Code](https://github.com/femto/minion-code) | `minion-code` | `minion-code` | See its documentation |
+| [Mistral Vibe](https://mistral.ai/products/vibe) | `mistral-vibe` | `vibe-acp` | Run `vibe` |
+| [Muse Code](https://dev.meta.ai/docs/muse-code) | `muse-code` | `muse` | Run `muse` |
+| [Nova](https://www.compassap.ai/portfolio/nova.html) | `nova` | `nova` | Run `nova setup` |
+| [pi ACP](https://github.com/svkozak/pi-acp) | `pi-acp` | `pi-acp` | See its documentation |
+| [Poolside](https://poolside.ai) | `poolside` | `pool` | Run `pool login` |
+| [Qwen Code](https://qwenlm.github.io/qwen-code-docs/en/users/overview) | `qwen-code` | `qwen` | Run `qwen` |
+| [Stakpak](https://stakpak.dev) | `stakpak` | `stakpak` | Run `stakpak auth login` |
+
 ## References
 
 - [About Grok Bot](https://docs.grok.com/grok-bot/overview) and [its group chats](https://docs.grok.com/grok-bot/chat-and-collaboration)
