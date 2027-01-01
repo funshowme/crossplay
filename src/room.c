@@ -42,7 +42,7 @@ static void restore_memory(Room *room)
         }
         const Member *member = &room->team.members[index];
         const Ai *ai = ai_find(message->ai);
-        if (ai == NULL || ai->program == NULL) {
+        if (ai == NULL || !ai_can_work(ai)) {
             continue;
         }
         size_t seen = message->seen < i ? message->seen : i;
@@ -383,7 +383,7 @@ void room_explain(Buffer *out, const Ai *ai, const Member *member, Failure failu
     const char *name = ai_name(ai);
     switch (failure) {
     case FAIL_MISSING:
-        if (ai->program == NULL) {
+        if (ai_own_command(ai)) {
             buffer_format(out, T("找不到要執行的程式：%s", "there is no such program: %s"), member->command);
         } else {
             buffer_format(out, T("這台電腦找不到 %s，要先安裝它的命令列工具（%s）",
@@ -663,7 +663,7 @@ Change room_allow(Room *room, const Can can[MAX_MEMBERS], Buffer *problem)
     Team after = before;
     for (size_t i = 0; i < room->team.count; i++) {
         const Member *member = room_member(room, i);
-        if (member != NULL && member->ai->program != NULL) {
+        if (member != NULL && ai_can_work(member->ai)) {
             after.members[saved_index(room, i)].can = can[i];
         }
     }
@@ -673,7 +673,7 @@ Change room_allow(Room *room, const Can can[MAX_MEMBERS], Buffer *problem)
     Change result = CHANGE_NOW;
     for (size_t i = 0; i < room->team.count; i++) {
         const Member *member = room_member(room, i);
-        if (member == NULL || member->ai->program == NULL || member->can == can[i]) {
+        if (member == NULL || !ai_can_work(member->ai) || member->can == can[i]) {
             continue;
         }
         if ((int)i == room->speaker) {

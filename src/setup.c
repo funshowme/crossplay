@@ -64,11 +64,11 @@ static bool can_create(bool chat)
             return true;
         }
     }
-    terminal_print(TO_ERROR, T("這台電腦找不到可以用的 AI。請先安裝並登入至少一個命令列工具：\n"
-                   "claude、codex、agy（Antigravity）、opencode 或 grok。安裝方式請看 README。\n",
-                   "There is no AI on this computer. Please install at least one of these tools\n"
-                   "and sign in: claude, codex, agy (Antigravity), opencode or grok.\n"
-                   "The README explains how.\n"));
+    terminal_print(TO_ERROR, T("這台電腦找不到可以用的 AI。請先安裝並登入至少一家的命令列工具，\n"
+                   "例如 Claude Code 或 Codex。全部的名單和安裝方式在 README。\n",
+                   "There is no AI on this computer. Please install the command-line tool of at\n"
+                   "least one, for example Claude Code or Codex, and sign in. The README lists\n"
+                   "all of them and explains how.\n"));
     return false;
 }
 

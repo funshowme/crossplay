@@ -9,7 +9,7 @@
 #include <string.h>
 
 enum {
-    FORM_WIDTH = 66,
+    FORM_WIDTH = 74,        /* wide enough for the names of four AIs and the other ways */
     LABEL_WIDTH = 8,
     NOTE_ROWS = 3,          /* the buttons stay in the same place when less is written there */
     LIST_ROWS = 8,
@@ -36,11 +36,6 @@ static const char *text_of(const Form *form, Line line)
     return buffer_string(&form->texts[line].text);
 }
 
-static bool is_custom(const Ai *ai)
-{
-    return ai->program == NULL;
-}
-
 void form_free(Form *form)
 {
     for (int i = 0; i < TEXT_LINES; i++) {
@@ -54,17 +49,14 @@ void form_free(Form *form)
 
 static void find_ais(Form *form)
 {
-    const Ai *custom = NULL;
     form->ai_count = 0;
     for (size_t i = 0; i < AI_COUNT; i++) {
-        if (is_custom(&ais[i])) {
-            custom = &ais[i];
-        } else if (ai_installed(&ais[i]) || &ais[i] == form->member.ai
-                   || &ais[i] == form->member.backup) {
-            form->ais[form->ai_count++] = &ais[i];
+        const Ai *ai = &ais[i];
+        if (ai_own_command(ai) || ai_installed(ai) || ai == form->member.ai
+            || ai == form->member.backup) {
+            form->ais[form->ai_count++] = ai;
         }
     }
-    form->ais[form->ai_count++] = custom;
 }
 
 void form_open(Form *form, FormKind kind, const Team *team, size_t index, const Member *member)
@@ -101,12 +93,17 @@ static size_t lines_of(const Form *form, Line lines[LINE_COUNT])
     size_t count = 0;
     lines[count++] = LINE_NAME;
     if (form->kind != FORM_ME) {
-        bool custom = is_custom(form->member.ai);
+        bool works = ai_can_work(form->member.ai);
         lines[count++] = LINE_ROLE;
         lines[count++] = LINE_AI;
-        lines[count++] = custom ? LINE_COMMAND : LINE_MODEL;
+        if (ai_own_command(form->member.ai)) {
+            lines[count++] = LINE_COMMAND;
+        }
+        if (works) {
+            lines[count++] = LINE_MODEL;
+        }
         lines[count++] = LINE_PERSONA;
-        if (!custom) {
+        if (works) {
             lines[count++] = LINE_CAN;
         }
         lines[count++] = LINE_BACKUP;
@@ -126,6 +123,12 @@ static size_t buttons_of(const Form *form, FormChoice buttons[3])
     return count;
 }
 
+static const char *ai_label(const Ai *ai)
+{
+    return !ai_own_command(ai) ? ai_name(ai)
+        : ai_can_work(ai) ? T("其他 AI", "other AI") : T("其他", "other");
+}
+
 /* The names are longer when the others are not next to the picked one. */
 static Choices choices_of(const Form *form, Line line)
 {
@@ -142,14 +145,14 @@ static Choices choices_of(const Form *form, Line line)
     }
     for (size_t i = 0; i < form->ai_count; i++) {
         const Ai *ai = form->ais[i];
-        if (line == LINE_BACKUP && (ai == form->member.ai || is_custom(ai))) {
+        if (line == LINE_BACKUP && (ai == form->member.ai || ai_own_command(ai))) {
             continue;
         }
         if (ai == (line == LINE_AI ? form->member.ai : form->member.backup)) {
             all.picked = all.count;
         }
         all.ais[all.count] = ai;
-        all.labels[all.count++] = is_custom(ai) ? T("其他", "other") : ai_name(ai);
+        all.labels[all.count++] = ai_label(ai);
     }
     return all;
 }
@@ -183,7 +186,8 @@ static void choose(Form *form, size_t number)
     }
     if (!form->own_backup || member->backup == member->ai) {
         /* Nobody expects that a program of their own hands the chat to a company. */
-        set_backup(form, is_custom(member->ai) ? NULL : lineup_backup(member->ai, member->can));
+        set_backup(form, ai_own_command(member->ai) ? NULL
+                   : lineup_backup(member->ai, member->can));
     }
 }
 
@@ -202,7 +206,7 @@ static bool has_part(const char *name, const char *part)
     return false;
 }
 
-/* The choices that fit to what was typed. The way to use any other program is always there. */
+/* The choices that fit to what was typed. The ways to use any other program are always there. */
 static size_t find_choices(const Form *form, const Choices *all, size_t found[MAX_CHOICES])
 {
     const char *wanted = buffer_string(&form->wanted.text);
@@ -210,7 +214,7 @@ static size_t find_choices(const Form *form, const Choices *all, size_t found[MA
     for (size_t i = 0; i < all->count; i++) {
         const Ai *ai = all->ais[i];
         if (has_part(all->labels[i], wanted) || (ai != NULL && has_part(ai->id, wanted))
-            || (ai != NULL && is_custom(ai))) {
+            || (ai != NULL && ai_own_command(ai))) {
             found[count++] = i;
         }
     }
@@ -462,13 +466,14 @@ bool form_finish(Form *form, Member *member)
     const char *wrong = wrong_name(form, member->name);
     Line line = LINE_NAME;
     if (form->kind != FORM_ME) {
-        bool custom = is_custom(form->member.ai);
+        bool own = ai_own_command(form->member.ai);
+        bool works = ai_can_work(form->member.ai);
         member->ai = form->member.ai;
-        member->can = custom ? CAN_READ : form->member.can;
+        member->can = works ? form->member.can : CAN_READ;
         member->role = clean(form, LINE_ROLE);
         member->persona = clean_setting(form, LINE_PERSONA, form->member.persona);
-        member->model = custom ? NULL : clean_setting(form, LINE_MODEL, form->member.model);
-        member->command = custom ? clean_setting(form, LINE_COMMAND, form->member.command) : NULL;
+        member->model = works ? clean_setting(form, LINE_MODEL, form->member.model) : NULL;
+        member->command = own ? clean_setting(form, LINE_COMMAND, form->member.command) : NULL;
         member->backup = form->member.backup;
         member->backup_model = copy_text(form->member.backup_model);
         member->effort = copy_text(form->member.effort);
@@ -476,7 +481,7 @@ bool form_finish(Form *form, Member *member)
             free(member->role);
             member->role = copy_text(USUAL_ROLE);
         }
-        if (wrong == NULL && custom && member->command == NULL) {
+        if (wrong == NULL && own && (member->command == NULL || *member->command == '\0')) {
             wrong = T("請寫要執行的指令", "Please write the command that runs the program");
             line = LINE_COMMAND;
         } else if (wrong == NULL && member->model != NULL && *member->model == '-') {
@@ -533,8 +538,12 @@ static const char *help_for(const Form *form)
         return T("大家會看職務分工，例如工程師、設計師。",
                  "The others see this job, for example engineer or designer.");
     case LINE_COMMAND:
-        return T("對話會從標準輸入傳給這個程式，它印出來的字就是回答。",
-                 "The program gets the chat on its standard input. What it prints is the answer.");
+        return ai_can_work(form->member.ai)
+            ? T("這個程式要會說 ACP（Agent Client Protocol）。參數也寫在這裡。",
+                "The program has to speak ACP, the Agent Client Protocol. Write its options here "
+                "too.")
+            : T("對話會從標準輸入傳給這個程式，它印出來的字就是回答。",
+                "The program gets the chat on its standard input. What it prints is the answer.");
     case LINE_MODEL:
         return T("留空就用它自己的預設。", "Leave this empty for the default.");
     case LINE_PERSONA:
@@ -565,7 +574,7 @@ static int draw_note(const Form *form, Screen *screen, int x, int y, int width, 
                       form->member.name);
         y += draw_words(screen, x, y, width, text.data, COLOR_BAD);
     } else if (form->kind != FORM_ME) {
-        if (is_custom(member->ai)) {
+        if (ai_own_command(member->ai)) {
             buffer_text(&text, T("存檔後會直接執行上面的指令，Crossplay 管不到它做什麼。",
                                  "Once you save, Crossplay runs the command above. It cannot limit "
                                  "what that does."));
@@ -578,13 +587,11 @@ static int draw_note(const Form *form, Screen *screen, int x, int y, int width, 
             buffer_free(&path);
         }
         y += draw_words(screen, x, y, width, text.data, COLOR_WARN);
-        const Ai *free_one = !member->ai->guarded ? member->ai : member->backup;
-        if (!is_custom(member->ai) && member->can == CAN_RUN && free_one != NULL
-            && !free_one->guarded) {
-            buffer_clear(&text);
-            buffer_format(&text, T("提醒：%s 執行指令前不會檢查，可能直接改掉或刪掉檔案。",
-                                   "Careful: %s does not check commands, so it could change or "
-                                   "delete files right away."), ai_name(free_one));
+        Member now = *member;
+        now.name = NULL;            /* it can still change */
+        buffer_clear(&text);
+        lineup_warning(&text, &now);
+        if (text.size != 0) {
             y += draw_words(screen, x, y, width, text.data, COLOR_WARN);
         }
     }
@@ -677,9 +684,10 @@ static int draw_list(const Form *form, Screen *screen, int x, int y, int width, 
         int after = draw_fit(screen, x + 1 + LABEL_WIDTH, line.y, width - 2 - LABEL_WIDTH,
                              all.labels[found[first + i]],
                              picked ? COLOR_ACCENT | LOOK_BOLD : COLOR_TEXT);
-        if (ai != NULL && is_custom(ai)) {
-            draw_fit(screen, after + 2, line.y, x + width - 2 - after - 2,
-                     T("自己寫要執行的指令", "write the command yourself"), COLOR_DIM);
+        if (ai != NULL && ai_own_command(ai)) {
+            draw_fit(screen, after + 2, line.y, x + width - 2 - after - 2, ai_can_work(ai)
+                     ? T("會說 ACP 的程式，自己寫指令", "speaks ACP")
+                     : T("只能聊天的程式，自己寫指令", "only chats"), COLOR_DIM);
         }
         screen_zone(screen, line, CLICK_LIST + first + i);
     }

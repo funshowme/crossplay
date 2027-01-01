@@ -51,7 +51,7 @@ static void test_parse(void)
     check_problem("max_turns = 0\n", "第 1 行：這裡要寫一個大於 0 的數字，而且不能太大。");
     check_problem("max_turns = 99999999999\n", "第 1 行：這裡要寫一個數字，而且不能太大。");
     check_problem("[甲]\nai = gpt\n",
-                  "第 2 行：不認識這個 AI，只能寫 claude、codex、agy、opencode、grok 或 custom。");
+                  "第 2 行：不認識這個 AI。可以寫 claude、codex、agy、opencode、grok，其他家的寫法在 README。");
     check_problem("[甲]\nrole = x\n", "第 1 行：這個角色還沒有寫 ai = …。");
     check_problem("[甲]\nrole = x\n[乙]\nai = codex\n", "第 1 行：這個角色還沒有寫 ai = …。");
     check_problem("[甲]\nai = codex\n[甲]\nai = agy\n", "第 3 行：這個名字已經有人用了。");
@@ -60,11 +60,11 @@ static void test_parse(void)
     check_problem("[甲]\nai = codex\ncan = all\n", "第 3 行：can 只能寫 read、edit 或 run。");
     check_problem("[甲]\nai = codex -x\n", "第 2 行：模型名稱不能用 - 開頭。");
     check_problem("[甲]\nai = codex\nbackup = codex\n",
-                  "第 1 行：backup 要寫另一個 AI，而且不能是 custom。");
-    check_problem("[甲]\nai = custom\n", "第 1 行：ai = custom 要再寫一行 command = 要執行的程式。");
+                  "第 1 行：backup 要寫另一個 AI，而且不能是 custom 或 acp。");
+    check_problem("[甲]\nai = custom\n", "第 1 行：ai = custom 和 ai = acp 要再寫一行 command = 要執行的程式。");
     check_problem("[甲]\nai = custom\ncommand = x\ncan = read\n",
                   "第 1 行：custom 只能聊天，不能設定 can。");
-    check_problem("[甲]\nai = codex\ncommand = x\n", "第 1 行：command 只能和 ai = custom 一起用。");
+    check_problem("[甲]\nai = codex\ncommand = x\n", "第 1 行：command 只能和 ai = custom 或 ai = acp 一起用。");
     check_problem("me = 甲\n[甲]\nai = codex\n", "第 2 行：這是你自己的名字（上面的 me），角色要取別的名字。");
     check_problem("[使用者]\nai = codex\n", "第 2 行：me 不能和角色同名。");
     check_problem("[甲]\nai = codex\nhello\n", "第 3 行：看不懂這一行，設定要寫成 名稱 = 內容。");

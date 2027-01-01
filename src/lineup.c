@@ -43,15 +43,15 @@ enum {
     EXTRA_COUNT = (int)(sizeof(extra_names) / sizeof(*extra_names))
 };
 
-static const char *const ai_order[] = {"claude", "codex", "agy", "opencode", "grok"};
-
-static size_t installed_ais(const Ai *found[AI_COUNT])
+/* The first ones in the table come first, because Crossplay knows them best. The others only
+   make sure that two different AIs can talk to each other, unless "all" of them are wanted. */
+static size_t installed_ais(const Ai *found[AI_COUNT], bool all)
 {
     size_t count = 0;
-    for (size_t i = 0; i < sizeof(ai_order) / sizeof(*ai_order); i++) {
-        const Ai *ai = ai_find(ai_order[i]);
-        if (ai != NULL && ai_installed(ai)) {
-            found[count++] = ai;
+    for (size_t i = 0; i < AI_COUNT; i++) {
+        bool wanted = all || ais[i].acp == NULL || count < 2;
+        if (wanted && !ais[i].common && ai_installed(&ais[i])) {
+            found[count++] = &ais[i];
         }
     }
     return count;
@@ -129,7 +129,7 @@ const Ai *lineup_backup(const Ai *ai, Can can)
 bool lineup_make(Team *team)
 {
     const Ai *found[AI_COUNT];
-    size_t count = installed_ais(found);
+    size_t count = installed_ais(found, false);
     if (count == 0) {
         return false;
     }
@@ -157,16 +157,12 @@ static size_t ai_uses(const Team *team, const Ai *ai)
     return uses;
 }
 
-bool lineup_member(Member *member, const Team *team)
+void lineup_member(Member *member, const Team *team)
 {
-    *member = (Member){0};
     const Ai *found[AI_COUNT];
-    size_t count = installed_ais(found);
-    if (count == 0) {
-        return false;
-    }
+    size_t count = installed_ais(found, true);
     /* Prefer an installed AI that has no character yet, then the least used one. */
-    const Ai *ai = found[0];
+    const Ai *ai = count != 0 ? found[0] : ai_find("custom");
     size_t best = ai_uses(team, ai);
     for (size_t i = 1; i < count; i++) {
         size_t uses = ai_uses(team, found[i]);
@@ -196,7 +192,6 @@ bool lineup_member(Member *member, const Team *team)
         chosen = &presets[team != NULL ? team->count % (size_t)PRESET_COUNT : 0];
     }
     fill_member(member, team, chosen, ai);
-    return true;
 }
 
 char *lineup_me(void)
@@ -214,25 +209,46 @@ char *lineup_me(void)
     return copy_text(T("使用者", "User"));
 }
 
+/* An AI that speaks ACP decides itself when it asks for a permission. */
+static bool is_risky(const Ai *ai, Can can)
+{
+    return ai != NULL && ai_can_work(ai) && (ai->acp != NULL || (can == CAN_RUN && !ai->guarded));
+}
+
+const Ai *lineup_risk(const Member *member)
+{
+    return is_risky(member->ai, member->can) ? member->ai
+        : is_risky(member->backup, member->can) ? member->backup : NULL;
+}
+
 void lineup_warning(Buffer *out, const Member *member)
 {
-    if (member == NULL || member->ai == NULL || member->ai->program == NULL) {
+    const Ai *ai = lineup_risk(member);
+    if (ai == NULL) {
         return;
     }
-    bool by_backup = member->ai->guarded;
-    const Ai *ai = by_backup ? member->backup : member->ai;
-    if (member->can != CAN_RUN || ai == NULL || ai->guarded) {
-        return;
-    }
+    const char *backup = ai == member->ai ? "" : T("代打的 ", "the backup ");
     const char *who = member->name != NULL && *member->name != '\0'
         ? member->name : T("這個角色", "this character");
     Buffer text = {0};
-    buffer_format(&text, T("提醒：%s%s 執行指令前沒有任何檢查，%s可能會直接改掉或刪掉檔案。"
-                  "不放心的話，輸入 /permission 可以改。",
-                  "Careful: %s%s does not check commands before it runs them, so %s could change or "
-                  "delete files right away. If you do not want that, type /permission to change "
-                  "it."),
-                  by_backup ? T("代打的 ", "the backup ") : "", ai_name(ai), who);
+    if (member->can != CAN_RUN) {
+        buffer_format(&text, T("提醒：%s%s 想%s時 Crossplay 會拒絕，但它不一定會先問，"
+                               "所以這一家沒辦法保證。",
+                               "Careful: Crossplay refuses when %s%s wants to %s, but it may not "
+                               "ask first. So nobody can guarantee this."),
+                      backup, ai_name(ai), member->can == CAN_READ
+                      ? T("改檔案或執行指令", "change files or run commands")
+                      : T("執行指令", "run commands"));
+    } else if (ai->acp != NULL) {
+        buffer_format(&text, T("提醒：%s%s 執行指令前可能沒有檢查，%s可能會直接改掉或刪掉檔案。",
+                               "Careful: %s%s may run commands without a check, so %s could change "
+                               "or delete files right away."), backup, ai_name(ai), who);
+    } else {
+        buffer_format(&text, T("提醒：%s%s 執行指令前沒有任何檢查，%s可能會直接改掉或刪掉檔案。",
+                               "Careful: %s%s does not check commands before it runs them, so %s "
+                               "could change or delete files right away."),
+                      backup, ai_name(ai), who);
+    }
     text_space(out, text.data);
     buffer_free(&text);
 }

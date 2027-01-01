@@ -90,13 +90,17 @@ typedef struct {
     void (*event)(Reply *reply, Json event);    /* NULL when the output is plain text */
 } Ai;
 
-enum { AI_COUNT = 39 };
+enum { AI_COUNT = 40 };
 extern const Ai ais[AI_COUNT];
 
 /* Returns NULL for an unknown word. */
 const Ai *ai_find(const char *id);
-/* The names are the same in every language, but not the one of "custom". */
+/* The names are the same in every language, but not those of the human's own programs. */
 const char *ai_name(const Ai *ai);
+/* Whether this stands for any other program, and the human writes the command. */
+bool ai_own_command(const Ai *ai);
+/* Whether it can work with files and commands. Otherwise it only chats. */
+bool ai_can_work(const Ai *ai);
 const char *ai_login(const Ai *ai);
 bool ai_installed(const Ai *ai);
 /* Returns a session id safe to pass as an argument, or NULL. The caller frees it. */

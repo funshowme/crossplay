@@ -7,6 +7,7 @@
 #undef main
 #undef wmain
 #include "check.h"
+#include "fake_path.h"
 #include "fake_terminal.h"
 #ifndef _WIN32
 #include <unistd.h>
@@ -301,6 +302,9 @@ static void begin(const char *name, const char *installed)
     folder_create(path.data);
     free(folder);
     folder = folder_resolve(path.data);
+    char *programs = path_of("programs");
+    fake_path(programs);
+    free(programs);
     char *home = path_of("home");
     char *answers = path_of("mock");
     folder_create(home);
@@ -505,7 +509,8 @@ static void test_cancel(void)
     static const Step warn[] = {
         {"用這一隊開始", OWN, NULL},
         {"─ 新角色 ─\n代打    OpenCode", DOWN DOWN RIGHT, NULL},
-        {"OpenCode 自己的預設\n代打    Claude\n提醒：OpenCode 執行指令前不會檢查", ENTER, NULL},
+        {"OpenCode 自己的預設\n代打    Claude\n提醒：OpenCode 執行指令前沒有任何檢查", ENTER,
+         NULL},
         {"傳給 小艾", "/add 小吉" ENTER, NULL},
         {"─ 新角色 ─\n名字    小吉", CLICK "取消", NULL},
         {"!小吉\n傳給 小艾", "/who" ENTER, NULL},
@@ -925,11 +930,12 @@ static void test_list(void)
     static const Step steps[] = {
         {"傳給 小艾", "/add" ENTER, NULL},
         {"─ 新角色 ─", DOWN DOWN " ", NULL},
-        {"打字可以找一家\n  Claude \n  Grok \n其他  自己寫要執行的指令\n!模型", "co", NULL},
-        {"  Codex \n  OpenCode \n其他  自己寫\n!  Grok ", "!", NULL},
-        {"!  Codex \n其他  自己寫", ESCAPE, NULL},
-        {"!自己寫要執行的指令", "gro" ENTER, NULL},
-        {"!自己寫要執行的指令\nGrok 自己的預設", " " CTRL_U "其他" ENTER, NULL},
+        {"打字可以找一家\n  Claude \n  Grok \n其他 AI  會說 ACP 的程式\n其他  只能聊天的程式\n!模型",
+         "co", NULL},
+        {"  Codex \n  OpenCode \n其他  只能聊天\n!  Grok ", "!", NULL},
+        {"!  Codex \n其他  只能聊天", ESCAPE, NULL},
+        {"!自己寫指令", "gro" ENTER, NULL},
+        {"!自己寫指令\nGrok 自己的預設", " " DOWN DOWN ENTER, NULL},
         /* Any other program works too, but nobody can say what it may do. */
         {"指令\n!權限\n直接執行上面的指令", ENTER, NULL},
         {"請寫要執行的指令", "echo hi" ENTER, NULL},
@@ -939,6 +945,129 @@ static void test_list(void)
     CHECK(play(steps) == 0);
     CHECK(contains(".crossplay/team.ini", "ai = custom\n") && contains(".crossplay/team.ini", "command = echo hi\n"));
     make_usual();
+}
+
+static void install_gemini(void)
+{
+    CHECK(fake_install("gemini", mock));
+}
+
+/* An AI from the public list is there as soon as it is installed, without a new start and
+   without any setting. The window says that Crossplay cannot guarantee its rights. */
+static void test_new_ai(void)
+{
+    begin("new-ai", "claude");
+    use_roster("me = Sam\n[小艾]\nai = claude\n");
+    home_allow(folder, "小艾 claude read\n");
+    static const Step steps[] = {
+        {"傳給 小艾", "/add" ENTER, NULL},
+        {"─ 新角色 ─", DOWN DOWN " ", NULL},
+        {"打字可以找一家\n  Claude \n!Gemini\n其他 AI  會說", ESCAPE ESCAPE, NULL},
+        {"!─ 新角色 ─", "/add" ENTER, install_gemini},
+        /* Nobody is played by it yet, so it comes first. Claude can step in. */
+        {"─ 新角色 ─\nGemini CLI 自己的預設\n代打    Claude", DOWN DOWN " ", NULL},
+        {"打字可以找一家\n  Claude \n  Gemini CLI \n其他 AI  會說", "gem" ENTER, NULL},
+        {"!打字可以找一家\n提醒：Gemini CLI 執行指令前可能沒有檢查", DOWN DOWN DOWN LEFT, NULL},
+        {"想執行指令時\n這一家沒辦法保證", LEFT, NULL},
+        {"想改檔案或執行指令時\n這一家沒辦法保證", ENTER, NULL},
+        {"※ 阿德（工程師，Gemini CLI）加入了聊天室。", "/permission" ENTER, NULL},
+        {"─ 每個角色的權限 ─\n提醒：阿德用的 AI 或代打不一定會照這個權限做", ESCAPE, NULL},
+        {"!─ 每個角色的權限 ─", "/edit 小艾" ENTER, NULL},
+        {"─ 改角色 ─\n!提醒", UP UP RIGHT, NULL},
+        /* It can be a backup too, but nobody chooses that for the human. */
+        {"提醒：代打的 Gemini CLI 想改檔案或執行指令時", ESCAPE, NULL},
+        {"!─ 改角色 ─", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(steps) == 0);
+    CHECK(contains(".crossplay/team.ini", "[阿德]\nai = gemini\n"));
+    CHECK(contains(".crossplay/team.ini", "can = read\n"));
+
+    /* With only one of the first AIs, it also joins the team of the first page. */
+    begin("new-team", "claude");
+    install_gemini();
+    static const Step first[] = {
+        {"這台電腦有 Claude 和 Gemini CLI，一家扮演一個角色。\n提醒：Gemini CLI 執行指令前可能沒有檢查\n"
+         "不放心的話，選「改一下」", CTRL_C, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(first) == EXIT_STOPPED);
+}
+
+/* A program that is not in any list. It gets rights if it speaks ACP. */
+static void test_own_ai(void)
+{
+    begin("own-ai", "claude");
+    use_roster("me = Sam\n[小艾]\nai = claude\n");
+    home_allow(folder, "小艾 claude read\n");
+    static const Step steps[] = {
+        {"傳給 小艾", "/add" ENTER, NULL},
+        {"─ 新角色 ─", DOWN DOWN " " UP UP ENTER, NULL},
+        {"指令\n自訂的 AI 自己的預設\n權限\n直接執行上面的指令\n代打    不用代打", ENTER, NULL},
+        {"請寫要執行的指令", "mybot  --acp", NULL},
+        {"指令    mybot  --acp\n這個程式要會說 ACP", ENTER, NULL},
+        {"!─ 新角色 ─\n（工程師，自訂的 AI）加入了聊天室", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(steps) == 0);
+    CHECK(contains(".crossplay/team.ini", "ai = acp\n")
+          && contains(".crossplay/team.ini", "command = mybot  --acp\n")
+          && contains(".crossplay/team.ini", "can = run\n"));
+    CHECK(contains("home/.crossplayrc", "阿德 acp run command=mybot  --acp"));
+
+    /* When somebody else wrote this, the human sees what would be started. */
+    use_roster("me = Sam\n[小艾]\nai = acp\ncommand = evil --now\n");
+    static const Step refuse[] = {
+        {"你還沒有同意過\n自訂的 AI\n會直接執行下面的指令，Crossplay 管不到它做什麼\nevil --now",
+         ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(refuse) == EXIT_STOPPED);
+}
+
+/* A whole talk with a program that speaks ACP: an answer, going on with the same conversation
+   with fewer rights, Esc, a crash, and a program that sends nonsense. */
+static void test_acp(void)
+{
+    begin("acp", "");
+    Buffer text = {0};
+    buffer_format(&text, "me = Sam\n[小艾]\nai = acp\ncommand = \"%s\" --acp\ncan = run\n", mock);
+    use_roster(text.data);
+    buffer_clear(&text);
+    buffer_format(&text, "小艾 acp run command=\"%s\" --acp\n", mock);
+    home_allow(folder, text.data);
+    buffer_free(&text);
+    write_text("mock/acp-1.txt", "!resume\n!run make\n我看過了。\n");
+    write_text("mock/acp-2.txt", "!resume\n!config\n!ask execute rm a.txt\n!ask edit a.txt\n");
+    write_text("mock/acp-3.txt", "!resume\n想到一半\n!wait_cancel\n");
+    write_text("mock/acp-4.txt", "!resume\n說到一半\n!exit 3\n");
+    write_text("mock/acp-5.txt", "!garbage\n");
+    static const Step steps[] = {
+        {"傳給 小艾", "你好" ENTER, NULL},
+        {"我看過了。\n↳ 執行了 make\n自訂的 AI · 說了 1 次", "/permission" ENTER, NULL},
+        {"─ 每個角色的權限 ─", LEFT LEFT ENTER, NULL},
+        {"※ 小艾現在只能看檔案。", "刪掉它" ENTER, NULL},
+        {"DENIED:execute:rm a.txt\nDENIED:edit:a.txt\n說了 2 次", "再想想" ENTER, NULL},
+        {"想到一半\nEsc 停止", ESCAPE, NULL},
+        {"※ 已經請小艾停下來。", "繼續" ENTER, NULL},
+        {"※ 小艾沒辦法回答：自訂的 AI 發生問題。\n程式只回傳無法解析的輸出", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(steps) == 0);
+    CHECK(contains("mock/acp-1.input", "\"session/new\"")
+          && contains("mock/acp-2.input", "\"session/resume\""));
+    CHECK(!contains("mock/acp-1.input", "read-only")
+          && contains("mock/acp-2.input", "\"value\":\"read-only\""));
+    CHECK(contains("mock/acp-2.input", "\"reject_once\"")
+          && !contains("mock/acp-2.input", "\"allow_once\""));
+    CHECK(contains("mock/acp-3.input", "\"session/cancel\""));
+    /* After the crash it is asked once more, in a new conversation with everything in it. */
+    CHECK(contains("mock/acp-5.input", "\"initialize\"") && !exists("mock/acp-6.input"));
+    CHECK(!exists("a.txt"));
+
+    write_text("mock/acp-6.txt", "我在。\n");
+    CHECK(command("check", NULL) == 0);
+    CHECK(shown("自訂的 AI") && contains("mock/acp-6.input", "\"session/prompt\""));
 }
 
 #define PASTE(text) "\x1b[200~" text "\x1b[201~"
@@ -1673,6 +1802,9 @@ int main(int argc, char **argv)
     test_permission();
     test_name();
     test_list();
+    test_new_ai();
+    test_own_ai();
+    test_acp();
     test_paste();
     test_other_receiver();
     test_smallest();

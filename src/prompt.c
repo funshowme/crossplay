@@ -182,7 +182,7 @@ static void add_character(Buffer *out, const Team *team, size_t index)
 void prompt_first(Buffer *out, const Team *team, size_t index, const Chat *chat)
 {
     const Member *member = &team->members[index];
-    bool has_files = member->ai->program != NULL;
+    bool has_files = ai_can_work(member->ai);
     buffer_text(out,
         T("這裡是終端機裡的一間聊天室。一位真人和幾個 AI 角色在同一個專案資料夾裡一起工作、互相聊天，"
           "每個角色各自有獨立的對話和記憶。你扮演其中一個角色，請全程用這個角色的身分說話。\n\n"

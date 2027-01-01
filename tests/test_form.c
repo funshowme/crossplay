@@ -400,10 +400,10 @@ static void test_sizes(void)
         "Name", "Job", "AI", "Model", "Style", "Rights", "Backup"
     };
     static const char *const choices_zh[] = {
-        "Claude", "Codex", "Antigravity", "OpenCode", "其他"
+        "Claude", "Codex", "Antigravity", "OpenCode", "其他 AI", "只能聊天的程式"
     };
     static const char *const choices_en[] = {
-        "Claude", "Codex", "Antigravity", "OpenCode", "other"
+        "Claude", "Codex", "Antigravity", "OpenCode", "other AI", "only chats"
     };
     static const Line lines[] = {
         LINE_NAME, LINE_ROLE, LINE_AI, LINE_MODEL, LINE_PERSONA, LINE_CAN, LINE_BACKUP
@@ -427,8 +427,8 @@ static void test_sizes(void)
                 CHECK(form.line == LINE_BUTTONS && visible(save));
                 go_to(LINE_AI);
                 type(" ");
-                for (int step = 0; step < 5; step++) {
-                    CHECK(form.listing && form.found < 5 && visible(choices[form.found]));
+                for (int step = 0; step < 6; step++) {
+                    CHECK(form.listing && form.found < 6 && visible(choices[form.found]));
                     if (language != 0) {
                         CHECK(!fake_has_chinese(&window));
                     }

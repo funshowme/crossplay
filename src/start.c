@@ -418,13 +418,21 @@ static int draw_start_body(Start *start, Screen *screen, int x0, int y0, int blo
                            "Once you start, they can do what is on the cards in %s."),
                   buffer_string(&path));
     y += draw_wrapped(screen, x0, y, block_w, note.data, COLOR_WARN, false);
+    bool warned = false;
     for (size_t i = 0; i < team->count; i++) {
         Buffer warn = {0};
         lineup_warning(&warn, &team->members[i]);
         if (warn.size != 0) {
             y += draw_wrapped(screen, x0, y, block_w, warn.data, COLOR_WARN, false);
+            warned = true;
         }
         buffer_free(&warn);
+    }
+    if (warned) {
+        y += draw_wrapped(screen, x0, y, block_w,
+                          T("不放心的話，選「改一下」，進去之後也能打 /permission 改。",
+                            "If you do not want that, choose \"Change it\", or type /permission "
+                            "later."), COLOR_DIM, false);
     }
     const char *me = team->me != NULL && *team->me != '\0' ? team->me : T("使用者", "User");
     Buffer call = {0};
@@ -748,7 +756,7 @@ static int draw_agree_body(Screen *screen, int x, int y0, int width, const Team 
                               ai_text.data, COLOR_TEXT, false);
         buffer_free(&ai_text);
 
-        bool custom = member->ai->program == NULL;
+        bool custom = ai_own_command(member->ai);
         int can_look = custom ? COLOR_WARN | LOOK_BOLD
             : member->can == CAN_RUN ? COLOR_BAD | LOOK_BOLD
             : member->can == CAN_EDIT ? COLOR_WARN : COLOR_SOFT;

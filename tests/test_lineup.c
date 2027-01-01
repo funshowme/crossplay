@@ -1,6 +1,7 @@
 /* Automatic team lineup, new character defaults, backups, user name and warnings. */
 
 #include "check.h"
+#include "fake_path.h"
 #include "files.h"
 #include "home.h"
 #include "lang.h"
@@ -14,7 +15,16 @@
 static const char *program;
 static char *work_folder;
 
-/* Makes only these AIs look installed, for example "claude codex". */
+/* An empty place for programs, with a name of its own for every test. */
+static void no_programs(const char *name)
+{
+    Buffer path = {0};
+    buffer_format(&path, "%s/%s", work_folder, name);
+    fake_path(path.data);
+    buffer_free(&path);
+}
+
+/* Makes only these of the first five AIs look installed, for example "claude codex". */
 static void install(const char *names)
 {
     for (size_t i = 0; i < AI_COUNT; i++) {
@@ -158,7 +168,9 @@ static void test_member(void)
     install("");
     Member member;
     Team empty = {.me = copy_text("Alex")};
-    CHECK(!lineup_member(&member, &empty));
+    lineup_member(&member, &empty);
+    CHECK(member.ai == ai_find("custom") && member.backup == NULL && member.command == NULL);
+    member_free(&member);
     team_free(&empty);
 
     /* Eight members in a row must have distinct names and prefer unused AIs first. */
@@ -167,7 +179,7 @@ static void test_member(void)
         lang_english = en != 0;
         Team team = {.me = copy_text(en ? "ade" : "阿德")};
         for (size_t i = 0; i < MAX_MEMBERS; i++) {
-            CHECK(lineup_member(&member, &team));
+            lineup_member(&member, &team);
             check_member_fits(&member, en != 0);
             CHECK(!team_has(&team, member.name));
             if (i < 5) {
@@ -178,6 +190,93 @@ static void test_member(void)
         }
         team_free(&team);
     }
+    lang_english = false;
+}
+
+/* The AIs from the public list only fill up a team that would have less than two AIs. */
+static void test_more_ais(void)
+{
+    no_programs("only-claude");
+    install("claude");
+    CHECK(fake_install("qwen", program) && fake_install("gemini", program));
+    CHECK(fake_install("goose", program));      /* this can be something else */
+    Team team = {.me = copy_text("Alex")};
+    CHECK(lineup_make(&team) && team.count == 2);
+    CHECK(team.members[0].ai == ai_find("claude") && team.members[0].backup == NULL);
+    CHECK(team.members[1].ai == ai_find("gemini") && team.members[1].backup == ai_find("claude"));
+    CHECK(team.members[1].can == CAN_RUN);
+    /* Somebody new is played by an AI that nobody has yet. */
+    Member member;
+    lineup_member(&member, &team);
+    CHECK(member.ai == ai_find("qwen-code"));
+    member_free(&member);
+    team_free(&team);
+
+    install("claude codex");
+    team = (Team){.me = copy_text("Alex")};
+    CHECK(lineup_make(&team) && team.count == 2);
+    CHECK(team.members[0].ai == ai_find("claude") && team.members[1].ai == ai_find("codex"));
+    lineup_member(&member, &team);
+    CHECK(member.ai == ai_find("gemini"));
+    member_free(&member);
+    team_free(&team);
+
+    install("");
+    team = (Team){.me = copy_text("Alex")};
+    CHECK(lineup_make(&team) && team.count == 2);
+    CHECK(team.members[0].ai == ai_find("gemini") && team.members[1].ai == ai_find("qwen-code"));
+    CHECK(team.members[0].backup == NULL && team.members[1].backup == NULL);
+    team_free(&team);
+
+    no_programs("only-goose");
+    CHECK(fake_install("goose", program));
+    CHECK(ai_installed(ai_find("goose")) && !ai_installed(ai_find("gemini")));
+    team = (Team){.me = copy_text("Alex")};
+    CHECK(!lineup_make(&team));
+    lineup_member(&member, &team);
+    CHECK(member.ai == ai_find("custom"));
+    member_free(&member);
+    team_free(&team);
+}
+
+static void check_warning(Member member, const char *expected)
+{
+    Buffer out = {0};
+    lineup_warning(&out, &member);
+    CHECK_TEXT(buffer_string(&out), expected);
+    CHECK((lineup_risk(&member) == NULL) == (*expected == '\0'));
+    if (lang_english) {
+        check_english(buffer_string(&out));
+    }
+    buffer_free(&out);
+}
+
+/* Nobody knows whether an AI of the public list asks before it does something. */
+static void test_no_guarantee(void)
+{
+    const Ai *gemini = ai_find("gemini");
+    const Ai *claude = ai_find("claude");
+    check_warning((Member){.name = "小艾", .ai = gemini, .can = CAN_RUN},
+                  "提醒：Gemini CLI 執行指令前可能沒有檢查，小艾可能會直接改掉或刪掉檔案。");
+    check_warning((Member){.name = "小艾", .ai = gemini, .can = CAN_EDIT},
+                  "提醒：Gemini CLI 想執行指令時 Crossplay 會拒絕，但它不一定會先問，"
+                  "所以這一家沒辦法保證。");
+    check_warning((Member){.ai = gemini, .backup = claude, .can = CAN_READ},
+                  "提醒：Gemini CLI 想改檔案或執行指令時 Crossplay 會拒絕，但它不一定會先問，"
+                  "所以這一家沒辦法保證。");
+    check_warning((Member){.ai = claude, .backup = gemini, .can = CAN_READ},
+                  "提醒：代打的 Gemini CLI 想改檔案或執行指令時 Crossplay 會拒絕，"
+                  "但它不一定會先問，所以這一家沒辦法保證。");
+    check_warning((Member){.ai = ai_find("acp"), .command = "bot", .can = CAN_RUN},
+                  "提醒：自訂的 AI 執行指令前可能沒有檢查，這個角色可能會直接改掉或刪掉檔案。");
+    check_warning((Member){.ai = claude, .backup = ai_find("codex"), .can = CAN_READ}, "");
+    lang_english = true;
+    check_warning((Member){.name = "Kay", .ai = gemini, .can = CAN_RUN},
+                  "Careful: Gemini CLI may run commands without a check, so Kay could change or "
+                  "delete files right away.");
+    check_warning((Member){.name = "Kay", .ai = claude, .backup = gemini, .can = CAN_EDIT},
+                  "Careful: Crossplay refuses when the backup Gemini CLI wants to run commands, "
+                  "but it may not ask first. So nobody can guarantee this.");
     lang_english = false;
 }
 
@@ -208,8 +307,7 @@ static void test_backup_and_warning(void)
     Member unguarded = {.name = "小艾", .ai = ai_find("opencode"), .can = CAN_RUN};
     lineup_warning(&out, &unguarded);
     CHECK_TEXT(buffer_string(&out),
-               "提醒：OpenCode 執行指令前沒有任何檢查，小艾可能會直接改掉或刪掉檔案。"
-               "不放心的話，輸入 /permission 可以改。");
+               "提醒：OpenCode 執行指令前沒有任何檢查，小艾可能會直接改掉或刪掉檔案。");
 
     buffer_clear(&out);
     unguarded.can = CAN_EDIT;
@@ -221,23 +319,20 @@ static void test_backup_and_warning(void)
     };
     lineup_warning(&out, &backup_unguarded);
     CHECK_TEXT(buffer_string(&out),
-               "提醒：代打的 OpenCode 執行指令前沒有任何檢查，小艾可能會直接改掉或刪掉檔案。"
-               "不放心的話，輸入 /permission 可以改。");
+               "提醒：代打的 OpenCode 執行指令前沒有任何檢查，小艾可能會直接改掉或刪掉檔案。");
 
     lang_english = true;
     buffer_clear(&out);
     unguarded.name = "Kay";
     unguarded.can = CAN_RUN;
     lineup_warning(&out, &unguarded);
-    CHECK(strstr(buffer_string(&out), "type /permission to change it") != NULL);
-    CHECK(strstr(buffer_string(&out), "team.ini") == NULL);
+    CHECK(strstr(buffer_string(&out), "so Kay could change or delete files") != NULL);
     check_english(buffer_string(&out));
 
     buffer_clear(&out);
     backup_unguarded.name = "Kay";
     lineup_warning(&out, &backup_unguarded);
     CHECK(strstr(buffer_string(&out), "the backup OpenCode") != NULL);
-    CHECK(strstr(buffer_string(&out), "/permission") != NULL);
     check_english(buffer_string(&out));
     lang_english = false;
 
@@ -333,8 +428,11 @@ int main(int argc, char **argv)
     CHECK(folder_create(argv[2]));
     work_folder = folder_resolve(argv[2]);
     CHECK(work_folder != NULL);
+    no_programs("nothing");
     test_make();
     test_member();
+    test_more_ais();
+    test_no_guarantee();
     test_backup_and_warning();
     test_me();
     free(work_folder);

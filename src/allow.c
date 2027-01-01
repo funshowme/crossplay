@@ -1,6 +1,7 @@
 #include "allow.h"
 #include "draw.h"
 #include "lang.h"
+#include "lineup.h"
 #include "text.h"
 
 #include <string.h>
@@ -21,7 +22,7 @@ enum {
 static bool has_rights(const Room *room, size_t index)
 {
     const Member *member = room_member(room, index);
-    return member != NULL && member->ai->program != NULL;
+    return member != NULL && ai_can_work(member->ai);
 }
 
 /* What all of them may do, or CAN_COUNT when that is not the same. */
@@ -121,6 +122,39 @@ AllowChoice allow_click(Allow *allow, const Room *room, int what)
     return ALLOW_NOTHING;
 }
 
+/* Names everybody whose AI or backup may run commands unchecked, or else do more than it may.
+   Returns how many rows that took. */
+static int draw_risks(const Allow *allow, Screen *screen, int x, int y, int width,
+                      const Room *room, bool commands)
+{
+    Buffer text = {0};
+    int rows = 0;
+    for (size_t i = 0; i < allow->count; i++) {
+        const Member *member = room_member(room, i);
+        if (member == NULL) {
+            continue;
+        }
+        Member next = *member;
+        next.can = allow->can[i];
+        if (has_rights(room, i) && (next.can == CAN_RUN) == commands && lineup_risk(&next) != NULL) {
+            buffer_format(&text, "%s%s", text.size == 0 ? T("提醒：", "Careful: ") : T("、", ", "),
+                          member->name);
+        }
+    }
+    if (text.size != 0) {
+        buffer_text(&text, commands
+                    ? T("用的 AI 或代打，執行指令前可能不會檢查，會直接改掉或刪掉檔案。",
+                        " – the AI or the backup may not check commands, so it could change or "
+                        "delete files right away.")
+                    : T("用的 AI 或代打不一定會照這個權限做，這一家沒辦法保證。",
+                        " – the AI or the backup may do more than this. Nobody can guarantee "
+                        "it."));
+        rows = draw_words(screen, x, y, width, text.data, COLOR_WARN);
+    }
+    buffer_free(&text);
+    return rows;
+}
+
 /* Writes what the human has to know, and returns how many rows that took. */
 static int draw_note(const Allow *allow, Screen *screen, int x, int y, int width, const Room *room)
 {
@@ -139,21 +173,8 @@ static int draw_note(const Allow *allow, Screen *screen, int x, int y, int width
                          "again."));
     y += draw_words(screen, x, y, width, text.data, COLOR_WARN);
 
-    buffer_clear(&text);
-    for (size_t i = 0; i < allow->count; i++) {
-        const Member *member = room_member(room, i);
-        if (has_rights(room, i) && allow->can[i] == CAN_RUN
-            && (!member->ai->guarded || (member->backup != NULL && !member->backup->guarded))) {
-            buffer_format(&text, "%s%s", text.size == 0 ? T("提醒：", "Careful: ") : T("、", ", "),
-                          member->name);
-        }
-    }
-    if (text.size != 0) {
-        buffer_text(&text, T("用的 AI 或代打，執行指令前不會檢查，可能會直接改掉或刪掉檔案。",
-                             " – the AI or the backup does not check commands, so it could change "
-                             "or delete files right away."));
-        y += draw_words(screen, x, y, width, text.data, COLOR_WARN);
-    }
+    y += draw_risks(allow, screen, x, y, width, room, true);
+    y += draw_risks(allow, screen, x, y, width, room, false);
     buffer_free(&text);
     return y - top;
 }

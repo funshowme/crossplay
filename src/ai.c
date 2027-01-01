@@ -94,9 +94,9 @@ const Ai ais[AI_COUNT] = {
      .login = RUN("qwen")},
     {.id = "stakpak", .name = "Stakpak", .program = "stakpak", .acp = "acp",
      .login = RUN("stakpak auth login")},
-    {.id = "custom", .name = "自訂程式",
-     .login = {"照那個程式的說明登入", "sign in the way that program explains"},
-     .prepare = custom_prepare}
+    /* Any other program, which the human writes the command for. The first one speaks ACP too. */
+    {.id = "acp", .name = "自訂的 AI", .acp = "", .login = SEE_ITS_HELP},
+    {.id = "custom", .name = "自訂程式", .login = SEE_ITS_HELP, .prepare = custom_prepare}
 };
 
 const Ai *ai_find(const char *id)
@@ -111,7 +111,18 @@ const Ai *ai_find(const char *id)
 
 const char *ai_name(const Ai *ai)
 {
-    return ai->program == NULL ? T("自訂程式", "Custom program") : ai->name;
+    return ai->program != NULL ? ai->name
+        : ai->acp != NULL ? T("自訂的 AI", "Custom AI") : T("自訂程式", "Custom program");
+}
+
+bool ai_own_command(const Ai *ai)
+{
+    return ai->program == NULL;
+}
+
+bool ai_can_work(const Ai *ai)
+{
+    return ai->program != NULL || ai->acp != NULL;
 }
 
 const char *ai_login(const Ai *ai)

@@ -350,10 +350,11 @@ static void test_list(void)
 {
     static const char *const first[] = {"claude", "codex", "agy", "opencode", "grok"};
     size_t acp_count = 0;
-    CHECK(AI_COUNT == 39);
+    CHECK(AI_COUNT == 40);
     for (size_t i = 0; i < 5; i++) {
         CHECK_TEXT(ais[i].id, first[i]);
     }
+    CHECK_TEXT(ais[AI_COUNT - 2].id, "acp");
     CHECK_TEXT(ais[AI_COUNT - 1].id, "custom");
 
     for (size_t i = 0; i < AI_COUNT; i++) {

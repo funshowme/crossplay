@@ -95,8 +95,9 @@ static const char *set_ai(const Ai **ai, char **model, const char *value)
     *ai = ai_find(id);
     free(id);
     if (*ai == NULL) {
-        return T("不認識這個 AI，只能寫 claude、codex、agy、opencode、grok 或 custom",
-                 "This is not a known AI. Use claude, codex, agy, opencode, grok or custom");
+        return T("不認識這個 AI。可以寫 claude、codex、agy、opencode、grok，其他家的寫法在 README",
+                 "This is not a known AI. Use claude, codex, agy, opencode, grok or one of those in "
+                 "the README");
     }
     value += length + strspn(value + length, " \t");
     if (*value == '-') {
@@ -204,20 +205,22 @@ static const char *check_member(Member *member, bool can_was_set)
     if (member->ai == NULL) {
         return T("這個角色還沒有寫 ai = …", "This character has no line with ai = … yet");
     }
-    bool custom = member->ai->program == NULL;
-    if (custom && (member->command == NULL || *member->command == '\0')) {
-        return T("ai = custom 要再寫一行 command = 要執行的程式",
-                 "ai = custom also needs a line with command = the program to run");
+    bool own = ai_own_command(member->ai);
+    if (own && (member->command == NULL || *member->command == '\0')) {
+        return T("ai = custom 和 ai = acp 要再寫一行 command = 要執行的程式",
+                 "ai = custom and ai = acp also need a line with command = the program to run");
     }
-    if (custom && can_was_set) {
+    if (!ai_can_work(member->ai) && can_was_set) {
         return T("custom 只能聊天，不能設定 can", "custom can only chat, so it has no setting can");
     }
-    if (!custom && member->command != NULL) {
-        return T("command 只能和 ai = custom 一起用", "command only works with ai = custom");
+    if (!own && member->command != NULL) {
+        return T("command 只能和 ai = custom 或 ai = acp 一起用",
+                 "command only works with ai = custom or ai = acp");
     }
-    if (member->backup == member->ai || (member->backup != NULL && member->backup->program == NULL)) {
-        return T("backup 要寫另一個 AI，而且不能是 custom",
-                 "backup has to be another AI, and not custom");
+    if (member->backup == member->ai
+        || (member->backup != NULL && ai_own_command(member->backup))) {
+        return T("backup 要寫另一個 AI，而且不能是 custom 或 acp",
+                 "backup has to be another AI, and not custom or acp");
     }
     if (member->role == NULL) {
         member->role = copy_text(USUAL_ROLE);
@@ -373,7 +376,7 @@ void team_free(Team *team)
 
 const char *team_can(const Member *member)
 {
-    if (member->ai->program == NULL) {
+    if (!ai_can_work(member->ai)) {
         return T("只能聊天，看不到檔案", "can chat but cannot see files");
     }
     if (member->can == CAN_READ) {
@@ -414,6 +417,7 @@ void team_template(Buffer *out, const char *me)
         "# 下面每個 [名字] 是一個角色，最多 8 個。第一個是隊長，你沒有 @ 任何人時多半由隊長回答。\n"
         "# 在聊天室裡輸入 /add 可以再加角色，也可以直接寫在這裡。\n"
         "#   ai       由哪一家的 AI 扮演：claude、codex、agy（Antigravity）、opencode、grok\n"
+        "#            其他家的寫法在 README 的「更多 AI」\n"
         "#            後面可以加模型名稱，例如 ai = claude sonnet\n"
         "#   role     職務\n"
         "#   persona  個性和說話方式，寫得越清楚越像\n"
@@ -424,7 +428,8 @@ void team_template(Buffer *out, const char *me)
         "# 也可以接別的程式，只要它從標準輸入讀文字、把回答印出來。這種角色只能聊天：\n"
         "#   [小歐]\n"
         "#   ai = custom\n"
-        "#   command = ollama run gemma3:4b\n",
+        "#   command = ollama run gemma3:4b\n"
+        "# 會說 ACP 的程式寫 ai = acp，就能和其他 AI 一樣看檔案、改檔案\n",
 
         "# This is the team of the chat room. Save your changes and start crossplay again.\n"
         "# A line that starts with # is a comment.\n"
@@ -441,6 +446,7 @@ void team_template(Buffer *out, const char *me)
         "# usually answers when you do not @ anybody.\n"
         "# Type /add in the chat room for another character, or write one here yourself.\n"
         "#   ai       who plays it: claude, codex, agy (Antigravity), opencode or grok\n"
+        "#            the README lists the others, under \"More AIs\"\n"
         "#            a model can follow, for example ai = claude sonnet\n"
         "#   role     the job\n"
         "#   persona  personality and way of speaking. The more you say, the better\n"
@@ -452,7 +458,8 @@ void team_template(Buffer *out, const char *me)
         "# Such a character can only chat:\n"
         "#   [Olly]\n"
         "#   ai = custom\n"
-        "#   command = ollama run gemma3:4b\n"),
+        "#   command = ollama run gemma3:4b\n"
+        "# With ai = acp, a program that speaks ACP can work with files like the other AIs\n"),
         me);
 }
 
@@ -467,7 +474,7 @@ static void member_values(Value values[MEMBER_KEYS], const Member *member)
     values[KEY_COMMAND] = (Value){.text = member->command};
     values[KEY_ROLE] = (Value){.text = member->role};
     values[KEY_PERSONA] = (Value){.text = member->persona};
-    values[KEY_CAN] = (Value){.text = member->ai->program == NULL ? NULL : can_words[member->can]};
+    values[KEY_CAN] = (Value){.text = ai_can_work(member->ai) ? can_words[member->can] : NULL};
     values[KEY_EFFORT] = (Value){.text = member->effort};
     values[KEY_BACKUP] = (Value){member->backup == NULL ? NULL : member->backup->id,
                                  member->backup_model};

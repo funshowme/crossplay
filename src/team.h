@@ -18,7 +18,7 @@ typedef struct {
     const Ai *backup;       /* plays the character when the first AI cannot; may be NULL */
     char *backup_model;
     char *effort;
-    char *command;          /* only for "custom" */
+    char *command;          /* only for "custom" and "acp" */
     Can can;
 } Member;
 

@@ -39,7 +39,7 @@ typedef struct {
     Member member;              /* what was chosen in the other lines. Its texts are still those
                                    from the time when the table was opened */
     bool own_backup;            /* the human chose the backup, so it does not follow the AI */
-    const Ai *ais[AI_COUNT];    /* what can be chosen. The last one is any other program */
+    const Ai *ais[AI_COUNT];    /* what can be chosen. The last two are for any other program */
     size_t ai_count;
     Line line;
     size_t button;

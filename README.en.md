@@ -46,6 +46,8 @@ A command-line tool is a program that you use by typing in a terminal. `crosspla
 | OpenCode | `opencode` | [Documentation](https://opencode.ai/docs/) | Run `opencode auth login` |
 | Grok | `grok` | [Documentation](https://docs.grok.com/build/overview) | Run `grok login` |
 
+Besides these five, Crossplay knows more than 30 other programs, such as Gemini CLI, Cursor and GitHub Copilot. They are listed in "11. More AIs".
+
 Whenever a character speaks, it uses your account and your quota at that company.
 
 ### 2. Tools to compile it
@@ -162,6 +164,8 @@ crossplay
 - Two: a product manager and an engineer, each played by another AI.
 - Only one: it plays both the product manager and the engineer.
 
+The five AIs of section 1 come first. Those of section 11 only join when there are fewer than two of them.
+
 Just press Enter for "Use this team" and start to chat. Choose "Change it" to adjust something first, or "Make my own" to start with a character of your own. Esc leaves without saving anything.
 
 **This team can change the files in this folder and run commands**, as every card says. With "Use this team" you agree to that. If you want to be more careful, choose "Change it" first, or type `/permission` later.
@@ -181,6 +185,7 @@ You can click on names, buttons and menus, but everything also works without a m
 Type `/add`, or click on "+ New character", to open a table. Name, job and personality are already filled in, so change only what you like. Enter lets the character join at once.
 
 - ↑ ↓ go to another line, ← → switch between choices. In the line for the AI, the space bar lists all of them, and you can type to search.
+- The table looks for the AIs on this computer every time it opens. A new one is there without restarting `crossplay` and without any setting.
 - There can be up to 8 characters, and one AI can play several of them.
 - `/edit name` opens the same table to change a character, or to let it leave.
 - `/permission` changes what everybody may do in one place.
@@ -296,7 +301,7 @@ Every `[name]` is a character. There can be up to 8, and the first one leads the
 
 | Setting | Meaning |
 | --- | --- |
-| `ai` | Who plays it. This one is required. A model can follow, for example `claude sonnet`. Without one the default model is used |
+| `ai` | Who plays it. This one is required, and the words are in the tables of sections 1 and 11. A model can follow, for example `claude sonnet`. Without one the default model is used |
 | `role` | The job |
 | `persona` | Personality and way of speaking. The more clearly you write it, the more life the character has |
 | `can` | What it may do: `read`, `edit` or `run`, explained in the next section. Without it: `read` |
@@ -307,13 +312,25 @@ One AI can play several characters, and each of them has its own memory.
 
 ### Backups
 
-If there is another AI on your computer when you make a character, `crossplay` picks one as the backup. Use `/edit` if you want another one or none.
+If your computer has another AI of section 1 when you make a character, `crossplay` picks one as the backup. It never picks one of section 11 by itself, but you can. Use `/edit` if you want another one or none.
 
 If an AI is not installed, not signed in, out of quota or cannot use the model, the `backup` answers as the same character, and the chat room says why. If the character has already changed files or run commands, nothing is tried again by itself, so that nothing is done twice.
 
 ### Other programs
 
-Any program can join if it reads text from standard input (the channel a program reads text from) and prints its answer. Choose "other" in the line for the AI and write the command to run. One example is a model that runs on your own computer with [Ollama](https://ollama.com/). In the team file it looks like this:
+The last two choices in the line for the AI are for programs that are not in the list. You write the command that runs them. A path like `./bot` starts at the project folder.
+
+**"other AI"** is a program that speaks ACP, a common standard between editors and AIs. Such a character can read and change files and run commands. The command is often the name of the program with `acp` or `--acp` after it, but please look it up in its documentation. In the team file it looks like this:
+
+```ini
+[Bo]
+ai = acp
+command = mybot --acp
+role = Engineer
+can = edit
+```
+
+**"other"** is a program that only chats and does not see any files. It has to read text from standard input (the channel a program reads text from) and print its answer. One example is a model that runs on your own computer with [Ollama](https://ollama.com/):
 
 ```ini
 [Olly]
@@ -321,8 +338,6 @@ ai = custom
 command = ollama run gemma3:4b
 role = Comedian
 ```
-
-Such a character can only chat and does not see any files. A path like `./bot` starts at the project folder.
 
 ## 6. What a character may do
 
@@ -334,6 +349,8 @@ Such a character can only chat and does not see any files. A path like `./bot` s
 | `edit`: change files | Also has tools to change files | A sandbox that can only write to the project and temporary folders. **It can run commands in there too** | Running commands is blocked | Running commands is blocked | Has no tool to run commands |
 | `run`: change files and run commands | Claude checks commands first | The same as `edit` | Commands run in a sandbox and are checked before they may leave it | **Runs them directly, without a sandbox or checks** | Grok checks commands first |
 
+The AIs of section 11 and "other AI" are not in this table, because **Crossplay cannot guarantee that they keep to these limits**. When they ask before they change files or run commands, Crossplay answers according to `can` and refuses what is not allowed. For files outside the project folder it only agrees with `run`. But each of these AIs decides by itself whether it asks at all. You see a reminder when you choose one.
+
 Please know before you start:
 
 - Save your work in Git first (commit), so that you can go back if something breaks.
@@ -342,7 +359,7 @@ Please know before you start:
 - `run` with OpenCode has no checks at all, so be careful. You see a reminder when you make such a character.
 - Commands in the sandbox of Codex have no network, so work such as downloading packages fails.
 - Ubuntu 24.04 and later do not let Antigravity make a sandbox by default. Then it can only change files and not run commands, and the chat room says so. To allow it, follow the [official steps](https://antigravity.google/docs/sandbox/#ubuntu-apparmor-user-namespace-restriction), which add an AppArmor profile for `agy` only.
-- Characters cannot use the MCP servers that you set up in the tools. MCP is a kind of add-on that lets an AI use outside services such as your mail or GitHub. The limits above do not cover it, so all of it is blocked.
+- Characters cannot use the MCP servers that you set up in the tools. MCP is a kind of add-on that lets an AI use outside services such as your mail or GitHub. The limits above do not cover it, so all of it is blocked. The AIs of section 11 and "other AI" are the exception: turn off their MCP servers in the tool itself.
 - You do not need to confirm characters that you made or changed in the chat room. If the AIs, rights or programs in `team.ini` change, `crossplay` lists what every character may do and asks you to agree once. So neither somebody else's project nor an AI can secretly give a character more rights.
 - The tools still read your personal settings, such as `CLAUDE.md` and `AGENTS.md`.
 
@@ -405,7 +422,7 @@ Apart from the tools of the companies, `crossplay` does not send anything anywhe
 
 **Nothing can be pasted after `/copy`.** Some terminals do not let programs use the clipboard, and some need a setting for it. Hold Shift, select the text with the mouse, and copy it the way your terminal does.
 
-**A tool is not in PATH.** Say where it is with an environment variable: `CROSSPLAY_CLAUDE`, `CROSSPLAY_CODEX`, `CROSSPLAY_AGY`, `CROSSPLAY_OPENCODE` or `CROSSPLAY_GROK`.
+**A tool is not in PATH.** Say where it is with an environment variable: `CROSSPLAY_CLAUDE`, `CROSSPLAY_CODEX`, `CROSSPLAY_AGY`, `CROSSPLAY_OPENCODE` or `CROSSPLAY_GROK`. The other AIs have no such variable. Choose "other AI" and write the full path into the command.
 
 ## 10. For people who want to change the program
 
@@ -415,10 +432,10 @@ All code is in `src`. It has four layers, and the lower ones never use the upper
 | --- | --- | --- |
 | Screen | `main.c` `tui.c` `start.c` `form.c` `allow.c` `talk.c` `side.c` `menu.c` `view.c` `draw.c` `screen.c` `editor.c` `keys.c` `terminal*.c` | Commands, the first page, the chat room, the tables for characters and rights, menus, keys and the terminal |
 | Chat room | `room.c` `prompt.c` `chat.c` `team.c` `lineup.c` `setup.c` `home.c` | Who speaks next, what the AIs are told, the conversation, making and saving the team, and remembering what you agreed to |
-| AI | `turn.c` `ai.c` `ai_*.c` | Runs the tools and turns their output into one format |
+| AI | `turn.c` `ai.c` `ai_*.c` `acp.c` | Runs the tools and turns their output into one format |
 | Base | `process*.c` `files*.c` `json.c` `text.c` `buffer.c` `lang.c` | Running programs, files, JSON, text, language |
 
-To add another AI, write an `ai_name.c` with two functions: one chooses the arguments to run it with, and one reads the events it prints. Then add it to the table at the top of `ai.c`.
+To add another AI, first find out whether it speaks ACP. If it does, one more line in the table at the top of `ai.c` is enough. Add it to the tables of both READMEs too, because a test checks that. If it does not, write an `ai_name.c` with two functions: one chooses the arguments to run it with, and one reads the events it prints. Then add it to the same table.
 
 All texts on the screen look like `T("中文", "English")`. Both languages are in one place, so please change them together.
 
@@ -455,6 +472,13 @@ Not tested yet:
 The output of these tools may change later. If something does not work, please run `crossplay check` first.
 
 ## 11. More AIs
+
+Many AI tools speak [ACP](https://agentclientprotocol.com/) (Agent Client Protocol), a common standard between editors and AIs. Crossplay uses it to talk to the programs below.
+
+- After you install one, it is in the table for a new character. Crossplay only looks whether the program is in PATH. It does not run it first, and it does not download anything for you.
+- If you are not signed in, the chat room tells you which command to run. Crossplay never asks for a password or a key.
+- What they may do cannot be guaranteed. Section 6 explains why.
+- For a program that is not in the table, choose "other AI" and write the command yourself, as in "Other programs" in section 5.
 
 ### Added from public information, not tried yet
 

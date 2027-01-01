@@ -547,11 +547,7 @@ static void open_new(Tui *tui, const Team *team, const char *name)
                       MAX_MEMBERS);
         return;
     }
-    if (!lineup_member(&member, team)) {
-        set_hint(tui, T("這台電腦找不到可以用的 AI，安裝方式請看 README",
-                        "There is no AI on this computer. The README explains how to install one"));
-        return;
-    }
+    lineup_member(&member, team);
     if (*name != '\0') {
         free(member.name);
         member.name = copy_text(name);
