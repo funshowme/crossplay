@@ -310,8 +310,8 @@ static HANDLE open_input(SECURITY_ATTRIBUTES *inherit, const char *input, size_t
     return result;
 }
 
-bool process_start(Process *process, const char *folder, char *const args[],
-                   const char *input, size_t size)
+static bool start(Process *process, const char *folder, char *const args[],
+                  const char *input, size_t size, bool talk)
 {
     *process = (Process){0};
     char *script;
@@ -335,9 +335,18 @@ bool process_start(Process *process, const char *folder, char *const args[],
             goto done;
         }
     }
-    handles[2] = open_input(&inherit, input, size);
-    if (handles[2] == INVALID_HANDLE_VALUE) {
-        goto done;
+    if (talk) {
+        DWORD mode = PIPE_NOWAIT;
+        if (!CreatePipe(&handles[2], &process->input, &inherit, 0)
+            || !SetHandleInformation(process->input, HANDLE_FLAG_INHERIT, 0)
+            || !SetNamedPipeHandleState(process->input, &mode, NULL, NULL)) {
+            goto done;
+        }
+    } else {
+        handles[2] = open_input(&inherit, input, size);
+        if (handles[2] == INVALID_HANDLE_VALUE) {
+            goto done;
+        }
     }
     /* The child may inherit these three handles and nothing else. */
     SIZE_T attribute_size = 0;
@@ -393,11 +402,39 @@ done:
     free(application);
     free(script);
     if (!ok) {
+        process_end_input(process);
         close_handle(process->job);
         close_handle(process->output[0]);
         close_handle(process->output[1]);
     }
     return ok;
+}
+
+bool process_start(Process *process, const char *folder, char *const args[],
+                   const char *input, size_t size)
+{
+    return start(process, folder, args, input, size, false);
+}
+
+bool process_talk(Process *process, const char *folder, char *const args[])
+{
+    return start(process, folder, args, NULL, 0, true);
+}
+
+int process_write(Process *process, const char *bytes, size_t length)
+{
+    DWORD written;
+    DWORD amount = length > 65536 ? 65536 : (DWORD)length;
+    if (process->input == NULL || !WriteFile(process->input, bytes, amount, &written, NULL)) {
+        return PROCESS_READ_ERROR;
+    }
+    return (int)written;
+}
+
+void process_end_input(Process *process)
+{
+    close_handle(process->input);
+    process->input = NULL;
 }
 
 int process_read(Process *process, int stream, char *buffer, size_t capacity)
@@ -439,6 +476,7 @@ void process_cancel(Process *process)
 
 void process_close(Process *process)
 {
+    process_end_input(process);
     /* Closing the job ends whatever is still running in it. */
     close_handle(process->job);
     WaitForSingleObject(process->child, INFINITE);

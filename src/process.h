@@ -10,12 +10,14 @@
 typedef struct {
     HANDLE child;
     HANDLE job;
+    HANDLE input;
     HANDLE output[2];
 } Process;
 #else
 #include <sys/types.h>
 typedef struct {
     pid_t child;
+    int input;
     int output[2];
 } Process;
 #endif
@@ -30,6 +32,13 @@ enum {
    On success the caller owns the process and must close it. */
 bool process_start(Process *process, const char *folder, char *const args[],
                    const char *input, size_t size);
+/* Like process_start, but the input stays open for process_write. */
+bool process_talk(Process *process, const char *folder, char *const args[]);
+/* Never waits. Returns how many bytes were taken, possibly zero, or PROCESS_READ_ERROR
+   when nobody reads them any more. */
+int process_write(Process *process, const char *bytes, size_t length);
+/* The program sees the end of its input. */
+void process_end_input(Process *process);
 /* Stream 0 is stdout and 1 is stderr. Never waits. Returns the byte count or a value above. */
 int process_read(Process *process, int stream, char *buffer, size_t capacity);
 /* Returns 1 after it exited, 0 while it runs and -1 for an error. */

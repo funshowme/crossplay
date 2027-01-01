@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <io.h>
 #else
+#include <signal.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -57,6 +58,21 @@ static void start_grandchild(void)
 static int play_child(int argc, char **argv)
 {
     const char *role = argv[2];
+    if (strcmp(role, "ignore") == 0) {
+        process_sleep(5000);
+        return 0;
+    }
+    if (strcmp(role, "talk") == 0) {
+        int byte;
+        while ((byte = getchar()) != EOF) {
+            putchar(byte);
+            if (byte == '\n') {
+                fflush(stdout);
+            }
+        }
+        fputs("done", stderr);
+        return 0;
+    }
     if (strcmp(role, "echo") == 0) {
         for (int i = 3; i < argc; i++) {
             printf("[%s]", argv[i]);
@@ -134,6 +150,7 @@ static void test_arguments(const char *folder)
         buffer_text(&input, "測試0123456789");
     }
     CHECK(process_start(&process, folder, args, input.data, input.size));
+    CHECK(process_write(&process, "more", 4) == PROCESS_READ_ERROR);
     int code = read_all(&process, &output, &problems, NULL);
     process_close(&process);
     CHECK(code == 7);
@@ -146,6 +163,87 @@ static void test_arguments(const char *folder)
     buffer_free(&input);
     buffer_free(&output);
     buffer_free(&problems);
+}
+
+/* Neither side can finish a large write before the other has started reading. */
+static void test_talk(const char *folder)
+{
+    char *args[] = {self, "child", "talk", NULL};
+    Process process;
+    if (!process_talk(&process, folder, args)) {
+        CHECK(false);
+        return;
+    }
+    Buffer input = {0}, output = {0}, problems = {0};
+    CHECK(process_write(&process, "hello\n", 6) == 6);
+    read_all(&process, &output, &problems, "hello\n");
+    CHECK_TEXT(buffer_string(&output), "hello\n");
+    buffer_clear(&output);
+    while (input.size < 500000) {
+        buffer_text(&input, "測試 0123456789");
+    }
+    size_t sent = 0;
+    uint64_t start = process_now_ms();
+    while (sent < input.size && process_now_ms() - start < 10000) {
+        int count = process_write(&process, input.data + sent, input.size - sent);
+        if (count < 0) {
+            break;
+        }
+        sent += (size_t)count;
+        char bytes[8192];
+        int got = process_read(&process, 0, bytes, sizeof(bytes));
+        if (got > 0) {
+            buffer_add(&output, bytes, (size_t)got);
+        } else if (count == 0) {
+            process_sleep(1);
+        }
+    }
+    CHECK(sent == input.size);
+    process_end_input(&process);
+    process_end_input(&process);
+    CHECK(process_write(&process, "x", 1) == PROCESS_READ_ERROR);
+    CHECK(read_all(&process, &output, &problems, NULL) == 0);
+    CHECK(output.size == input.size && memcmp(input.data, output.data, input.size) == 0);
+    CHECK_TEXT(buffer_string(&problems), "done");
+    process_close(&process);
+    buffer_free(&input);
+    buffer_free(&output);
+    buffer_free(&problems);
+}
+
+static void test_no_reader(const char *folder)
+{
+    char *args[] = {self, "child", "ignore", NULL};
+    Process process;
+    if (!process_talk(&process, folder, args)) {
+        CHECK(false);
+        return;
+    }
+    char bytes[65536] = {0};
+    uint64_t start = process_now_ms();
+    int count;
+    do {
+        count = process_write(&process, bytes, sizeof(bytes));
+    } while (count > 0 && process_now_ms() - start < 2000);
+    CHECK(count == 0 && process_now_ms() - start < 2000);
+    process_close(&process);
+
+    args[2] = "env";
+    if (!process_talk(&process, folder, args)) {
+        CHECK(false);
+        return;
+    }
+    Buffer output = {0};
+    CHECK(read_all(&process, &output, &output, NULL) == 0);
+#ifndef _WIN32
+    void (*previous)(int) = signal(SIGPIPE, SIG_DFL);
+#endif
+    CHECK(process_write(&process, "x", 1) == PROCESS_READ_ERROR);
+#ifndef _WIN32
+    CHECK(signal(SIGPIPE, previous) == SIG_DFL);
+#endif
+    process_close(&process);
+    buffer_free(&output);
 }
 
 /* Output has to arrive while the program is still running. */
@@ -199,6 +297,7 @@ static void test_find(const char *folder)
     char *args[] = {"crossplay-no-such-program", NULL};
     Process process;
     CHECK(!process_start(&process, folder, args, "", 0));
+    CHECK(!process_talk(&process, folder, args));
 
     process_setenv("CROSSPLAY_TEST_VALUE", "值 1");
     char *value = process_getenv("CROSSPLAY_TEST_VALUE");
@@ -340,6 +439,8 @@ static int run(int argc, char **argv)
     file_write(path.data, "", 0);
     buffer_free(&path);
     test_arguments(folder);
+    test_talk(folder);
+    test_no_reader(folder);
     test_stream(folder);
     test_cancel(folder);
     test_find(folder);
