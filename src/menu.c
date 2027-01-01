@@ -30,14 +30,62 @@ void menu_free(Menu *menu)
     *menu = (Menu){0};
 }
 
-bool menu_is_command(const char *text)
+/* Returns how many bytes of white space text starts with. Chinese has a wide space, too. */
+static size_t space_length(const char *text)
+{
+    const char *p = text;
+    for (;;) {
+        if (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') {
+            p++;
+        } else if (strncmp(p, "　", strlen("　")) == 0) {
+            p += strlen("　");
+        } else {
+            return (size_t)(p - text);
+        }
+    }
+}
+
+/* Returns the length of the command that text starts with, or 0. */
+static size_t command_length(const char *text)
 {
     static const char letters[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
     if (*text != '/') {
-        return false;
+        return 0;
     }
     size_t length = 1 + strspn(text + 1, letters);
-    return text[length] == '\0' || (length > 1 && strchr(" \t\r\n", text[length]) != NULL);
+    /* Chinese needs no space after the command. */
+    bool ends = text[length] == '\0' || space_length(text + length) != 0
+        || (length > 1 && (unsigned char)text[length] >= 0x80);
+    return ends ? length : 0;
+}
+
+bool menu_is_command(const char *text)
+{
+    return command_length(text) != 0;
+}
+
+bool menu_split(const char *text, Buffer *command, Buffer *rest)
+{
+    size_t length = command_length(text);
+    for (size_t i = 0; i < length; i++) {
+        char letter = text[i] >= 'A' && text[i] <= 'Z' ? (char)(text[i] + ('a' - 'A')) : text[i];
+        buffer_add(command, &letter, 1);
+    }
+    bool space = false;
+    for (const char *p = text + length; length != 0 && *p != '\0';) {
+        size_t spaces = space_length(p);
+        if (spaces != 0) {
+            space = rest->size != 0;
+            p += spaces;
+            continue;
+        }
+        int bytes = text_glyph(p).bytes;
+        buffer_text(rest, space ? " " : "");
+        buffer_add(rest, p, (size_t)bytes);
+        space = false;
+        p += bytes;
+    }
+    return length != 0;
 }
 
 bool menu_has(const char *command)
@@ -53,10 +101,11 @@ bool menu_has(const char *command)
 const char *menu_rest(const char *text, const char *command)
 {
     size_t length = strlen(command);
-    if (strncmp(text, command, length) != 0 || text[length] != ' ' || strchr(text, '\n') != NULL) {
+    if (command_length(text) != length || !text_same(text, command, length)
+        || text[length] == '\0' || strchr(text, '\n') != NULL) {
         return NULL;
     }
-    return text + length + strspn(text + length, " ");
+    return text + length + space_length(text + length);
 }
 
 static bool starts_with(const char *text, const char *start)

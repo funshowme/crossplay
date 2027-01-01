@@ -42,10 +42,12 @@ void menu_draw(const Menu *menu, Screen *screen, int x, int top, int bottom, int
 /* Whether the text starts with "/" and a word. That is never sent to an AI, even when there is
    no such command. Anything else, for example a path, is a message. */
 bool menu_is_command(const char *text);
+/* Splits such a text into the command, in small letters, and what follows, on one line. */
+bool menu_split(const char *text, Buffer *command, Buffer *rest);
 /* Whether there is such a command. */
 bool menu_has(const char *command);
-/* Returns what follows after a command and a space, or NULL when it is another command or has
-   more than one line. */
+/* Returns what follows after a command, or NULL when nothing does, when it is another command
+   or when there is more than one line. */
 const char *menu_rest(const char *text, const char *command);
 
 #endif

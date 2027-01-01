@@ -123,9 +123,13 @@ AllowChoice allow_click(Allow *allow, const Room *room, int what)
     return ALLOW_NOTHING;
 }
 
-/* Names everybody whose AI or backup may run commands unchecked, or else do more than it may. */
-static void add_risks(Buffer *out, const Allow *allow, const Room *room, bool commands)
+/* Names everybody whose AI or backup may run commands unchecked, or else do more than it may.
+   When there are more than "most", the others are only counted. */
+static void add_risks(Buffer *out, const Allow *allow, const Room *room, bool commands,
+                      size_t most)
 {
+    Buffer names = {0};
+    size_t count = 0;
     for (size_t i = 0; i < allow->count; i++) {
         const Member *member = room_member(room, i);
         if (member == NULL) {
@@ -134,21 +138,31 @@ static void add_risks(Buffer *out, const Allow *allow, const Room *room, bool co
         Member next = *member;
         next.can = allow->can[i];
         if ((next.can == CAN_RUN) == commands && lineup_risk(&next) != NULL) {
-            /* The names come last, because a small window may not have room for all of them. */
-            const char *start = commands
-                ? T("提醒：執行指令前可能不會檢查，會直接改掉或刪掉檔案：",
-                    "Careful: commands may run without a check and change or delete files: ")
-                : T("提醒：沒辦法保證會照這個權限做：", "Careful: nobody can guarantee this for ");
-            buffer_format(out, "%s%s", out->size == 0 ? start : T("、", ", "), member->name);
+            if (count < most) {
+                buffer_format(&names, "%s%s", count == 0 ? "" : T("、", ", "), member->name);
+            }
+            count++;
         }
     }
-    if (out->size != 0) {
+    if (count != 0) {
+        buffer_text(out, commands
+                    ? T("提醒：執行指令前可能不會檢查，會直接改掉或刪掉檔案：",
+                        "Careful: commands may run without a check and change or delete files: ")
+                    : T("提醒：沒辦法保證會照這個權限做：", "Careful: nobody can guarantee this for "));
+        buffer_text(out, buffer_string(&names));
+        if (count > most && most == 0) {
+            buffer_format(out, T("%u 位", "%u characters"), (unsigned)count);
+        } else if (count > most) {
+            buffer_format(out, T("等 %u 位", " and %u more"),
+                          (unsigned)(lang_english ? count - most : count));
+        }
         buffer_text(out, T("。", "."));
     }
+    buffer_free(&names);
 }
 
 /* Writes what the human has to know, and returns how many rows that took. When that would be
-   more than "most", the warnings come first. */
+   more than "most", the warnings come first, and no warning is ever missing. */
 static int draw_note(const Allow *allow, Screen *screen, int x, int y, int width, const Room *room,
                      int most)
 {
@@ -166,12 +180,17 @@ static int draw_note(const Allow *allow, Screen *screen, int x, int y, int width
     buffer_text(&text, T("從下一次回答開始照新的權限，之後打開這個資料夾也一樣。",
                          "This counts from the next answer on, also when you open this folder "
                          "again."));
-    add_risks(&commands, allow, room, true);
-    add_risks(&others, allow, room, false);
-    Paragraph note[] = {
-        {text.data, COLOR_WARN}, {buffer_string(&commands), COLOR_WARN},
-        {buffer_string(&others), COLOR_WARN}
-    };
+    Paragraph note[3] = {{text.data, COLOR_WARN}};
+    size_t names = allow->count + 1;
+    do {
+        names--;
+        buffer_clear(&commands);
+        buffer_clear(&others);
+        add_risks(&commands, allow, room, true, names);
+        add_risks(&others, allow, room, false, names);
+        note[1] = (Paragraph){buffer_string(&commands), COLOR_WARN};
+        note[2] = (Paragraph){buffer_string(&others), COLOR_WARN};
+    } while (names != 0 && draw_paragraphs(NULL, 0, 0, width, INT_MAX, note + 1, 2) > most);
     if (draw_paragraphs(NULL, 0, 0, width, INT_MAX, note, 3) > most) {
         Paragraph last = note[0];
         note[0] = note[1];

@@ -53,7 +53,7 @@ static const char *known_session(const Memory *memory, const Ai *ai, Can can)
         && strncmp(memory->session, buffer_string(&mark), mark.size) == 0;
     const char *session = fits ? memory->session + mark.size : NULL;
     buffer_free(&mark);
-    return session;
+    return session == NULL || *session == '\0' ? NULL : session;
 }
 
 static void set_memory(Memory *memory, const char *session, size_t seen)
@@ -788,6 +788,14 @@ static bool has_backup(const Room *room)
     return !room->by_backup && room->team.members[room->speaker].backup != NULL;
 }
 
+/* Nobody does the same work twice. Codex also reads with commands, but when it may only read,
+   its sandbox lets them change nothing. With ACP nobody can be sure of that. */
+static bool has_begun(const Room *room)
+{
+    return room->turn.reply.acted && (room->team.members[room->speaker].can != CAN_READ
+                                      || room->turn.ai->acp != NULL);
+}
+
 static void add_failure(Room *room)
 {
     const Member *member = &room->team.members[room->speaker];
@@ -805,7 +813,7 @@ static void add_failure(Room *room)
         buffer_format(&text, T("%s沒辦法回答：", "%s cannot answer: "), member->name);
         room_explain(&text, room->turn.ai, member, reply->failure);
         buffer_text(&text, T("。", "."));
-        if (reply->acted && !room->silent && (can_start_over(room) || has_backup(room))) {
+        if (has_begun(room) && !room->silent && (can_start_over(room) || has_backup(room))) {
             buffer_text(&text, T("它已經開始改檔案或執行指令，所以沒有自動重做。請先看看做到哪裡。",
                                  " It had already started to change files or run commands, so "
                                  "nobody did it again. Please look first how far it got."));
@@ -827,9 +835,9 @@ static bool try_again(Room *room)
     size_t index = (size_t)room->speaker;
     const Member *member = &room->team.members[index];
     Failure failure = room->turn.reply.failure;
-    /* Nobody does the same work twice. Without words, somebody has answered already. */
+    /* Without words, somebody has answered already. */
     if (failure == FAIL_STOPPED || failure == FAIL_TIMEOUT || room->turn.input_failed
-        || room->turn.reply.acted || room->silent || is_changing(room)) {
+        || has_begun(room) || room->silent || is_changing(room)) {
         return false;
     }
     if (can_start_over(room)) {

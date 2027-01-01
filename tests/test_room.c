@@ -1321,7 +1321,7 @@ static void test_silent_end(void)
 /* A backup must not do the same work again, also when nobody heard the end of it. */
 static void test_begun(const char *mock)
 {
-    begin("begun", team_of_three);
+    begin("begun", "me = Sam\n[小克]\nai = claude\nbackup = agy\ncan = run\n");
     write_text("mock/claude-1.txt", "!event {\"type\":\"assistant\",\"message\":{\"content\":["
                "{\"type\":\"tool_use\",\"id\":\"1\",\"name\":\"Bash\","
                "\"input\":{\"command\":\"make install\"}}]}}\n!stderr out of memory\n!exit 3");
@@ -1330,6 +1330,28 @@ static void test_begun(const char *mock)
     CHECK_TEXT(room.chat.messages[1].text, "小克沒辦法回答：Claude 發生問題。它已經開始改檔案或執行指令，"
                "所以沒有自動重做。請先看看做到哪裡。\n原始訊息：out of memory");
     end();
+
+    /* Codex also reads with commands. When it may only read, they cannot change anything. */
+    for (int can = CAN_READ; can <= CAN_EDIT; can++) {
+        Buffer roster = {0};
+        buffer_format(&roster, "me = Sam\n[阿德]\nai = codex\nbackup = claude\ncan = %s\n",
+                      team_can_word((Can)can));
+        begin(can == CAN_READ ? "codex-reads" : "codex-works", roster.data);
+        write_text("mock/codex-1.txt", "!event {\"type\":\"item.completed\",\"item\":{\"type\":"
+                   "\"command_execution\",\"command\":\"cat a.c\",\"exit_code\":0}}\n"
+                   "!fail You've hit your usage limit");
+        write_text("mock/codex-2.txt", "!fail You've hit your usage limit");
+        say("嗨");
+        CHECK(exists("mock/claude-1.args") == (can == CAN_READ));
+        if (can == CAN_EDIT) {
+            /* One more word from the human is enough, and the backup knows what was done. */
+            say("繼續");
+            CHECK(contains("mock/claude-1.input", "cat a.c"));
+            CHECK_TEXT(room.chat.messages[room.chat.count - 1].ai, "claude");
+        }
+        end();
+        buffer_free(&roster);
+    }
 
     /* What an ACP program only wants to do has not begun, until Crossplay allows it. */
     static const char *const scripts[] = {

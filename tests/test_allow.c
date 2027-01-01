@@ -337,6 +337,39 @@ static void test_eight(void)
     lang_english = false;
 }
 
+/* Even in the smallest window nobody misses one of the two warnings. When there is no room for
+   all the names, it says how many there are. */
+static void test_both_warnings(void)
+{
+    static const char *const who[2][2] = {
+        {"小艾、小艾、小艾、小艾。", "4 位。"}, {"Kay and 3 more.", "4 characters."}
+    };
+    static char *const names[2][2] = {{"小艾", "一個名字很長很長的角色"}, {"Kay", "Somebody Long"}};
+    for (int language = 0; language < 2; language++) {
+        for (int length = 0; length < 2; length++) {
+            lang_english = language != 0;
+            begin(40, 12);
+            allow_free(&allow);
+            room.team.count = 8;
+            for (size_t i = 0; i < 8; i++) {
+                room.team.members[i] = (Member){
+                    .name = names[language][length], .ai = ai_find("gemini"),
+                    .can = i < 4 ? CAN_RUN : CAN_READ
+                };
+            }
+            allow_open(&allow, &room);
+            look();
+            CHECK(visible(language == 0 ? "執行指令前可能不會檢查" : "without a check")
+                  && visible(language == 0 ? "沒辦法保證" : "nobody can guarantee"));
+            CHECK(visible(who[language][length]));
+            CHECK(visible(language == 0 ? "全部的人" : "Everybody")
+                  && visible(language == 0 ? "存檔" : "Save"));
+            end();
+        }
+    }
+    lang_english = false;
+}
+
 int main(void)
 {
     lang_english = false;
@@ -350,5 +383,6 @@ int main(void)
     test_speaker_name();
     test_custom_only();
     test_eight();
+    test_both_warnings();
     return check_failures != 0;
 }

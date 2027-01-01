@@ -843,16 +843,12 @@ static void submit(Tui *tui)
 {
     char *text = copy_text(buffer_string(&tui->editor.text));
     set_editor(tui, "");
-    if (menu_is_command(text)) {
-        size_t length = strcspn(text, " \t\r\n");
-        char *command = copy_bytes(text, length);
-        Buffer rest = {0};
-        text_fit(&rest, text + length, INT_MAX);    /* on one line */
-        if (!run_command(tui, command, buffer_string(&rest))) {
+    Buffer command = {0};
+    Buffer rest = {0};
+    if (menu_split(text, &command, &rest)) {
+        if (!run_command(tui, command.data, buffer_string(&rest))) {
             set_editor(tui, text);      /* so that it can be corrected */
         }
-        buffer_free(&rest);
-        free(command);
     } else if (text[strspn(text, " \t\n")] != '\0') {
         say(tui, text);
     } else if (room_paused(tui->room)) {
@@ -861,6 +857,8 @@ static void submit(Tui *tui)
     } else if (has_ideas(tui)) {
         set_editor(tui, idea(tui, tui->idea));
     }
+    buffer_free(&command);
+    buffer_free(&rest);
     free(text);
 }
 

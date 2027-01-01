@@ -174,7 +174,7 @@ Everybody calls you by your user name on this computer at first. Type `/name` in
 
 ### What you see
 
-- On the left are all characters: who is answering, what they are doing and for how long. Below are the files that were changed in this chat. In a window with less than 90 columns, the characters move into the first line.
+- On the left are all characters: who is answering, what they are doing and for how long. Below are the files that were changed in this chat, but not those that a command made or changed. In a window with less than 90 columns, the characters move into the first line.
 - In the middle is the conversation. Your own messages have a background, and every character has a color. Below an answer you see which files it changed and which commands it ran.
 - At the bottom is the input, and above it stands who will get your message. Below it are the keys that you can use right now.
 
@@ -316,7 +316,7 @@ One AI can play several characters, and each of them has its own memory.
 
 When you create a character, Crossplay picks a backup if another AI from section 1 is installed. For "other AI" or "other", choose a backup yourself if you want one. You also need to choose manually if you want a backup from section 11. Use `/edit` to change or remove the backup.
 
-The backup answers as the same character if the first AI is missing, needs you to sign in, runs out of quota or cannot use the model. The chat tells you why. If something goes wrong after the AI has started to change files or run commands, Crossplay does not try again by itself and calls no backup. It asks you to check what was done.
+The backup answers as the same character if the first AI is missing, needs you to sign in, runs out of quota or cannot use the model. The chat tells you why. If something goes wrong after the AI has started to change files or run commands, Crossplay does not try again by itself and calls no backup. It asks you to check what was done. After that, just say "go on".
 
 ### Other programs
 
@@ -464,7 +464,7 @@ ctest --test-dir build-windows --output-on-failure
 
 In December 2026, on Windows 11 with real accounts: Claude Code 2.1.331, Codex 0.153.4, Antigravity CLI 1.5.25 and OpenCode 2.6.6, and also a local model with Ollama.
 
-In January 2027, on Linux with real accounts: Claude Code 2.1.358, Codex 0.180.0, Antigravity CLI 1.6.7 and OpenCode 2.4.2. This covered making characters, chatting, going on with a conversation and the token counts. The first three also changed files. The new window was tried there with Claude Code, Antigravity and OpenCode 2.7.0, also inside herdr. Section 11 says which programs were tried with ACP.
+In January 2027, on Linux with real accounts: Claude Code 2.1.358, Codex 0.180.0, Antigravity CLI 1.6.7 and OpenCode 2.4.2. This covered making characters, chatting, going on with a conversation and the token counts. The first three also changed files. The new window was tried there with Claude Code, Codex, Antigravity and OpenCode 2.7.0, also inside herdr. Section 11 says which programs were tried with ACP.
 
 Not tested yet:
 
