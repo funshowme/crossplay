@@ -56,7 +56,7 @@ if(BUILD_TESTING)
     set_tests_properties(create PROPERTIES FIXTURES_REQUIRED empty FIXTURES_SETUP files)
 
     foreach(name text keys terminal screen draw start form allow files lang team lineup ai acp
-            process room tui)
+            process turn room tui)
         add_executable(test_${name} tests/test_${name}.c)
         target_link_libraries(test_${name} PRIVATE crossplay_core)
     endforeach()
@@ -85,9 +85,11 @@ if(BUILD_TESTING)
     add_test(NAME ai COMMAND test_ai "${CMAKE_CURRENT_SOURCE_DIR}/tests/events")
     add_test(NAME acp COMMAND test_acp)
     add_test(NAME process COMMAND test_process "$<TARGET_FILE:test_process>" "${work}/process")
+    add_test(NAME turn COMMAND test_turn "$<TARGET_FILE:mock_ai>" "${work}/turn")
     add_test(NAME room COMMAND test_room "$<TARGET_FILE:mock_ai>" "${work}/room")
     add_test(NAME tui COMMAND test_tui "$<TARGET_FILE:mock_ai>" "${work}/tui")
-    set_tests_properties(files lineup process room tui PROPERTIES FIXTURES_REQUIRED files TIMEOUT 60)
+    set_tests_properties(files lineup process turn room tui
+        PROPERTIES FIXTURES_REQUIRED files TIMEOUT 60)
     # This one starts the whole program, which would use the language of the computer.
     set_tests_properties(tui PROPERTIES ENVIRONMENT "CROSSPLAY_LANG=zh")
 
