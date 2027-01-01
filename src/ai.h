@@ -83,6 +83,9 @@ typedef struct {
     bool guarded;           /* checks commands itself, so "run" is a reasonable default */
     const char *no_commands;    /* printed to stderr when it cannot do that on this computer, and
                                    then it refuses all commands. Or NULL */
+    const char *acp;        /* the options that make the program speak ACP, for example "acp".
+                               NULL for an AI with functions of its own */
+    bool common;            /* other programs have this name too, so only the human can choose it */
     void (*prepare)(Launch *launch, const Ask *ask);
     void (*event)(Reply *reply, Json event);    /* NULL when the output is plain text */
 } Ai;
