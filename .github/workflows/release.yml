@@ -1,0 +1,81 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          # Linked statically, so that it runs on every distribution.
+          - os: ubuntu-latest
+            name: linux-x64
+            options: -DCMAKE_EXE_LINKER_FLAGS=-static
+          # Needs no Visual C++ runtime on the computer.
+          - os: windows-latest
+            name: windows-x64
+            options: -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+          # For Apple silicon and Intel.
+          - os: macos-latest
+            name: macos-universal
+            options: -DCMAKE_OSX_ARCHITECTURES=arm64;x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      OPTIONS: ${{ matrix.options }}
+      PACKAGE: crossplay-${{ github.ref_name }}-${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_COMPILE_WARNING_AS_ERROR=ON $OPTIONS
+      - name: Build
+        run: cmake --build build --config Release
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Check that the tag is the version of the program
+        run: |
+          cmake --install build --config Release --prefix "$PACKAGE"
+          test "crossplay ${GITHUB_REF_NAME#v}" = "$("$PACKAGE/bin/crossplay" --version | tr -d '\r')"
+      - name: Pack
+        run: |
+          mv "$PACKAGE"/bin/* "$PACKAGE"
+          rmdir "$PACKAGE/bin"
+          cp LICENSE README.md README.en.md "$PACKAGE"
+          if [ "$RUNNER_OS" = Windows ]; then
+            cmake -E tar cf "$PACKAGE.zip" --format=zip "$PACKAGE"
+          else
+            tar czf "$PACKAGE.tar.gz" "$PACKAGE"
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            crossplay-*.zip
+            crossplay-*.tar.gz
+          if-no-files-found: error
+
+  # Runs only when the tests passed everywhere, and is the only job that may write.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+      - name: Add the checksums
+        run: sha256sum crossplay-* | tee SHA256SUMS.txt
+      - name: Publish
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes crossplay-* SHA256SUMS.txt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

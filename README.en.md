@@ -50,6 +50,8 @@ Whenever a character speaks, it uses your account and your quota at that company
 
 ### 2. Tools to compile it
 
+You only need these if you compile it yourself instead of downloading the program:
+
 - Git, to download the code
 - CMake 3.20 or newer
 - A C compiler that supports C17:
@@ -58,6 +60,36 @@ Whenever a character speaks, it uses your account and your quota at that company
   - Linux and WSL: GCC or Clang
 
 ## 2. Installation
+
+Download the finished program, or compile it yourself.
+
+### Download the program
+
+Look for the newest version under [Releases](https://github.com/funshowme/crossplay/releases), download the file for your computer, unpack it and go on with step 3. If nothing has been released yet, that page is empty. Please compile it yourself then.
+
+| End of the file name | For |
+| --- | --- |
+| `windows-x64.zip` | Windows 10 and 11 |
+| `macos-universal.tar.gz` | macOS 11 or newer, with Apple silicon or Intel |
+| `linux-x64.tar.gz` | Linux and WSL with a 64-bit Intel or AMD processor |
+
+These files have no digital signature (an electronic proof of who made them), so your system warns you the first time:
+
+- Windows says "Windows protected your PC": click "More info" and then "Run anyway".
+- macOS says that it cannot be opened or checked: run `xattr -d com.apple.quarantine crossplay` in the folder where you unpacked it.
+
+Before you do that, make sure that the file is from the page above and that nobody changed it. Its SHA-256 has to be exactly the one in `SHA256SUMS.txt` on the same page:
+
+```shell
+# Windows (PowerShell)
+Get-FileHash downloaded-file.zip
+
+# macOS
+shasum -a 256 downloaded-file.tar.gz
+
+# Linux
+sha256sum downloaded-file.tar.gz
+```
 
 ### Step 1: Download the code
 

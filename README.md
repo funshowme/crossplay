@@ -47,6 +47,8 @@
 
 ### 2. 編譯工具
 
+下載現成的執行檔就不需要這些，自己編譯才要準備：
+
 - Git（下載程式碼用）
 - CMake 3.20 以上
 - 支援 C17 的 C 編譯器：
@@ -55,6 +57,36 @@
   - Linux 和 WSL：GCC 或 Clang
 
 ## 二、安裝
+
+可以下載現成的執行檔，或自己編譯。
+
+### 下載執行檔
+
+在 [Releases](https://github.com/funshowme/crossplay/releases) 找最新的版本，下載適合你電腦的檔案，解壓縮後直接做步驟 3。還沒有發布任何版本時，那一頁是空的，請自己編譯。
+
+| 檔名結尾 | 適合的電腦 |
+| --- | --- |
+| `windows-x64.zip` | Windows 10 和 11 |
+| `macos-universal.tar.gz` | macOS 11 以上，Apple 晶片和 Intel 都可以 |
+| `linux-x64.tar.gz` | 64 位元 Intel 或 AMD 處理器的 Linux 和 WSL |
+
+這些檔案沒有數位簽章（證明是誰做的電子印章），所以第一次執行時系統會跳出警告：
+
+- Windows 顯示「Windows 已保護您的電腦」：按「其他資訊」，再按「仍要執行」。
+- macOS 顯示無法打開或無法驗證：在解壓縮的資料夾裡執行 `xattr -d com.apple.quarantine crossplay`。
+
+照做之前，先確認檔案是從上面那一頁下載的，而且沒有被換過。算出檔案的 SHA-256，和同一頁的 `SHA256SUMS.txt` 比對，要完全一樣：
+
+```shell
+# Windows（PowerShell）
+Get-FileHash 下載的檔案.zip
+
+# macOS
+shasum -a 256 下載的檔案.tar.gz
+
+# Linux
+sha256sum 下載的檔案.tar.gz
+```
 
 ### 步驟 1：下載程式碼
 
