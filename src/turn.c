@@ -145,6 +145,10 @@ static void handle_output(Turn *turn, const char *bytes, size_t length)
 static void keep_problems(Turn *turn, const char *bytes, size_t length)
 {
     buffer_add(&turn->problems, bytes, length);
+    if (turn->ai->no_commands != NULL
+        && strstr(buffer_string(&turn->problems), turn->ai->no_commands) != NULL) {
+        turn->reply.no_commands = true;
+    }
     if (turn->problems.size > MAX_PROBLEMS * 2) {
         size_t extra = turn->problems.size - MAX_PROBLEMS;
         memmove(turn->problems.data, turn->problems.data + extra, MAX_PROBLEMS + 1);

@@ -325,6 +325,7 @@ role = 吐槽役
 - `read` 是不能改檔案，不是只能看這個資料夾。有些 AI 還是讀得到別的地方的檔案。
 - OpenCode 的 `run` 沒有任何檢查，請特別小心。創角色時選到這個組合，畫面上會提醒你。
 - Codex 在沙箱裡執行的指令不能連網路，所以下載套件這類工作會失敗。
+- Ubuntu 24.04 以後的版本預設不讓 Antigravity 建立沙箱，它就只能改檔案，不能執行指令，聊天室也會告訴你。想開放的話，照[官方說明](https://antigravity.google/docs/sandbox/#ubuntu-apparmor-user-namespace-restriction)只替 `agy` 加一個 AppArmor 設定檔。
 - 角色不能使用你在各家工具裡設定的 MCP。MCP 是讓 AI 操作外部服務（例如信箱或 GitHub）的外掛，不受上面的權限限制，所以全部擋下。
 - 你在聊天室裡創的角色不用再確認。如果是 `team.ini` 裡的 AI、權限或執行的程式改變了，`crossplay` 會請你重新確認一次。這樣別人的專案，或是 AI 自己，都不能偷偷給角色更多權限。
 - 各家工具還是會讀你的個人設定檔，例如 `CLAUDE.md` 和 `AGENTS.md`。

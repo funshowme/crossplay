@@ -42,6 +42,7 @@ typedef struct {
 
     Memory memory[MAX_MEMBERS][2];      /* with the first AI and with the backup */
     bool on_backup[MAX_MEMBERS];        /* the first AI cannot be used for now */
+    bool no_commands[AI_COUNT];         /* these AIs cannot run commands on this computer */
     Trouble trouble[MAX_MEMBERS];
 } Room;
 

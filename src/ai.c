@@ -11,22 +11,25 @@ enum { MAX_LISTED = 100, MAX_COMMAND = 200, MAX_ERROR = 600 };   /* the last two
 static void custom_prepare(Launch *launch, const Ask *ask);
 
 const Ai ais[AI_COUNT] = {
-    {"claude", "Claude", "claude", "CROSSPLAY_CLAUDE",
-     {"執行 claude，再輸入 /login", "run claude, then type /login"},
-     false, true, claude_prepare, claude_event},
-    {"codex", "Codex", "codex", "CROSSPLAY_CODEX", {"執行 codex login", "run codex login"},
-     true, true, codex_prepare, codex_event},
-    {"agy", "Antigravity", "agy", "CROSSPLAY_AGY",
-     {"執行一次 agy，照畫面登入", "run agy once and follow the steps"},
-     false, true, agy_prepare, agy_event},
-    {"opencode", "OpenCode", "opencode", "CROSSPLAY_OPENCODE",
-     {"執行 opencode auth login", "run opencode auth login"},
-     false, false, opencode_prepare, opencode_event},
-    {"grok", "Grok", "grok", "CROSSPLAY_GROK", {"執行 grok login", "run grok login"},
-     false, true, grok_prepare, claude_event},
-    {"custom", "自訂程式", NULL, NULL,
-     {"照那個程式的說明登入", "sign in the way that program explains"},
-     false, false, custom_prepare, NULL}
+    {.id = "claude", .name = "Claude", .program = "claude", .variable = "CROSSPLAY_CLAUDE",
+     .login = {"執行 claude，再輸入 /login", "run claude, then type /login"},
+     .guarded = true, .prepare = claude_prepare, .event = claude_event},
+    {.id = "codex", .name = "Codex", .program = "codex", .variable = "CROSSPLAY_CODEX",
+     .login = {"執行 codex login", "run codex login"},
+     .totals = true, .guarded = true, .prepare = codex_prepare, .event = codex_event},
+    {.id = "agy", .name = "Antigravity", .program = "agy", .variable = "CROSSPLAY_AGY",
+     .login = {"執行一次 agy，照畫面登入", "run agy once and follow the steps"},
+     .guarded = true, .no_commands = "--mode auto is not available",
+     .prepare = agy_prepare, .event = agy_event},
+    {.id = "opencode", .name = "OpenCode", .program = "opencode", .variable = "CROSSPLAY_OPENCODE",
+     .login = {"執行 opencode auth login", "run opencode auth login"},
+     .prepare = opencode_prepare, .event = opencode_event},
+    {.id = "grok", .name = "Grok", .program = "grok", .variable = "CROSSPLAY_GROK",
+     .login = {"執行 grok login", "run grok login"},
+     .guarded = true, .prepare = grok_prepare, .event = claude_event},
+    {.id = "custom", .name = "自訂程式",
+     .login = {"照那個程式的說明登入", "sign in the way that program explains"},
+     .prepare = custom_prepare}
 };
 
 const Ai *ai_find(const char *id)

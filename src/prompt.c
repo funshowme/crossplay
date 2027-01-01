@@ -171,6 +171,10 @@ static void add_character(Buffer *out, const Team *team, size_t index)
                                  " Nobody may change files now. If that is needed, tell %s."),
                           team->me);
         }
+    } else if (member->can == CAN_RUN) {
+        buffer_text(out, T("有指令被你的工具擋下時，先把其他做得到的事做完，再說哪個指令沒有執行。",
+                           " When your tool refuses a command, first finish everything else that "
+                           "you can do, and then say which command did not run."));
     }
     buffer_text(out, "\n");
 }

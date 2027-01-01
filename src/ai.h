@@ -56,6 +56,7 @@ typedef struct {
     Failure failure;
     Tokens tokens;
     bool finished;          /* the AI said that its answer is complete */
+    bool no_commands;       /* this computer does not let the AI run any */
     bool new_step;          /* used by the OpenCode reader */
     bool had_step;          /* OpenCode already sent a step_finish, with or without counts */
     List waiting;           /* used by the Claude reader: tools without a result yet */
@@ -80,6 +81,8 @@ typedef struct {
     const char *login[2];   /* how the human signs in, in Chinese and in English */
     bool totals;            /* reports the tokens of the whole conversation, not of one answer */
     bool guarded;           /* checks commands itself, so "run" is a reasonable default */
+    const char *no_commands;    /* printed to stderr when it cannot do that on this computer, and
+                                   then it refuses all commands. Or NULL */
     void (*prepare)(Launch *launch, const Ask *ask);
     void (*event)(Reply *reply, Json event);    /* NULL when the output is plain text */
 } Ai;

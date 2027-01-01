@@ -205,16 +205,26 @@ void room_say(Room *room, const char *text)
 static void begin(Room *room, bool by_backup)
 {
     size_t index = (size_t)room->speaker;
-    const Member *member = &room->team.members[index];
     const Memory *memory = &room->memory[index][by_backup];
+    /* The human can allow more than what is possible on this computer. Everybody should know
+       what really works, so that nobody tries it again and again. */
+    Team team = room->team;
+    for (size_t i = 0; i < team.count; i++) {
+        Member *each = &team.members[i];
+        const Ai *ai = (i == index ? by_backup : room->on_backup[i]) ? each->backup : each->ai;
+        if (each->can == CAN_RUN && ai != NULL && room->no_commands[ai - ais]) {
+            each->can = CAN_EDIT;
+        }
+    }
+    const Member *member = &team.members[index];
     const Ai *ai = by_backup ? member->backup : member->ai;
     Buffer prompt = {0};
     if (room->silent) {
         buffer_text(&prompt, prompt_silent());
     } else if (memory->session == NULL) {
-        prompt_first(&prompt, &room->team, index, &room->chat);
+        prompt_first(&prompt, &team, index, &room->chat);
     } else {
-        prompt_next(&prompt, &room->team, index, &room->chat, memory->seen, ai);
+        prompt_next(&prompt, &team, index, &room->chat, memory->seen, ai);
     }
     room->by_backup = by_backup;
     room->resumed = memory->session != NULL;
@@ -771,6 +781,25 @@ static bool try_again(Room *room)
     return true;
 }
 
+/* Says once why this AI runs no commands although the human allowed them. */
+static void note_commands(Room *room)
+{
+    const Ai *ai = room->turn.ai;
+    const Member *member = &room->team.members[room->speaker];
+    if (!room->turn.reply.no_commands || member->can != CAN_RUN || room->no_commands[ai - ais]) {
+        return;
+    }
+    room->no_commands[ai - ais] = true;
+    Buffer text = {0};
+    buffer_format(&text, T("這台電腦不讓 %s 建立沙箱，所以它不執行指令，%s現在只能看檔案和改檔案。"
+                           "處理方法寫在 README 的「角色能做什麼」。",
+                           "This computer does not let %s make a sandbox, so it runs no commands. "
+                           "For now %s can only read and change files. The README explains what to "
+                           "do, under \"What a character may do\"."),
+                  ai_name(ai), member->name);
+    add_notice(room, &text, room->speaker, false);
+}
+
 static void add_pause_notice(Room *room)
 {
     Buffer text = {0};
@@ -802,6 +831,7 @@ bool room_step(Room *room)
     if (room->turn.working) {
         return changed;
     }
+    note_commands(room);
     bool answered = room->turn.reply.failure == FAIL_NONE;
     if (answered ? ask_for_words(room) : try_again(room)) {
         return true;

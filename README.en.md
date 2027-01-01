@@ -328,6 +328,7 @@ Please know before you start:
 - `read` means that files cannot be changed. It does not mean that only this folder can be seen. Some AIs can still read files in other places.
 - `run` with OpenCode has no checks at all, so be careful. You see a reminder when you make such a character.
 - Commands in the sandbox of Codex have no network, so work such as downloading packages fails.
+- Ubuntu 24.04 and later do not let Antigravity make a sandbox by default. Then it can only change files and not run commands, and the chat room says so. To allow it, follow the [official steps](https://antigravity.google/docs/sandbox/#ubuntu-apparmor-user-namespace-restriction), which add an AppArmor profile for `agy` only.
 - Characters cannot use the MCP servers that you set up in the tools. MCP is a kind of add-on that lets an AI use outside services such as your mail or GitHub. The limits above do not cover it, so all of it is blocked.
 - You do not need to confirm characters that you made in the chat room. If the AIs, rights or programs in `team.ini` change, `crossplay` asks you again. So neither somebody else's project nor an AI can secretly give a character more rights.
 - The tools still read your personal settings, such as `CLAUDE.md` and `AGENTS.md`.

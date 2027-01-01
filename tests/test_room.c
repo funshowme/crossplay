@@ -1469,6 +1469,43 @@ static void test_prompt_history(void)
     buffer_free(&problem);
 }
 
+/* Everybody hears once that this computer does not let an AI run commands. After that, nobody
+   expects it from that AI, but the setting of the human stays as it is. */
+static void test_no_commands(void)
+{
+    const char *roster = "me = Sam\n[小吉]\nai = agy\nrole = 測試員\ncan = run\n"
+        "[阿德]\nai = claude\nrole = 工程師\ncan = run\n";
+    begin("commands", roster);
+    write_text("mock/agy-1.txt", "!stderr warning: --mode auto is not available: no sandbox\n"
+               "!write a.txt\n寫好了，可是沒有測試");
+    say("@小吉 寫完測一下");
+    CHECK(contains("mock/agy-1.args", "--mode\nauto\n"));
+    CHECK(contains("mock/agy-1.input", "權限：你可以改檔案，也能執行指令。有指令被你的工具擋下時，"));
+    CHECK(room.chat.count == 3 && room.chat.messages[1].name == NULL);
+    CHECK_TEXT(room.chat.messages[1].text, "這台電腦不讓 Antigravity 建立沙箱，所以它不執行指令，"
+               "小吉現在只能看檔案和改檔案。處理方法寫在 README 的「角色能做什麼」。");
+
+    write_text("mock/agy-2.txt", "!stderr warning: --mode auto is not available: no sandbox\n好");
+    write_text("mock/claude-1.txt", "我來測");
+    say("@小吉 @阿德 那誰來測？");
+    CHECK(contains("mock/agy-2.args", "--mode\naccept-edits\n"));
+    CHECK(contains("mock/agy-2.input", "聊天室通知：這台電腦不讓 Antigravity 建立沙箱"));
+    CHECK(contains("mock/agy-2.input", "權限：你可以改檔案。\\n"));     /* inside of JSON */
+    CHECK(contains("mock/claude-1.input", "@小吉（測試員，可以改檔案）"));
+    CHECK(contains("mock/claude-1.input", "權限：你可以改檔案，也能執行指令。"));
+    CHECK(room.chat.count == 6);
+    check_file(".crossplay/team.ini", roster);
+    CHECK(room.team.members[0].can == CAN_RUN);
+    end();
+
+    /* Without the right to run commands there is nothing to explain. */
+    begin("commands2", "[小吉]\nai = agy\ncan = edit\n");
+    write_text("mock/agy-1.txt", "!stderr warning: --mode auto is not available\n好");
+    say("嗨");
+    CHECK(room.chat.count == 2);
+    end();
+}
+
 static void test_timeout(void)
 {
     begin("timeout", team_of_three);
@@ -1541,6 +1578,7 @@ int main(int argc, char **argv)
     test_custom(argv[1]);
     test_own_program(argv[1]);
     test_prompt_history();
+    test_no_commands();
     test_timeout();
     free(folder);
     free(work);
