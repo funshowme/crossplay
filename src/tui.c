@@ -4,6 +4,7 @@
 #include "editor.h"
 #include "lang.h"
 #include "setup.h"
+#include "side.h"
 #include "talk.h"
 #include "terminal.h"
 #include "text.h"
@@ -14,6 +15,7 @@
 #include <string.h>
 
 enum {
+    WIDE = 90,              /* with so many columns there is room for the column on the left */
     LEAST_WIDTH = 40,
     LEAST_HEIGHT = 12,
     MOST_WIDTH = 104,       /* longer lines are hard to read */
@@ -27,6 +29,7 @@ enum {
 static const char help_chinese[] =
     "說話\n"
     "  Enter       送出。輸入框上會寫這句話要傳給誰\n"
+    "  Tab         換一個人回答，也可以用滑鼠點名字\n"
     "  @名字       指定誰回答，可以一次找好幾位；@大家 會請每一位都回答\n"
     "  Alt+Enter   換行，也可以按 Ctrl+J\n"
     "  ↑ ↓         找以前說過的話\n"
@@ -43,6 +46,7 @@ static const char help_chinese[] =
 static const char help_english[] =
     "Talking\n"
     "  Enter       send. Above the input it says who will get it\n"
+    "  Tab         write to somebody else. Clicking on a name does the same\n"
     "  @name       choose who answers, also several at once. @everyone asks all\n"
     "  Alt+Enter   new line, like Ctrl+J\n"
     "  ↑ ↓         look for something you said before\n"
@@ -67,8 +71,11 @@ typedef struct {
     bool dirty;             /* the picture has to be drawn again */
     unsigned step;          /* of the sign of somebody who is answering */
     uint64_t stepped;
+    Side side;
     Talk talk;
     Editor editor;
+    int target;             /* who gets the message. -1 leaves it to the room */
+    bool chosen;            /* the human has chosen who gets it */
     Buffer hint;            /* shown instead of the keys until the next one */
     char bytes[8192];       /* typed, but not handled yet */
     size_t count;
@@ -108,16 +115,80 @@ static bool is_command(const char *text)
                             || strncmp(text, "/add ", 5) == 0);
 }
 
-/* Who will get the message that is being typed. Returns how many there are. */
+/* Who will get the message that is being typed. Returns how many there are. Mentions in the
+   text count more than what was chosen. */
 static size_t find_receivers(const Tui *tui, size_t found[MAX_MEMBERS])
 {
     const Room *room = tui->room;
     const char *text = buffer_string(&tui->editor.text);
     size_t count = team_mentions(&room->team, text, MENTION_NOBODY, found);
     if (count == 0) {
-        found[count++] = room_listener(room);
+        found[count++] = tui->target >= 0 ? (size_t)tui->target : room_listener(room);
     }
     return count;
+}
+
+/* The receiver must not change while the human is typing, just because somebody else begins to
+   speak. */
+static void keep_receiver(Tui *tui)
+{
+    if (tui->editor.text.size == 0 && !tui->chosen) {
+        tui->target = -1;
+    } else if (tui->target < 0) {
+        tui->target = (int)room_listener(tui->room);
+    }
+}
+
+static void choose_receiver(Tui *tui, size_t member)
+{
+    const Team *team = &tui->room->team;
+    const char *text = buffer_string(&tui->editor.text);
+    size_t found[MAX_MEMBERS];
+    size_t count = team_mentions(team, text, MENTION_NOBODY, found);
+    size_t length = 0;
+    if (count == 1 && team_mention(team, text, text + strlen(text), ' ', &length) >= 0) {
+        /* The message starts with a name, so that is what has to change. */
+        Buffer name = {0};
+        size_t caret = tui->editor.caret;
+        buffer_format(&name, "@%s", team->members[member].name);
+        editor_replace(&tui->editor, 0, length, name.data);
+        tui->editor.caret = caret < length ? name.size : caret - length + name.size;
+        buffer_free(&name);
+    } else if (count != 0) {
+        set_hint(tui, T("這句話裡已經用 @ 寫了要傳給誰",
+                        "The names with @ in this message already say who gets it"));
+        return;
+    }
+    tui->target = (int)member;
+    tui->chosen = true;
+}
+
+static void choose_next(Tui *tui, bool forward)
+{
+    size_t count = tui->room->team.count;
+    size_t found[MAX_MEMBERS];
+    if (count == 1) {
+        set_hint(tui, T("現在只有一個角色，用 /add 可以再加",
+                        "There is only one character. /add makes another one"));
+        return;
+    }
+    find_receivers(tui, found);
+    choose_receiver(tui, (found[0] + (forward ? 1 : count - 1)) % count);
+}
+
+/* Where the conversation and the input are. */
+typedef struct {
+    bool wide;              /* with the column on the left */
+    int x;
+    int width;
+} Layout;
+
+static Layout layout_of(const Tui *tui)
+{
+    bool wide = tui->width >= WIDE && side_fits(tui->room, tui->height);
+    int x = wide ? SIDE_WIDTH + 4 : 2;
+    int width = tui->width - x - (wide ? 4 : 2);
+    return (Layout){wide, x, width < MOST_WIDTH ? width : MOST_WIDTH};
 }
 
 /* How many rows the input has now, and which one of them is the first visible one. */
@@ -173,11 +244,16 @@ static void draw_hints(Tui *tui, int x, int y, int end)
     bool go_on = tui->editor.text.size == 0 && room_paused(room);
     hints[count++] = (KeyHint){"Enter", go_on ? T("讓大家繼續", "let them go on")
                                : T("送出", "send"), -1};
+    if (room->team.count > 1) {
+        hints[count++] = (KeyHint){"Tab", T("換人", "switch"), DO_NEXT};
+    }
     hints[count++] = (KeyHint){"@", T("點名", "call somebody"), DO_MENTION};
     if (room_active(room)) {
         hints[count++] = (KeyHint){"Esc", T("停止", "stop"), DO_STOP};
     }
-    hints[count++] = (KeyHint){"F1", T("說明", "help"), DO_HELP};
+    if (!layout_of(tui).wide) {
+        hints[count++] = (KeyHint){"F1", T("說明", "help"), DO_HELP};
+    }
     draw_keys(&tui->screen, x, y, end, hints, count);
 }
 
@@ -185,20 +261,27 @@ static void draw_chat(Tui *tui)
 {
     Screen *screen = &tui->screen;
     const Room *room = tui->room;
-    int x = 2;
-    int width = tui->width - 4 < MOST_WIDTH ? tui->width - 4 : MOST_WIDTH;
-    Buffer path = {0};
-    screen_fill(screen, (Area){0, 0, tui->width, 1}, COLOR_SIDE);
-    int after = screen_text(screen, x, 0, "Crossplay", COLOR_TEXT | LOOK_BOLD);
-    draw_path(&path, room->folder, x + width - after - 2);
-    screen_text(screen, after + 2, 0, buffer_string(&path), COLOR_DIM);
-    buffer_free(&path);
+    Layout layout = layout_of(tui);
+    int x = layout.x;
+    int width = layout.width;
+    size_t found[MAX_MEMBERS];
+    bool chosen[MAX_MEMBERS] = {false};
+    for (size_t i = find_receivers(tui, found); i-- > 0;) {
+        chosen[found[i]] = true;
+    }
+    if (layout.wide) {
+        side_draw(&tui->side, screen, (Area){0, 0, SIDE_WIDTH, tui->height}, room, chosen,
+                  tui->step);
+    } else {
+        side_draw_line(screen, (Area){0, 0, tui->width, 1}, room, chosen, tui->step);
+    }
 
     int first;
     int most = tui->height / 3 < INPUT_ROWS ? tui->height / 3 : INPUT_ROWS;
     int rows = input_rows(&tui->editor, width - 2, most, &first);
     Area box = {x - 1, tui->height - rows - 3, width + 2, rows + 2};
-    Area talk = {x, 2, width, box.y - 3};
+    int top = layout.wide ? 1 : 2;
+    Area talk = {x, top, width, box.y - 1 - top};
     talk_draw(&tui->talk, screen, talk, room, tui->step, DO_END);
 
     screen_box(screen, box, COLOR_LINE);
@@ -445,6 +528,28 @@ static void run_command(Tui *tui, const char *command)
     }
 }
 
+/* Sends a message to the one whose name stands above the input. */
+static void say(Tui *tui, const char *text)
+{
+    Room *room = tui->room;
+    Buffer message = {0};
+    size_t found[MAX_MEMBERS];
+    if (team_mentions(&room->team, text, MENTION_NOBODY, found) == 0 && tui->target >= 0
+        && (size_t)tui->target != room_listener(room)) {
+        /* The room would choose somebody else. With a name in the message, everybody who reads
+           it later also knows who was meant. A code block has to start on a line of its own. */
+        buffer_format(&message, "@%s%s", room->team.members[tui->target].name,
+                      strncmp(text, "```", 3) == 0 ? "\n" : " ");
+    }
+    buffer_text(&message, text);
+    room_say(room, message.data);
+    buffer_free(&message);
+    talk_end(&tui->talk);
+    tui->target = -1;
+    tui->chosen = false;
+    tui->said = process_now_ms();
+}
+
 static void submit(Tui *tui)
 {
     if (tui->creating) {
@@ -456,9 +561,7 @@ static void submit(Tui *tui)
     if (is_command(text)) {
         run_command(tui, text);
     } else if (text[strspn(text, " \t\n")] != '\0') {
-        room_say(tui->room, text);
-        talk_end(&tui->talk);
-        tui->said = process_now_ms();
+        say(tui, text);
     } else if (room_paused(tui->room)) {
         room_continue(tui->room);
         tui->said = process_now_ms();
@@ -526,7 +629,18 @@ static void escape(Tui *tui)
 
 static void click(Tui *tui, int what)
 {
+    if (what >= DO_MEMBER && what < DO_ADD) {
+        choose_receiver(tui, (size_t)(what - DO_MEMBER));
+        return;
+    }
     switch (what) {
+    case DO_ADD:
+        set_editor(tui, "");
+        start_create(tui);
+        break;
+    case DO_NEXT:
+        choose_next(tui, true);
+        break;
     case DO_MENTION:
         editor_insert(&tui->editor, "@", 1);
         break;
@@ -576,9 +690,10 @@ static void popup_key(Tui *tui, const Key *key, int what)
 
 static int input_width(const Tui *tui)
 {
-    int width = tui->creating ? POPUP_WIDTH : MOST_WIDTH;
-    width = tui->width - 4 < width ? tui->width - 4 : width;
-    return width - (tui->creating ? 4 : 2);
+    if (tui->creating) {
+        return (tui->width - 4 < POPUP_WIDTH ? tui->width - 4 : POPUP_WIDTH) - 4;
+    }
+    return layout_of(tui).width - 2;
 }
 
 static void handle_key(Tui *tui, const Key *key, bool more)
@@ -624,6 +739,13 @@ static void handle_key(Tui *tui, const Key *key, bool more)
     case KEY_TAB:
         if (tui->pasting || more) {
             editor_insert(&tui->editor, "\t", 1);
+        } else if (!tui->creating) {
+            choose_next(tui, true);
+        }
+        break;
+    case KEY_BACKTAB:
+        if (!tui->creating) {
+            choose_next(tui, false);
         }
         break;
     case KEY_ESCAPE:
@@ -663,6 +785,9 @@ static void handle_key(Tui *tui, const Key *key, bool more)
         break;
     }
     tui->last = key->kind;
+    if (!tui->creating) {
+        keep_receiver(tui);
+    }
 }
 
 /* Waits for keys, without an end when "wait" is negative. Returns false when the terminal is
@@ -704,6 +829,7 @@ static void check_size(Tui *tui)
 static bool open_window(Tui *tui)
 {
     tui->history = SIZE_MAX;
+    tui->target = -1;
     if (!terminal_start()) {
         return false;
     }
@@ -717,6 +843,7 @@ static void close_window(Tui *tui)
 {
     terminal_stop();
     screen_free(&tui->screen);
+    side_free(&tui->side);
     talk_free(&tui->talk);
     editor_free(&tui->editor);
     create_free(&tui->create);

@@ -23,11 +23,11 @@ add_library(crossplay_core STATIC
     # The AIs
     src/ai.c src/ai_claude.c src/ai_codex.c src/ai_agy.c src/ai_opencode.c src/turn.c
     # The chat room
-    src/team.c src/chat.c src/prompt.c src/room.c src/home.c
+    src/team.c src/chat.c src/prompt.c src/room.c src/home.c src/lineup.c
     # The terminal
     src/terminal.c src/keys.c src/editor.c src/screen.c src/draw.c src/view.c
     # What is in the window
-    src/talk.c src/create.c src/setup.c src/tui.c)
+    src/side.c src/talk.c src/create.c src/setup.c src/tui.c)
 target_include_directories(crossplay_core PUBLIC src)
 if(WIN32)
     target_sources(crossplay_core PRIVATE
@@ -55,7 +55,7 @@ if(BUILD_TESTING)
     set_tests_properties(clean PROPERTIES FIXTURES_SETUP empty)
     set_tests_properties(create PROPERTIES FIXTURES_REQUIRED empty FIXTURES_SETUP files)
 
-    foreach(name text keys terminal screen files lang team create ai process room tui)
+    foreach(name text keys terminal screen files lang team create lineup ai process room tui)
         add_executable(test_${name} tests/test_${name}.c)
         target_link_libraries(test_${name} PRIVATE crossplay_core)
     endforeach()
@@ -77,11 +77,12 @@ if(BUILD_TESTING)
     add_test(NAME lang COMMAND test_lang)
     add_test(NAME team COMMAND test_team)
     add_test(NAME create_character COMMAND test_create "$<TARGET_FILE:mock_ai>")
+    add_test(NAME lineup COMMAND test_lineup "$<TARGET_FILE:mock_ai>" "${work}/lineup")
     add_test(NAME ai COMMAND test_ai "${CMAKE_CURRENT_SOURCE_DIR}/tests/events")
     add_test(NAME process COMMAND test_process "$<TARGET_FILE:test_process>" "${work}/process")
     add_test(NAME room COMMAND test_room "$<TARGET_FILE:mock_ai>" "${work}/room")
     add_test(NAME tui COMMAND test_tui "$<TARGET_FILE:mock_ai>" "${work}/tui")
-    set_tests_properties(files process room tui PROPERTIES FIXTURES_REQUIRED files TIMEOUT 60)
+    set_tests_properties(files lineup process room tui PROPERTIES FIXTURES_REQUIRED files TIMEOUT 60)
     # This one starts the whole program, which would use the language of the computer.
     set_tests_properties(tui PROPERTIES ENVIRONMENT "CROSSPLAY_LANG=zh")
 

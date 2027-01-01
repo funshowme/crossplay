@@ -16,6 +16,9 @@
 #define ESCAPE "\x1b"
 #define CTRL_C "\x03"
 #define CTRL_U "\x15"
+#define TAB "\t"
+#define BACKTAB "\x1b[Z"
+#define CLICK "\x01"           /* and a text: presses the mouse button on it */
 
 typedef struct {
     const char *wait;           /* until this can be seen. Several lines are several things, and
@@ -160,6 +163,18 @@ static bool step_ready(const char *wait)
     return ready;
 }
 
+/* What the terminal sends when the mouse button is pressed on the first place with this text. */
+static size_t press(char *bytes, size_t capacity, const char *text)
+{
+    int x = 0;
+    int y = 0;
+    if (!fake_find(&window, text, &x, &y)) {
+        CHECK_TEXT(buffer_string(&picture), text);
+    }
+    return (size_t)snprintf(bytes, capacity, "\x1b[<0;%d;%dM\x1b[<0;%d;%dm", x + 1, y + 1, x + 1,
+                            y + 1);
+}
+
 int terminal_read(char *bytes, size_t capacity, int milliseconds)
 {
     look();
@@ -167,6 +182,9 @@ int terminal_read(char *bytes, size_t capacity, int milliseconds)
         size_t length = strlen(step->keys);
         CHECK(length <= capacity);
         memcpy(bytes, step->keys, length);
+        if (*step->keys == *CLICK) {
+            length = press(bytes, capacity, step->keys + 1);
+        }
         if (step->first != NULL) {
             step->first();
         }
@@ -269,9 +287,21 @@ static bool exists(const char *name)
     return found;
 }
 
+static int released;            /* how many pretend AIs could go on in this test */
+
+/* Lets the pretend AI go on that is waiting for "go-1", then the one for "go-2", and so on. */
+static void let_go(void)
+{
+    Buffer name = {0};
+    buffer_format(&name, "mock/go-%d", ++released);
+    write_text(name.data, "go");
+    buffer_free(&name);
+}
+
 /* Makes an empty project with its own home folder, where these AIs are installed. */
 static void begin(const char *name, const char *installed)
 {
+    released = 0;
     Buffer path = {0};
     buffer_format(&path, "%s/%s", work, name);
     folder_create(path.data);
@@ -721,14 +751,148 @@ static void test_changed_roster(void)
     CHECK(shown("  壞人") && shown("要使用這份名單嗎？") && !shown("跟大家打聲招呼"));
 }
 
-/* Lets the pretend AI go on that is waiting for "go-1", then the one for "go-2", and so on. */
-static void let_go(void)
+/* Three characters that the human already agreed to. */
+static void use_three(const char *name)
 {
-    static int count;
-    Buffer name = {0};
-    buffer_format(&name, "mock/go-%d", ++count);
-    write_text(name.data, "go");
-    buffer_free(&name);
+    begin(name, "claude codex agy");
+    use_roster("me = Sam\n[小艾]\nai = claude\nrole = 產品經理\nbackup = agy\n"
+               "[阿德]\nai = codex\nrole = 工程師\n[小吉]\nai = agy\nrole = 測試員\n");
+    home_allow(folder, "小艾 claude read agy\n阿德 codex read\n小吉 agy read\n");
+}
+
+/* The background behind a name in the column on the left, or in the line at the top. */
+static int background_of(const char *name)
+{
+    int found = -1;
+    for (int y = 0; y < window.height && found < 0; y++) {
+        Buffer row = {0};
+        fake_row(&window, y, &row);
+        const char *place = strstr(buffer_string(&row), name);
+        int x = place == NULL ? 30 : text_width(row.data, (size_t)(place - row.data));
+        found = x < 30 ? fake_look(&window, x, y).bg : -1;
+        buffer_free(&row);
+    }
+    return found;
+}
+
+/* Whether the column on the left shows that this one gets the message. The line above the
+   input has to say the same. */
+static void check_receiver(const char *name)
+{
+    static const char *const names[] = {"小艾", "阿德", "小吉"};
+    Buffer title = {0};
+    buffer_format(&title, "傳給 %s ", name);
+    CHECK(visible(title.data));
+    buffer_free(&title);
+    for (size_t i = 0; i < 3; i++) {
+        CHECK(background_of(names[i]) == (strcmp(names[i], name) == 0 ? 0x313244 : 0x181825));
+    }
+}
+
+static void to_kay(void)
+{
+    check_receiver("小艾");
+}
+
+static void to_ade(void)
+{
+    check_receiver("阿德");
+}
+
+static void to_gigi(void)
+{
+    check_receiver("小吉");
+}
+
+static void test_receiver(void)
+{
+    use_three("receiver");
+    write_text("mock/claude.txt", "我是小艾");
+    write_text("mock/codex.txt", "!run make\n!wait go-1\n我是阿德");
+    write_text("mock/agy.txt", "我是小吉");
+    static const Step steps[] = {
+        {"傳給 小艾", TAB, to_kay},
+        {"傳給 阿德", TAB, to_ade},
+        {"傳給 小吉", TAB, to_gigi},
+        {"傳給 小艾", BACKTAB, to_kay},
+        {"傳給 小吉", BACKTAB, to_gigi},
+        /* Whoever is chosen stays chosen while the message is being typed. */
+        {"傳給 阿德", "你好", to_ade},
+        {"│ 你好", ENTER, to_ade},
+        {"    @阿德 你好\n正在執行 make", "我還沒", to_ade},
+        {"│ 我還沒", CLICK "小吉", to_ade},
+        {"傳給 小吉", "", let_go},
+        {"    我是阿德\n!Esc 停止", "說完" ENTER, to_gigi},
+        /* After that, the one who just spoke is asked again, and needs no name. */
+        {"    @小吉 我還沒說完\n  我是小吉\n!Esc 停止", "再來" ENTER, to_gigi},
+        {"    再來\n!Esc 停止", "@阿德 你和", to_gigi},
+        /* A name in the message counts more than what was chosen, and can be changed too. */
+        {"│ @阿德 你和", TAB, to_ade},
+        {"│ @小吉 你和", CLICK "小艾", to_gigi},
+        {"│ @小艾 你和", "@小吉 都說說", to_kay},
+        {"@小吉 都說說 \n傳給 小艾、小吉", TAB, NULL},
+        {"這句話裡已經用 @ 寫了要傳給誰", CTRL_U "@大家 好" ENTER, NULL},
+        {"    @大家 好\n!Esc 停止", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(steps) == 0);
+    CHECK(contains(".crossplay/chat.jsonl", "\"from\":\"Sam\",\"text\":\"@阿德 你好\""));
+    CHECK(contains(".crossplay/chat.jsonl", "\"from\":\"Sam\",\"text\":\"再來\""));
+}
+
+/* A small window has one line at the top instead. It does the same. */
+static void test_receiver_line(void)
+{
+    use_three("receiver-line");
+    write_text("mock/codex.txt", "!wait go-1\n我是阿德");
+    columns = 78;
+    screen_rows = 24;
+    static const Step steps[] = {
+        {" ● 小艾   ● 阿德   ● 小吉\n＋ 新角色\n傳給 小艾\n!改過的檔案", CLICK "小吉", to_kay},
+        {"傳給 小吉", TAB BACKTAB BACKTAB, to_gigi},
+        {"傳給 阿德", "```\n看這個" ENTER, to_ade},
+        {" 阿德 0 秒", "@小吉 你也看" ENTER, NULL},
+        {" ● 小吉 排第 1 ", "", let_go},
+        {"!排第\n!秒\n我是阿德", CLICK "新角色", NULL},
+        {"角色叫什麼名字？", ESCAPE, NULL},
+        {"取消了，沒有加角色", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(steps) == 0);
+    /* The code block has to start on a line of its own. */
+    CHECK(contains(".crossplay/chat.jsonl", "\"text\":\"@阿德\\n```"));
+    make_usual();
+}
+
+static void nobody_changed(void)
+{
+    CHECK(!visible("改過的檔案"));
+}
+
+/* The column on the left always says who is there and what they are doing. */
+static void test_side(void)
+{
+    use_three("side");
+    write_text("mock/claude-1.txt", "!write rules.md\n!wait go-1\n規則寫好了 @小吉");
+    write_text("mock/codex-1.txt", "!write guess.html\n!write rules.md\n寫好了");
+    write_text("mock/codex-2.txt", "!fail not logged in");
+    write_text("mock/claude-2.txt", "!fail You've hit your limit");
+    write_text("mock/agy-3.txt", "我來代打");
+    static const Step steps[] = {
+        {"  Crossplay\n  角色\n  ● 小艾            產品經理\n    Claude\n"
+         "  ● 阿德              工程師\n    Codex\n  ● 小吉              測試員\n    Antigravity\n"
+         "  ＋ 新角色\n  你是 Sam           F1 說明", "@小艾 @阿德 開始" ENTER, nobody_changed},
+        {" 小艾                0 秒\n    正在修改 rules.md\n    排隊中，第 1 個\n"
+         "  改過的檔案\n  rules.md              小艾", "", let_go},
+        {"!Esc 停止\n    Claude · 說了 1 次\n    Codex · 說了 1 次\n    Antigravity · 說了 1 次\n"
+         "  rules.md              阿德\n  guess.html            阿德", "@阿德 @小艾 再來" ENTER, NULL},
+        {"!Esc 停止\n  ! 小艾            產品經理\n    改由 Antigravity 代打\n"
+         "  ! 阿德              工程師\n    Codex 還沒有登入", CLICK "F1 說明", NULL},
+        {"滑鼠點名字", CLICK "關閉", NULL},
+        {"!滑鼠點名字", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(steps) == 0);
 }
 
 /* Somebody can join while another one is still working. */
@@ -1131,6 +1295,9 @@ int main(int argc, char **argv)
     test_confirmation();
     test_changed_roster();
     test_busy();
+    test_receiver();
+    test_receiver_line();
+    test_side();
     test_leaving();
     test_colors();
     test_full();
