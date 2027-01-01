@@ -756,6 +756,17 @@ bool room_rename_me(Room *room, const char *name, Buffer *problem)
     return true;
 }
 
+/* The AI probably does not have the old conversation any more, so a new one may work. */
+static bool can_start_over(const Room *room)
+{
+    return room->turn.reply.failure == FAIL_OTHER && room->resumed;
+}
+
+static bool has_backup(const Room *room)
+{
+    return !room->by_backup && room->team.members[room->speaker].backup != NULL;
+}
+
 static void add_failure(Room *room)
 {
     const Member *member = &room->team.members[room->speaker];
@@ -773,6 +784,11 @@ static void add_failure(Room *room)
         buffer_format(&text, T("%s沒辦法回答：", "%s cannot answer: "), member->name);
         room_explain(&text, room->turn.ai, member, reply->failure);
         buffer_text(&text, T("。", "."));
+        if (reply->acted && !room->silent && (can_start_over(room) || has_backup(room))) {
+            buffer_text(&text, T("它已經開始改檔案或執行指令，所以沒有換人重做。請先看看做到哪裡。",
+                                 " It had already started to change files or run commands, so "
+                                 "nobody did it again. Please look first how far it got."));
+        }
         if (reply->error.size != 0) {
             buffer_format(&text, T("\n原始訊息：%s", "\nIts own words: %s"), reply->error.data);
         }
@@ -789,20 +805,18 @@ static bool try_again(Room *room)
 {
     size_t index = (size_t)room->speaker;
     const Member *member = &room->team.members[index];
-    const Reply *reply = &room->turn.reply;
-    Failure failure = reply->failure;
+    Failure failure = room->turn.reply.failure;
+    /* Nobody does the same work twice. Without words, somebody has answered already. */
     if (failure == FAIL_STOPPED || failure == FAIL_TIMEOUT || room->turn.input_failed
-        || reply->changed.count != 0 || reply->ran.count != 0 || is_changing(room)) {
+        || room->turn.reply.acted || room->silent || is_changing(room)) {
         return false;
     }
-    room->silent = false;
-    if (failure == FAIL_OTHER && room->resumed) {
-        /* The AI probably does not have the old conversation any more. */
+    if (can_start_over(room)) {
         set_memory(&room->memory[index][room->by_backup], NULL, 0);
         begin(room, room->by_backup);
         return true;
     }
-    if (room->by_backup || member->backup == NULL) {
+    if (!has_backup(room)) {
         room->on_backup[index] = false;
         return false;
     }

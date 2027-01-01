@@ -1116,7 +1116,8 @@ static void test_problems(void)
     write_text("mock/codex-4.txt", "!write b.c\n!fail something broke");
     say("改 b.c");
     const Message *last = &room.chat.messages[room.chat.count - 1];
-    CHECK_TEXT(last->text, "阿德沒辦法回答：Codex 發生問題。\n原始訊息：something broke");
+    CHECK_TEXT(last->text, "阿德沒辦法回答：Codex 發生問題。它已經開始改檔案或執行指令，"
+               "所以沒有換人重做。請先看看做到哪裡。\n原始訊息：something broke");
     CHECK(last->changed.count == 1 && last->name == NULL);
 
     /* A crash, where the program only complains on stderr. */
@@ -1289,6 +1290,65 @@ static void test_silent(void)
                "原始訊息：usage limit reached");
     CHECK(last->changed.count == 1);
     end();
+}
+
+/* Who does not even find the words when asked is not asked everything again and again. */
+static void test_silent_end(void)
+{
+    begin("silent-end", team_of_three);
+    say("你好");
+    write_text("mock/claude.txt", "");
+    for (int i = 3; i < 12; i += 2) {
+        Buffer name = {0};
+        buffer_format(&name, "mock/claude-%d.txt", i);
+        write_text(name.data, "!fail thread not found");
+        buffer_free(&name);
+    }
+    say("再來");
+    CHECK(exists("mock/claude-3.args") && !exists("mock/claude-4.args"));
+    CHECK(!exists("mock/agy-1.args"));
+    CHECK_TEXT(room.chat.messages[room.chat.count - 1].text,
+               "小克沒辦法回答：Claude 發生問題。\n原始訊息：thread not found");
+    end();
+}
+
+#define ACP_RUNS(status) "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{" \
+    "\"sessionId\":\"acp-session-1\",\"update\":{\"sessionUpdate\":\"tool_call\"," \
+    "\"toolCallId\":\"1\",\"kind\":\"execute\",\"status\":\"" status "\"," \
+    "\"rawInput\":{\"command\":\"make\"}}}}"
+
+/* A backup must not do the same work again, also when nobody heard the end of it. */
+static void test_begun(const char *mock)
+{
+    begin("begun", team_of_three);
+    write_text("mock/claude-1.txt", "!event {\"type\":\"assistant\",\"message\":{\"content\":["
+               "{\"type\":\"tool_use\",\"id\":\"1\",\"name\":\"Bash\","
+               "\"input\":{\"command\":\"make install\"}}]}}\n!stderr out of memory\n!exit 3");
+    say("裝起來");
+    CHECK(!exists("mock/claude-2.args") && !exists("mock/agy-1.args"));
+    CHECK_TEXT(room.chat.messages[1].text, "小克沒辦法回答：Claude 發生問題。它已經開始改檔案或執行指令，"
+               "所以沒有換人重做。請先看看做到哪裡。\n原始訊息：out of memory");
+    end();
+
+    /* What an ACP program only wants to do has not begun, until Crossplay allows it. */
+    static const char *const scripts[] = {
+        "!event " ACP_RUNS("pending") "\n!exit 3",
+        "!ask execute make\n!exit 3",
+        "!event " ACP_RUNS("in_progress") "\n!exit 3",
+        "!ask execute make\n!exit 3"
+    };
+    static const char *const names[] = {"only-wants", "was-refused", "has-begun", "was-allowed"};
+    for (int i = 0; i < 4; i++) {
+        Buffer roster = {0};
+        buffer_format(&roster, "me = Sam\n[小波]\nai = acp\ncommand = \"%s\" --acp\nbackup = claude\n"
+                      "can = %s\n", mock, i == 3 ? "run" : "read");
+        begin(names[i], roster.data);
+        write_text("mock/acp-1.txt", scripts[i]);
+        say("嗨");
+        CHECK(exists("mock/claude-1.args") == (i < 2));
+        end();
+        buffer_free(&roster);
+    }
 }
 
 static void test_missing(void)
@@ -1674,6 +1734,8 @@ int main(int argc, char **argv)
     test_linked_chat();
 #endif
     test_silent();
+    test_silent_end();
+    test_begun(argv[1]);
     test_missing();
     test_grok(argv[1]);
     test_unsaved_prompt(argv[1]);

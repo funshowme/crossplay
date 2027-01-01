@@ -768,7 +768,11 @@ static void handle_tool_update(Acp *acp, Reply *reply, Json update, bool is_new)
         return;
     }
     size_t before = reply->doing.count;
+    bool acted = reply->acted;
     run_tool_report(reply, tool, update, kind, target, state);
+    if (!json_is(status, "in_progress")) {
+        reply->acted = acted;       /* it only waits, maybe for a permission */
+    }
     if (tool != NULL && state == TOOL_STARTED) {
         for (size_t i = before; i < reply->doing.count; i++) {
             list_add(&tool->shown, reply->doing.items[i]);
@@ -904,6 +908,7 @@ static void handle_permission(Acp *acp, Reply *reply, Json id, Json params)
     } else {
         allowed = is_read_kind(kind) && !outside;
     }
+    bool harmless = is_read_kind(kind);
     free(inline_kind);
 
     /* Before its answer begins, and after it has ended, nobody wants anything from the AI. */
@@ -914,6 +919,7 @@ static void handle_permission(Acp *acp, Reply *reply, Json id, Json params)
     if (answering && allowed) {
         chosen = find_option(options, "allow_once");
         granted = chosen != NULL;
+        reply->acted = reply->acted || (granted && !harmless);
     }
     if (answering && chosen == NULL) {
         chosen = find_option(options, "reject_once");

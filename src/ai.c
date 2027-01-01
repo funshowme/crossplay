@@ -425,6 +425,7 @@ void reply_changed(Reply *reply, const char *path, ToolState state)
     Buffer name = {0};
     add_short_path(&name, reply->folder, path);
     reply_status(reply, T("正在修改", "changing"), buffer_string(&name), state);
+    reply->acted = true;
     if (state == TOOL_DONE) {
         add_to(&reply->changed, buffer_string(&name));
     }
@@ -438,6 +439,7 @@ void reply_ran(Reply *reply, const char *command, ToolState state)
     text_clean(&clean, command, strlen(command));
     text_fit(&line, buffer_string(&clean), MAX_COMMAND);
     reply_status(reply, T("正在執行", "running"), buffer_string(&line), state);
+    reply->acted = true;
     if (state != TOOL_STARTED && line.size != 0) {
         if (state == TOOL_FAILED) {
             buffer_text(&line, T("（沒有成功）", " (failed)"));

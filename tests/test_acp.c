@@ -1389,7 +1389,8 @@ static void test_only_while_answering(void)
         CHECK(!allows(&acp, &reply, make));
         feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"s1\"}}");
         free(take_line(&acp));
-        CHECK(allows(&acp, &reply, make));
+        CHECK(allows(&acp, &reply, "\"toolCallId\":\"r1\",\"kind\":\"read\"") && !reply.acted);
+        CHECK(allows(&acp, &reply, make) && reply.acted);
         tool_says(&acp, &reply, "tool_call", make);
         CHECK_TEXT(buffer_string(&reply.status), "正在執行 make");
         feed(&acp, &reply, ends[i]);

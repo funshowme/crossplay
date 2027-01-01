@@ -53,6 +53,7 @@ typedef struct {
     List read;              /* files it looked at while working (not saved) */
     List changed;           /* files it wrote */
     List ran;               /* commands it ran */
+    bool acted;             /* it has at least begun to change a file or to run a command */
     Buffer error;           /* the AI's own explanation of a problem */
     Failure failure;
     Tokens tokens;
