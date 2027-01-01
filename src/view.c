@@ -349,13 +349,20 @@ void view_text(Buffer *out, const char *text, View view)
     Cells cells = {0};
     while (*text != '\0') {
         size_t length = strcspn(text, "\n");
-        size_t column = strspn(text, " ");
-        if (column != 0) {
-            column += strcspn(text + column, " \n");
-            column += strspn(text + column, " ");
+        size_t indent = strspn(text, " ");
+        int hang = (int)indent;
+        /* Two spaces or more inside an indented line start its second column. */
+        for (size_t i = indent; indent != 0 && i + 1 < length; i++) {
+            if (text[i] == ' ' && text[i + 1] == ' ') {
+                hang = text_width(text, i + strspn(text + i, " "));
+                break;
+            }
+        }
+        if (view.width != 0 && view.width < hang + MIN_WRAP) {
+            hang = (int)indent;
         }
         add_plain(&cells, text, length, 0);
-        put_paragraph(out, &cells, 0, text_width(text, column), view);
+        put_paragraph(out, &cells, 0, hang, view);
         text += length + (text[length] == '\n');
     }
     free(cells.items);

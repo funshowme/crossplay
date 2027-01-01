@@ -198,6 +198,24 @@ static void check_view(const Team *team, Message message, View view, const char 
     free(text);
 }
 
+static void check_wrap(const char *text, int width, const char *expected)
+{
+    Buffer out = {0};
+    view_text(&out, text, (View){.width = width});
+    CHECK_TEXT(buffer_string(&out), expected);
+    buffer_free(&out);
+}
+
+/* Lines with two columns go on below the second one, when there is room for it. */
+static void test_view_text(void)
+{
+    check_wrap("  ↑ ↓   one two three\n", 20, "  ↑ ↓   one two\n        three\n");
+    check_wrap("  /quit      one two\n", 20, "  /quit      one two\n");
+    check_wrap("  /quit      one two three\n", 22, "  /quit      one two\n  three\n");
+    check_wrap("  one two three four\n", 14, "  one two\n  three four\n");
+    check_wrap("  有人正在回答時也可以插話\n", 14, "  有人正在回答\n  時也可以插話\n");
+}
+
 static void test_view(void)
 {
     Team team;
@@ -273,5 +291,6 @@ int main(void)
     test_editor();
     test_keys();
     test_view();
+    test_view_text();
     return check_failures != 0;
 }
