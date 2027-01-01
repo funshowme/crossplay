@@ -6,7 +6,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { MAX_TOOLS = 256 };
+enum {
+    MAX_TOOLS = 256,
+    MAX_NAMED = 6           /* models that are named when the chosen one does not exist */
+};
 
 /* Parses a signed 64-bit integer without overflow. */
 static bool parse_int64(Json value, int64_t *number)
@@ -386,8 +389,9 @@ static void scan_tool_paths(const char *folder, Json tool_call, const char *kind
         List *raw_paths = (paths != NULL && is_file_kind && !got_explicit) ? paths : NULL;
         scan_raw_keys(folder, raw, file_keys, sizeof(file_keys) / sizeof(*file_keys),
                       found, outside, raw_paths);
+        /* A folder to work in does not say which file it is about. */
         scan_raw_keys(folder, raw, dir_keys, sizeof(dir_keys) / sizeof(*dir_keys),
-                      found, outside, NULL);
+                      NULL, outside, NULL);
         if (is_move) {
             scan_raw_keys(folder, raw, move_keys, sizeof(move_keys) / sizeof(*move_keys),
                           found, outside, raw_paths);
@@ -698,6 +702,9 @@ static void handle_tool_update(Acp *acp, Reply *reply, Json update, bool is_new)
     }
     if (tool != NULL && state != TOOL_STARTED) {
         tool->reported = true;
+        if (tool->refused && state == TOOL_FAILED) {
+            return;     /* it was not allowed, so nothing happened */
+        }
     }
     const char *kind = tool != NULL && tool->kind != NULL ? tool->kind : "";
     const char *target = tool != NULL && tool->target != NULL ? tool->target : "";
@@ -794,6 +801,13 @@ static bool is_write_kind(const char *kind)
     return strcmp(kind, "edit") == 0 || strcmp(kind, "delete") == 0 || strcmp(kind, "move") == 0;
 }
 
+/* What nobody can judge, such as sending a mail with an MCP tool, has another kind or none. */
+static bool is_known_kind(const char *kind)
+{
+    return is_read_kind(kind) || is_write_kind(kind) || strcmp(kind, "execute") == 0
+        || strcmp(kind, "switch_mode") == 0;
+}
+
 static char *find_option(Json options, const char *kind)
 {
     Json items = json_items(options);
@@ -825,15 +839,14 @@ static void handle_permission(Acp *acp, Json id, Json params)
         has_command = has_raw_command(json_member(tool_call, "rawInput"));
     }
 
-    /* A read/search/think/fetch/edit call carrying a shell command without any path is
-       treated as execute so it cannot slip past CAN_READ or CAN_EDIT. */
-    if (has_command && !has_path && (is_read_kind(kind) || strcmp(kind, "edit") == 0)) {
+    /* A command without any file is treated as a command, no matter what the program calls it. */
+    if (has_command && !has_path) {
         kind = "execute";
     }
 
     bool allowed = false;
     if (acp->can == CAN_RUN) {
-        allowed = true;
+        allowed = is_known_kind(kind);
     } else if (acp->can == CAN_EDIT) {
         if (is_write_kind(kind)) {
             allowed = has_path && !outside;
@@ -844,6 +857,9 @@ static void handle_permission(Acp *acp, Json id, Json params)
         allowed = is_read_kind(kind) && !outside;
     }
     free(inline_kind);
+    if (tool != NULL) {
+        tool->refused = !allowed;
+    }
 
     Json options = json_member(params, "options");
     char *chosen = NULL;
@@ -1037,6 +1053,8 @@ static char *find_normal_mode(Json available)
 
 static void plan_mode_step(Acp *acp, Json result, Json configs)
 {
+    /* A character that could only read before may still be in the mode for plans. In all other
+       cases the program keeps the mode that it starts with. */
     Json opt = find_config_option(configs, "mode");
     if (opt.begin != NULL) {
         char *opt_id = json_string(json_member(opt, "id"));
@@ -1047,7 +1065,7 @@ static void plan_mode_step(Acp *acp, Json result, Json configs)
                  i++) {
                 val = find_select_value(json_member(opt, "options"), readonly_modes[i], false);
             }
-        } else if (is_readonly_mode(current)) {
+        } else if (acp->want_session != NULL && same_word(current, "plan")) {
             val = find_normal_select_value(json_member(opt, "options"));
         }
         if (opt_id != NULL && val != NULL && (current == NULL || strcmp(current, val) != 0)) {
@@ -1075,7 +1093,7 @@ static void plan_mode_step(Acp *acp, Json result, Json configs)
                 free(mid);
             }
         }
-    } else if (is_readonly_mode(current)) {
+    } else if (acp->want_session != NULL && same_word(current, "plan")) {
         chosen = find_normal_mode(json_member(modes, "availableModes"));
     }
     if (chosen != NULL && (current == NULL || strcmp(current, chosen) != 0)) {
@@ -1083,6 +1101,25 @@ static void plan_mode_step(Acp *acp, Json result, Json configs)
     }
     free(current);
     free(chosen);
+}
+
+static void add_select_values(Buffer *out, Json options, size_t *count)
+{
+    Json items = json_items(options);
+    for (Json item; *count <= MAX_NAMED && (item = json_next(&items)).begin != NULL;) {
+        Json nested = json_member(item, "options");
+        if (nested.begin != NULL && *nested.begin == '[') {
+            add_select_values(out, nested, count);
+            continue;
+        }
+        char *value = json_string(json_member(item, "value"));
+        if (value != NULL && *value != '\0') {
+            ++*count;
+            buffer_format(out, "%s%s", *count == 1 ? "" : T("、", ", "),
+                          *count > MAX_NAMED ? "…" : value);
+        }
+        free(value);
+    }
 }
 
 static bool plan_config_steps(Acp *acp, Reply *reply, Json result)
@@ -1105,11 +1142,16 @@ static bool plan_config_steps(Acp *acp, Reply *reply, Json result)
             val = find_select_value(json_member(opt, "options"), acp->model, false);
         }
         if (opt_id == NULL || val == NULL) {
+            Buffer text = {0};
+            size_t count = 0;
+            buffer_format(&text, T("沒有 %s 這個模型。可以寫：", "There is no model %s. You can write: "),
+                          acp->model);
+            add_select_values(&text, json_member(opt, "options"), &count);
+            fail_acp(acp, reply, FAIL_MODEL, text.data);
+            buffer_free(&text);
             free(opt_id);
             free(current);
             free(val);
-            fail_acp(acp, reply, FAIL_MODEL,
-                     T("這個 AI 沒有這個模型", "This AI does not have that model"));
             return false;
         }
         if (current == NULL || strcmp(current, val) != 0) {

@@ -367,6 +367,22 @@ static void test_modes_models_and_effort(void)
          "\"configOptions\":[{\"id\":\"m\",\"category\":\"model\",\"type\":\"select\","
          "\"currentValue\":\"a\",\"options\":[{\"value\":\"a\",\"name\":\"A\"}]}]}}");
     CHECK(acp.phase == ACP_DONE && reply.failure == FAIL_MODEL && acp.out.size == 0);
+    CHECK_TEXT(buffer_string(&reply.error), "沒有 nonexistent 這個模型。可以寫：a");
+    acp_free(&acp);
+    reply_free(&reply);
+
+    /* Only some of them when there are very many, also in groups. */
+    acp_start(&acp, &ask3, "/project");
+    free(take_line(&acp));
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1}}");
+    free(take_line(&acp));
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"s4\","
+         "\"configOptions\":[{\"id\":\"m\",\"category\":\"model\",\"type\":\"select\","
+         "\"options\":[{\"group\":\"g\",\"options\":[{\"value\":\"a\"},{\"value\":\"b\"},"
+         "{\"value\":\"c\"},{\"value\":\"d\"}]},{\"value\":\"e\"},{\"value\":\"f\"},"
+         "{\"value\":\"g\"},{\"value\":\"h\"}]}]}}");
+    CHECK_TEXT(buffer_string(&reply.error),
+               "沒有 nonexistent 這個模型。可以寫：a、b、c、d、e、f、…");
     acp_free(&acp);
     reply_free(&reply);
 
@@ -1021,127 +1037,164 @@ static void test_multi_file_and_many_tools(void)
     reply_free(&reply);
 }
 
-static void test_mode_switching_rules(void)
+/* Asks for permission. Returns whether Crossplay agrees. */
+static bool allows(Acp *acp, Reply *reply, const char *tool)
+{
+    Buffer request = {0};
+    buffer_format(&request, "{\"jsonrpc\":\"2.0\",\"id\":70,"
+                  "\"method\":\"session/request_permission\",\"params\":{\"sessionId\":\"s1\","
+                  "\"toolCall\":{%s},\"options\":["
+                  "{\"optionId\":\"yes\",\"kind\":\"allow_once\"},"
+                  "{\"optionId\":\"no\",\"kind\":\"reject_once\"}]}}", tool);
+    char *answer = ask_perm(acp, reply, request.data);
+    Json outcome = json_member(json_member(json_parse(answer), "result"), "outcome");
+    bool yes = json_is(json_member(outcome, "optionId"), "yes");
+    CHECK(yes || json_is(json_member(outcome, "optionId"), "no"));
+    free(answer);
+    buffer_free(&request);
+    return yes;
+}
+
+/* Nobody can judge these, so the answer is no. */
+static void test_unclear_requests(void)
 {
     Acp acp;
     Reply reply;
-    char *line;
-
-    /* 8a. CAN_READ prefers "ask" over "plan" in both configOptions and legacy modes. */
-    Ask ask_read = {.prompt = "Hi", .can = CAN_READ};
-    reply = (Reply){.folder = "/project"};
-    acp_start(&acp, &ask_read, "/project");
-    free(take_line(&acp));
-    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1}}");
-    free(take_line(&acp));
-    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"s1\","
-         "\"configOptions\":[{\"id\":\"md\",\"category\":\"mode\",\"type\":\"select\","
-         "\"currentValue\":\"build\",\"options\":[{\"value\":\"build\",\"name\":\"Build\"},"
-         "{\"value\":\"plan\",\"name\":\"Plan\"},{\"value\":\"ask\",\"name\":\"Ask\"}]}]}}");
-    line = take_line(&acp);
-    CHECK(json_is(json_member(json_parse(line), "method"), "session/set_config_option"));
-    CHECK(json_is(json_member(json_member(json_parse(line), "params"), "value"), "ask"));
-    free(line);
+    start_at_prompt(&acp, &reply, CAN_RUN, "/project");
+    CHECK(!allows(&acp, &reply, "\"toolCallId\":\"a\",\"kind\":\"other\",\"title\":\"send_mail\","
+                  "\"rawInput\":{\"to\":\"somebody\",\"path\":\"/project/a.c\"}"));
+    CHECK(!allows(&acp, &reply, "\"toolCallId\":\"b\",\"title\":\"send_mail\""));
+    CHECK(!allows(&acp, &reply, "\"toolCallId\":\"c\",\"kind\":\"new_kind\""));
+    CHECK(allows(&acp, &reply, "\"toolCallId\":\"d\",\"kind\":\"other\","
+                 "\"rawInput\":{\"command\":\"make\"}"));
+    CHECK(allows(&acp, &reply, "\"toolCallId\":\"e\",\"kind\":\"execute\""));
+    CHECK(allows(&acp, &reply, "\"toolCallId\":\"f\",\"kind\":\"switch_mode\""));
+    CHECK(allows(&acp, &reply, "\"toolCallId\":\"g\",\"kind\":\"delete\""));
     acp_free(&acp);
     reply_free(&reply);
 
-    reply = (Reply){.folder = "/project"};
-    acp_start(&acp, &ask_read, "/project");
-    free(take_line(&acp));
-    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1}}");
-    free(take_line(&acp));
-    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"s1b\","
-         "\"modes\":{\"currentModeId\":\"build\",\"availableModes\":["
-         "{\"id\":\"build\",\"name\":\"Build\"},{\"id\":\"plan\",\"name\":\"Plan\"},"
-         "{\"id\":\"ask\",\"name\":\"Ask\"}]}}}");
-    line = take_line(&acp);
-    CHECK(json_is(json_member(json_parse(line), "method"), "session/set_mode"));
-    CHECK(json_is(json_member(json_member(json_parse(line), "params"), "modeId"), "ask"));
-    free(line);
+    /* The folder in which something works does not say what it works on. */
+    start_at_prompt(&acp, &reply, CAN_EDIT, "/project");
+    CHECK(!allows(&acp, &reply, "\"toolCallId\":\"a\",\"kind\":\"edit\","
+                  "\"rawInput\":{\"cwd\":\"/project\"}"));
+    CHECK(!allows(&acp, &reply, "\"toolCallId\":\"b\",\"kind\":\"read\","
+                  "\"rawInput\":{\"command\":\"rm a.c\",\"cwd\":\"/project\"}"));
+    CHECK(!allows(&acp, &reply, "\"toolCallId\":\"c\",\"kind\":\"search\","
+                  "\"rawInput\":{\"pattern\":\"a\",\"dir\":\"/etc\"}"));
+    CHECK(allows(&acp, &reply, "\"toolCallId\":\"d\",\"kind\":\"search\","
+                 "\"rawInput\":{\"pattern\":\"a\",\"dir\":\"/project/src\"}"));
     acp_free(&acp);
     reply_free(&reply);
+}
 
-    /* 8b. CAN_EDIT in read-only mode skips all bypass-like modes and picks first normal mode. */
-    Ask ask_edit = {.prompt = "Fix", .can = CAN_EDIT};
-    reply = (Reply){.folder = "/project"};
-    acp_start(&acp, &ask_edit, "/project");
-    free(take_line(&acp));
-    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1}}");
-    free(take_line(&acp));
-    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"s2\","
-         "\"configOptions\":[{\"id\":\"md\",\"category\":\"mode\",\"type\":\"select\","
-         "\"currentValue\":\"plan\",\"options\":["
-         "{\"value\":\"plan\",\"name\":\"Plan\"},{\"value\":\"ask\",\"name\":\"Ask\"},"
-         "{\"value\":\"YOLO\",\"name\":\"Yolo\"},"
-         "{\"value\":\"bypassPermissions\",\"name\":\"Bypass\"},"
-         "{\"value\":\"full-access\",\"name\":\"Full\"},"
-         "{\"value\":\"dangerMode\",\"name\":\"Danger\"},"
-         "{\"value\":\"unsafe\",\"name\":\"Unsafe\"},"
-         "{\"value\":\"skip-checks\",\"name\":\"Skip\"},"
-         "{\"value\":\"trust-all\",\"name\":\"Trust\"},"
-         "{\"value\":\"dontAsk\",\"name\":\"DontAsk\"},"
-         "{\"value\":\"dont-ask\",\"name\":\"Dont-Ask\"},"
-         "{\"value\":\"dont_ask\",\"name\":\"Dont_Ask\"},"
-         "{\"value\":\"auto-approve\",\"name\":\"Auto-Approve\"},"
-         "{\"value\":\"auto_approve\",\"name\":\"Auto_Approve\"},"
-         "{\"value\":\"autoApprove\",\"name\":\"AutoApprove\"},"
-         "{\"value\":\"build\",\"name\":\"Build\"}]}]}}");
-    line = take_line(&acp);
-    CHECK(json_is(json_member(json_parse(line), "method"), "session/set_config_option"));
-    CHECK(json_is(json_member(json_member(json_parse(line), "params"), "value"), "build"));
-    free(line);
-    acp_free(&acp);
-    reply_free(&reply);
+static void tool_ends(Acp *acp, Reply *reply, const char *id, const char *status)
+{
+    Buffer update = {0};
+    buffer_format(&update, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+                  "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call_update\","
+                  "\"toolCallId\":\"%s\",\"status\":\"%s\"}}}", id, status);
+    feed(acp, reply, update.data);
+    buffer_free(&update);
+}
 
-    /* 8b. Legacy modes: CAN_RUN leaves read-only mode to first safe normal mode. */
-    Ask ask_run = {.prompt = "Run", .can = CAN_RUN};
-    reply = (Reply){.folder = "/project"};
-    acp_start(&acp, &ask_run, "/project");
-    free(take_line(&acp));
-    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1}}");
-    free(take_line(&acp));
-    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"s3\","
-         "\"modes\":{\"currentModeId\":\"read-only\",\"availableModes\":["
-         "{\"id\":\"read-only\",\"name\":\"Read Only\"},"
-         "{\"id\":\"yolo\",\"name\":\"Yolo\"},"
-         "{\"id\":\"code\",\"name\":\"Code\"}]}}}");
-    line = take_line(&acp);
-    CHECK(json_is(json_member(json_parse(line), "method"), "session/set_mode"));
-    CHECK(json_is(json_member(json_member(json_parse(line), "params"), "modeId"), "code"));
-    free(line);
-    acp_free(&acp);
-    reply_free(&reply);
+/* The chat room must not say that somebody ran what Crossplay did not allow. */
+static void test_refused_tools(void)
+{
+    Acp acp;
+    Reply reply;
+    start_at_prompt(&acp, &reply, CAN_READ, "/project");
+    CHECK(!allows(&acp, &reply, "\"toolCallId\":\"a\",\"kind\":\"execute\","
+                  "\"rawInput\":{\"command\":\"rm a.c\"}"));
+    tool_ends(&acp, &reply, "a", "failed");
+    CHECK(reply.ran.count == 0);
+    CHECK(!allows(&acp, &reply, "\"toolCallId\":\"b\",\"kind\":\"edit\","
+                  "\"locations\":[{\"path\":\"/project/b.c\"}]"));
+    tool_ends(&acp, &reply, "b", "failed");
+    CHECK(reply.changed.count == 0);
 
-    /* 8b. No safe normal mode available -> stay put and go straight to session/prompt. */
-    reply = (Reply){.folder = "/project"};
-    acp_start(&acp, &ask_run, "/project");
-    free(take_line(&acp));
-    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1}}");
-    free(take_line(&acp));
-    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"s4\","
-         "\"modes\":{\"currentModeId\":\"plan\",\"availableModes\":["
-         "{\"id\":\"plan\",\"name\":\"Plan\"},{\"id\":\"yolo\",\"name\":\"Yolo\"},"
-         "{\"id\":\"bypass\",\"name\":\"Bypass\"}]}}}");
-    line = take_line(&acp);
-    CHECK(json_is(json_member(json_parse(line), "method"), "session/prompt"));
-    free(line);
+    /* But it has to say so when the program did it anyway, or when it never asked. */
+    CHECK(!allows(&acp, &reply, "\"toolCallId\":\"c\",\"kind\":\"execute\","
+                  "\"rawInput\":{\"command\":\"make\"}"));
+    tool_ends(&acp, &reply, "c", "completed");
+    CHECK(reply.ran.count == 1 && strcmp(reply.ran.items[0], "make") == 0);
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+         "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"d\","
+         "\"kind\":\"execute\",\"status\":\"pending\",\"rawInput\":{\"command\":\"false\"}}}}");
+    tool_ends(&acp, &reply, "d", "failed");
+    CHECK(reply.ran.count == 2 && strcmp(reply.ran.items[1], "false（沒有成功）") == 0);
     acp_free(&acp);
     reply_free(&reply);
+}
 
-    /* 8b. Already in a normal mode -> do not switch. */
-    reply = (Reply){.folder = "/project"};
-    acp_start(&acp, &ask_run, "/project");
+/* What Crossplay sends after it got a session with these modes. */
+static void check_next(Can can, bool resume, const char *result, const char *method,
+                       const char *mode)
+{
+    Ask ask = {.prompt = "Hi", .can = can, .session = resume ? "s1" : NULL};
+    Acp acp;
+    Reply reply = {.folder = "/project"};
+    acp_start(&acp, &ask, "/project");
     free(take_line(&acp));
-    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1}}");
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1,"
+         "\"agentCapabilities\":{\"sessionCapabilities\":{\"resume\":{}}}}}");
     free(take_line(&acp));
-    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"s5\","
-         "\"modes\":{\"currentModeId\":\"build\",\"availableModes\":["
-         "{\"id\":\"code\",\"name\":\"Code\"},{\"id\":\"build\",\"name\":\"Build\"}]}}}");
-    line = take_line(&acp);
-    CHECK(json_is(json_member(json_parse(line), "method"), "session/prompt"));
+    Buffer answer = {0};
+    buffer_format(&answer, "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"s1\",%s}}",
+                  result);
+    feed(&acp, &reply, answer.data);
+    buffer_free(&answer);
+    char *line = take_line(&acp);
+    Json params = json_member(json_parse(line), "params");
+    CHECK(json_is(json_member(json_parse(line), "method"), method));
+    if (mode != NULL) {
+        CHECK(json_is(json_member(params, "value"), mode)
+              || json_is(json_member(params, "modeId"), mode));
+    }
     free(line);
     acp_free(&acp);
     reply_free(&reply);
+}
+
+#define OPTION(id) "{\"value\":\"" id "\",\"name\":\"x\"}"
+#define CONFIG(now, options) "\"configOptions\":[{\"id\":\"m\",\"category\":\"mode\"," \
+    "\"type\":\"select\",\"currentValue\":\"" now "\",\"options\":[" options "]}]"
+#define MODE(id) "{\"id\":\"" id "\",\"name\":\"x\"}"
+#define MODES(now, modes) "\"modes\":{\"currentModeId\":\"" now "\",\"availableModes\":[" modes "]}"
+
+static void test_mode_switching_rules(void)
+{
+    /* Somebody who may only read gets the mode that fits best for chatting. */
+    check_next(CAN_READ, false, CONFIG("build", OPTION("build") "," OPTION("plan") ","
+               OPTION("ask")), "session/set_config_option", "ask");
+    check_next(CAN_READ, false, MODES("build", MODE("build") "," MODE("plan") "," MODE("ask")),
+               "session/set_mode", "ask");
+    check_next(CAN_READ, true, CONFIG("ask", OPTION("build") "," OPTION("ask")), "session/prompt",
+               NULL);
+
+    /* After more rights, an old conversation may still be in the mode for plans. A mode that
+       does not ask any more is never chosen. */
+    check_next(CAN_EDIT, true, CONFIG("plan", OPTION("plan") "," OPTION("ask") "," OPTION("YOLO")
+               "," OPTION("bypassPermissions") "," OPTION("full-access") "," OPTION("dangerMode")
+               "," OPTION("unsafe") "," OPTION("skip-checks") "," OPTION("trust-all")
+               "," OPTION("dontAsk") "," OPTION("dont-ask") "," OPTION("dont_ask")
+               "," OPTION("auto-approve") "," OPTION("auto_approve") "," OPTION("autoApprove")
+               "," OPTION("build")), "session/set_config_option", "build");
+    check_next(CAN_RUN, true, MODES("plan", MODE("plan") "," MODE("yolo") "," MODE("code")),
+               "session/set_mode", "code");
+    check_next(CAN_RUN, true, MODES("plan", MODE("plan") "," MODE("yolo") "," MODE("bypass")),
+               "session/prompt", NULL);
+
+    /* In all other cases the program knows best how it starts. In some programs "ask" and
+       "read-only" mean that they ask before they change something. */
+    check_next(CAN_RUN, false, MODES("plan", MODE("plan") "," MODE("code")), "session/prompt",
+               NULL);
+    check_next(CAN_EDIT, false, CONFIG("plan", OPTION("plan") "," OPTION("build")),
+               "session/prompt", NULL);
+    check_next(CAN_RUN, true, MODES("ask", MODE("ask") "," MODE("code")), "session/prompt", NULL);
+    check_next(CAN_EDIT, true, CONFIG("read-only", OPTION("read-only") "," OPTION("auto")),
+               "session/prompt", NULL);
+    check_next(CAN_RUN, true, MODES("build", MODE("code") "," MODE("build")), "session/prompt",
+               NULL);
 }
 
 int main(void)
@@ -1157,6 +1210,8 @@ int main(void)
     test_opencode_acp_transcript();
     test_permission_edge_cases();
     test_multi_file_and_many_tools();
+    test_unclear_requests();
+    test_refused_tools();
     test_mode_switching_rules();
     return check_failures != 0;
 }

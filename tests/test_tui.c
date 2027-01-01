@@ -1025,8 +1025,8 @@ static void test_own_ai(void)
     CHECK(play(refuse) == EXIT_STOPPED);
 }
 
-/* A whole talk with a program that speaks ACP: an answer, going on with the same conversation
-   with fewer rights, Esc, a crash, and a program that sends nonsense. */
+/* A whole talk with a program that speaks ACP: an answer, fewer rights, going on with the same
+   conversation, Esc, a crash, and a program that sends nonsense. */
 static void test_acp(void)
 {
     begin("acp", "");
@@ -1055,7 +1055,10 @@ static void test_acp(void)
     };
     CHECK(play(steps) == 0);
     CHECK(contains("mock/acp-1.input", "\"session/new\"")
-          && contains("mock/acp-2.input", "\"session/resume\""));
+          && contains("mock/acp-3.input", "\"session/resume\""));
+    /* With other rights it starts a new conversation that has all of the old one. */
+    CHECK(contains("mock/acp-2.input", "\"session/new\"")
+          && contains("mock/acp-2.input", "你好") && contains("mock/acp-2.input", "我看過了。"));
     CHECK(!contains("mock/acp-1.input", "read-only")
           && contains("mock/acp-2.input", "\"value\":\"read-only\""));
     CHECK(contains("mock/acp-2.input", "\"reject_once\"")

@@ -526,6 +526,18 @@ static void announce_change(Room *room, const Member *old, const Member *next)
 
 /* Takes over the new strings. All built-in AIs receive the current permissions on every
    call, including when they resume a conversation. */
+/* A program that speaks ACP may stay in its mode for reading. So with other rights it starts a
+   new conversation. */
+static void forget_mode(Room *room, size_t index, const Member *member)
+{
+    for (int backup = 0; backup < 2; backup++) {
+        const Ai *ai = backup ? member->backup : member->ai;
+        if (ai != NULL && ai->acp != NULL) {
+            set_memory(&room->memory[index][backup], NULL, 0);
+        }
+    }
+}
+
 static void apply_edit(Room *room, size_t index, Member next)
 {
     Member *old = &room->team.members[index];
@@ -541,6 +553,9 @@ static void apply_edit(Room *room, size_t index, Member next)
         if (old->backup != NULL && room->trouble[index].ai == old->backup) {
             room->trouble[index] = (Trouble){0};
         }
+    }
+    if (old->can != next.can) {
+        forget_mode(room, index, &next);
     }
     announce_change(room, old, &next);
     member_free(old);
@@ -685,6 +700,7 @@ Change room_allow(Room *room, const Can can[MAX_MEMBERS], Buffer *problem)
         } else {
             Member old = *member;
             room->team.members[i].can = can[i];
+            forget_mode(room, i, member);
             announce_change(room, &old, member);
         }
     }

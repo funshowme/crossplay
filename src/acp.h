@@ -23,6 +23,7 @@ typedef struct {
     bool has_command;       /* any command field was seen in rawInput */
     bool outside;           /* any reported path was outside the project folder */
     bool reported;          /* already logged on completion or failure */
+    bool refused;           /* Crossplay said no when the program asked */
 } AcpTool;
 
 typedef struct {
