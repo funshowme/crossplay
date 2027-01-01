@@ -186,9 +186,13 @@ static void setup_case(const char *name, const char *roster)
 {
     Buffer path = {0};
     buffer_format(&path, "%s/%s", work, name);
+    CHECK(folder_create(path.data));
     free(folder);
-    folder = path.data;
-    CHECK(folder_create(folder));
+    folder = folder_resolve(path.data);     /* the program remembers the full path */
+    buffer_free(&path);
+    if (folder == NULL) {
+        exit(2);
+    }
     Buffer sub = {0};
     buffer_format(&sub, "%s/home", folder);
     CHECK(folder_create(sub.data));
