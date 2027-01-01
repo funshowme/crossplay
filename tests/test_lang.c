@@ -86,7 +86,7 @@ static void check_english(const char *text)
 static void test_team(void)
 {
     static const char *const bad[] = {
-        "[a b]\n", "[]\n", "[everyone]\n", "[system]\n", "[A]\nai = x\n", "[A]\nai = claude -x\n",
+        "[a b]\n", "[]\n", "[everyone]\n", "[A]\nai = x\n", "[A]\nai = claude -x\n",
         "[A]\nai = claude\nai = codex\n", "max_turns = x\n", "max_turns = 0\n", "x = 1\n",
         "[A]\nai = claude\neffort = x\n", "[A]\nai = claude\ncan = x\n", "[A]\nx = 1\n", "[A\n",
         "[A]\nai = claude\n[a]\nai = codex\n", "[A]\n", "[A]\nai = custom\n", "words\n",
@@ -118,6 +118,11 @@ static void test_team(void)
     CHECK(team_parse(&team, text.data, &problem));
     CHECK_TEXT(team.members[0].role, "Teammate");
     CHECK_TEXT(team_can(&team.members[0]), "can only read files");
+
+    /* Older teams may have a character with this name. Notices look different. */
+    Team system;
+    CHECK(team_parse(&system, "[System]\nai = claude\n", &problem));
+    team_free(&system);
 
     List changed = {0};
     List ran = {0};

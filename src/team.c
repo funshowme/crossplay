@@ -22,7 +22,7 @@ const char *team_name_problem(const char *name)
         return T("名字不能是空的", "A name cannot be empty");
     }
     if (length > 48) {
-        return T("名字太長了，最多 16 個中文字", "This name is too long. It can have up to 48 letters");
+        return T("名字太長了，最多 16 個中文字", "This name is too long. Up to 48 letters fit, fewer if they have accents");
     }
     for (size_t i = 0; i < length;) {
         Glyph glyph = text_glyph(name + i);
@@ -40,16 +40,9 @@ const char *team_name_problem(const char *name)
                      "This word calls everybody, so it cannot be a name");
         }
     }
-    /* Notices have this name, in every language. */
-    if (strcmp(name, "系統") == 0) {
-        return T("「系統」是聊天室自己用的，不能當名字",
-                 "The chat room uses 系統 for itself, so it cannot be a name");
-    }
-    if (same_word(name, "System")) {
-        return T("「System」是聊天室自己用的，不能當名字",
-                 "The chat room uses \"System\" for itself, so it cannot be a name");
-    }
-    return NULL;
+    return strcmp(name, "系統") != 0 ? NULL
+        : T("「系統」是聊天室自己用的，不能當名字",
+            "The chat room uses 系統 for itself, so it cannot be a name");
 }
 
 bool team_has(const Team *team, const char *name)
@@ -319,7 +312,7 @@ void team_free(Team *team)
 const char *team_can(const Member *member)
 {
     if (member->ai->program == NULL) {
-        return T("只能聊天，看不到檔案", "can only chat, sees no files");
+        return T("只能聊天，看不到檔案", "can chat but cannot see files");
     }
     if (member->can == CAN_READ) {
         return T("只能看檔案", "can only read files");

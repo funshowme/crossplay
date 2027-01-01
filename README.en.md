@@ -36,7 +36,7 @@ The idea comes from [Grok Bot](https://docs.grok.com/grok-bot/overview) by xAI, 
 
 ### 1. Command-line tools of the AIs
 
-A command-line tool is a program that you use by typing in a terminal. `crossplay` has no AI of its own. It runs the tools that are installed on your computer and already signed in. You need at least one, and two or more from different companies if different AIs should talk to each other.
+A command-line tool is a program that you use by typing in a terminal. `crossplay` has no AI of its own. It runs the tools that are installed on your computer and already signed in. You need at least one, and two or more from different companies if you want different AIs to talk to each other.
 
 | AI | Word in the team file | How to install it | How to sign in |
 | --- | --- | --- | --- |
@@ -160,7 +160,7 @@ A new folder has no characters yet. So `crossplay` first asks for your own name 
 
 | Question | How to answer | If you only press Enter |
 | --- | --- | --- |
-| First, about you: what is your name? | Type **your own** name, not the name of a character. You are asked only once, also for other folders | Cannot be skipped |
+| First, about you: what is your name? | Type **your own** name, not the name of a character. You are asked only once, and other folders remember it too | Cannot be skipped |
 | What is the name of this AI character? | Not the same as your own name, no spaces, up to 48 letters | Cannot be skipped |
 | Which AI plays it? | Type a number. Only the ones on your computer are listed | Cannot be skipped |
 | What is its job? | For example: Engineer | Teammate |
@@ -169,14 +169,14 @@ A new folder has no characters yet. So `crossplay` first asks for your own name 
 
 If an answer does not work, you see why and get the same question again. After the last answer the character is saved in `.crossplay/team.ini` and the chat room opens. Type something and press Enter to start. Ctrl+C leaves at any time without saving anything.
 
-If you mistyped your own name, press Esc at the question for the name of the character to go back. If you already have a character, change `me` in `.crossplay/team.ini`.
+If you mistyped your own name, press Esc at the question for the name of the character to go back. If you already have a character, change `me` in `.crossplay/team.ini` and start `crossplay` again.
 
 ### More characters
 
 Type `/add` in the chat room to make another character with the same questions. It joins the conversation at once, and you do not need to open the chat room again.
 
 - There can be up to 8 characters, and one AI can play several of them.
-- You can already write the name behind it, for example `/add Gigi`, and press Enter again to confirm.
+- You can already write the name after it, for example `/add Gigi`, and press Enter again to confirm.
 - This also works while somebody is answering.
 - Esc cancels and takes you back to the chat room.
 
@@ -186,7 +186,7 @@ Type `/add` in the chat room to make another character with the same questions. 
 crossplay check
 ```
 
-This asks every AI in your team for a word, also the backups. If one does not work, you see why: for example because you are not signed in, the quota is used up, or your account cannot use that model.
+This asks every AI in your team for a quick reply, including the backups. If one does not work, you see why: for example because you are not signed in, the quota is used up, or your account cannot use that model.
 
 ## 4. How to chat
 
@@ -203,7 +203,7 @@ Characters also use `@name` to call each other, and whoever is called goes on by
 ### Joining in and stopping
 
 - You can send messages while somebody is answering. They see them when they are done.
-- Esc asks the one who is answering to stop, and sends everybody who is waiting away.
+- Esc asks the one who is answering to stop, and cancels everybody who is waiting to speak.
 - After each of your messages the characters speak up to 12 times. Then they stop and wait for you, so that they do not use up your quota. Press Enter to let them go on.
 
 ### Keys
@@ -237,7 +237,7 @@ While you make a character with `/add`, both Esc and Ctrl+C cancel.
 AIs count text in tokens. One token is about one short word or a part of a longer one. `/who` shows the total of this chat, and `/new` starts again from zero:
 
 - Input: what the AI took in, with the rules of the chat, the conversation and the files it looked at. Text that it read again counts again. Some companies charge less for that.
-- Output: what the AI produced, with its thinking.
+- Output: what the AI produced, including its thinking.
 - You only see numbers that the tool of that company reports. Nothing is estimated. If only some of the answers came with numbers, it says how many were counted. Attempts without an answer are not counted, so the real usage can be a little higher.
 
 ### Language
@@ -381,13 +381,13 @@ Apart from the tools of the companies, `crossplay` does not send anything anywhe
 
 **It says "cannot use this model".** Some models are not open to your account or plan. Choose another one in the team file, or remove the name to use the default model.
 
-**It says "has reached its usage limit".** Wait until your quota is back, or add a `backup` in the team file. To use less, set `effort` to `low`, use `@everyone` less often, or make `max_turns` smaller.
+**It says "has reached its usage limit".** Wait until your quota resets, or add a `backup` in the team file. To use less, set `effort` to `low`, use `@everyone` less often, or make `max_turns` smaller.
 
 **The characters keep talking and do not stop.** Press Esc. They also stop by themselves after `max_turns`.
 
 **`crossplay say` stopped working after I changed the team file.** New rights have to be confirmed. Run `crossplay` once, look at the team, and type `y`.
 
-**There are strange signs on the screen.** Please use Windows Terminal or another terminal that supports UTF-8.
+**There are strange symbols on the screen.** Please use Windows Terminal or another terminal that supports UTF-8.
 
 **A tool is not in PATH.** Say where it is with an environment variable: `CROSSPLAY_CLAUDE`, `CROSSPLAY_CODEX`, `CROSSPLAY_AGY`, `CROSSPLAY_OPENCODE` or `CROSSPLAY_GROK`.
 
@@ -404,7 +404,7 @@ All code is in `src`. It has four layers, and the lower ones never use the upper
 
 To add another AI, write an `ai_name.c` with two functions: one chooses the arguments to run it with, and one reads the events it prints. Then add it to the table at the top of `ai.c`.
 
-Every text on the screen looks like `T("中文", "English")`. Both languages are in one place, so please change them together.
+All texts on the screen look like `T("中文", "English")`. Both languages are in one place, so please change them together.
 
 The tests use a pretend AI (`tests/mock_ai.c`). They need no account and no quota:
 
@@ -443,4 +443,4 @@ The output of these tools may change later. If something does not work, please r
 
 ## License
 
-Crossplay uses the [MIT license](LICENSE). You may use, change and share it freely, also commercially, as long as you keep the license notice.
+Crossplay uses the [MIT license](LICENSE). You may use, change and share it freely, including for commercial use, as long as you keep the license notice.

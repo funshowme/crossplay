@@ -90,12 +90,13 @@ if(CASE STREQUAL "usage")
 
 elseif(CASE STREQUAL "language")
     # The option wins over the variable, and it may come after --help.
-    foreach(arguments "--lang;en;--help" "--help;--lang;en" "--help;--lang;en_US.UTF-8")
+    foreach(arguments "--lang;en;--help" "--help;--lang;en" "--help;--lang;en_US.UTF-8"
+            "--help;--version;--lang;en" "--help;nonsense;--lang;en")
         crossplay(${arguments})
         expect(0)
         expect_text(output "Usage:" "--lang")
     endforeach()
-    foreach(arguments "--lang" "--lang;klingon" "--lang;--help")
+    foreach(arguments "--lang" "--lang;klingon" "--lang;--help" "--help;--lang" "--help;--lang;klingon")
         crossplay(${arguments})
         expect(2)
         expect_text(error "用法：")

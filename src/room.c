@@ -64,7 +64,7 @@ bool room_open(Room *room, const char *folder, Team *team, Buffer *problem)
                         "The chat room of this folder is already open in another window. Please "
                         "close that one first.")
                     : T("無法使用 .crossplay 資料夾，請確認你可以在這裡建立檔案。",
-                        "The .crossplay folder cannot be used. Please check that you may create "
+                        "The .crossplay folder cannot be used. Please check that you can create "
                         "files here."));
         return false;
     }
@@ -281,7 +281,7 @@ static void add_reply(Room *room)
     const Member *member = &room->team.members[index];
     Reply *reply = &room->turn.reply;
     char *text = own_words(room, member, reply->text.size != 0 ? reply->text.data
-                           : T("（沒有留下文字）", "(no words)"));
+                           : T("（沒有留下文字）", "(no reply)"));
     set_memory(&room->memory[index][room->by_backup], reply->session, room->read);
     chat_add(&room->chat, (Message){
         .name = copy_text(member->name),
@@ -339,13 +339,13 @@ void room_explain(Buffer *out, const Ai *ai, const Member *member, Failure failu
         break;
     case FAIL_QUOTA:
         buffer_format(out, T("%s 的用量到上限了，要等額度恢復",
-                             "%s has reached its usage limit. Wait until the quota is back"), name);
+                             "%s has reached its usage limit. Wait until the quota resets"), name);
         break;
     case FAIL_MODEL:
         buffer_format(out, T("%s 不能用現在這個模型，請在 .crossplay/team.ini 換一個，"
                              "例如 ai = %s 模型名稱",
                              "%s cannot use this model. Please choose another one in "
-                             ".crossplay/team.ini, for example ai = %s name-of-model"),
+                             ".crossplay/team.ini, for example ai = %s model-name"),
                       name, ai->id);
         break;
     case FAIL_TIMEOUT:
@@ -394,8 +394,8 @@ static void add_failure(Room *room)
     } else if (reply->failure == FAIL_TIMEOUT) {
         buffer_format(&text, T("%s花了超過 %u 分鐘，已經停止。可以把工作拆小一點再試，"
                       "或調高 .crossplay/team.ini 的 timeout_minutes。",
-                      "%s was stopped because the limit is %u min. Try again with a smaller task, "
-                      "or raise timeout_minutes in .crossplay/team.ini."),
+                      "%s took more than %u min and was stopped. Try again with a smaller "
+                      "task, or raise timeout_minutes in .crossplay/team.ini."),
                       member->name, room->team.timeout_minutes);
     } else {
         buffer_format(&text, T("%s沒辦法回答：", "%s cannot answer: "), member->name);
@@ -447,7 +447,8 @@ static void add_pause_notice(Room *room)
 {
     Buffer text = {0};
     buffer_format(&text, T("大家已經連續說了 %u 次，先停下來等%s。還在等著說話的是",
-                  "Answers in a row: %u. Now everybody waits for %s. Still waiting to speak: "),
+                  "The characters stop here and wait for you. Replies in a row: %u. Next after "
+                  "%s: "),
                   room->replies, room->team.me);
     for (size_t i = 0; i < room->waiting; i++) {
         buffer_format(&text, "%s%s", i == 0 ? "" : T("、", ", "),

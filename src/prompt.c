@@ -59,7 +59,8 @@ static const char rules_english[] =
     "so.\n"
     "8. Unless the human asks for it, do not delete files, do not git commit or push, and do not "
     "touch the .crossplay folder.\n"
-    "9. Use the language that the human speaks.\n"
+    "9. Use the language that the human speaks. When you write Chinese, always use Traditional "
+    "Chinese as in Taiwan.\n"
     "10. Your personal settings (such as CLAUDE.md or AGENTS.md) may say how to address the user at "
     "the start of every answer. That is meant for talking to you alone. You do not need to do it in "
     "this chat room.\n";

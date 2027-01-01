@@ -38,8 +38,9 @@ static bool confirm(const Team *team, bool ask)
     if (!ask) {
         terminal_print(TO_ERROR, T("你還沒有同意過這份名單裡的程式和權限。"
                        "請先執行一次 crossplay，看過名單再決定要不要使用。\n",
-                       "You have not agreed to the programs and rights of this team yet. Please "
-                       "run crossplay once, look at the team and decide whether to use it.\n"));
+                       "You have not agreed to the programs and rights of this team yet.\n"
+                       "Please run crossplay once, look at the team and decide whether to use "
+                       "it.\n"));
         return false;
     }
     Buffer out = {0};
@@ -47,8 +48,8 @@ static bool confirm(const Team *team, bool ask)
                         "You have not agreed to the programs or rights of this team yet:\n\n"));
     view_members(&out, team, (View){0});
     buffer_text(&out, T("\n同意後，它們就能照上面寫的權限，讀寫這個資料夾或執行指令。\n",
-                        "\nIf you agree, they can read and write this folder or run commands, as "
-                        "far as it says above.\n"));
+                        "\nIf you agree, they can read and write this folder or run commands,\n"
+                        "as far as it says above.\n"));
     terminal_write(TO_OUTPUT, out.data, out.size);
     buffer_free(&out);
     Buffer answer = {0};
@@ -87,9 +88,9 @@ static bool can_create(bool ask)
     }
     terminal_print(TO_ERROR, T("這台電腦找不到可以用的 AI。請先安裝並登入至少一個命令列工具：\n"
                    "claude、codex、agy（Antigravity）、opencode 或 grok。安裝方式請看 README。\n",
-                   "There is no AI on this computer. Please install at least one of these "
-                   "command-line tools and sign in:\n"
-                   "claude, codex, agy (Antigravity), opencode or grok. The README explains how.\n"));
+                   "There is no AI on this computer. Please install at least one of these tools\n"
+                   "and sign in: claude, codex, agy (Antigravity), opencode or grok.\n"
+                   "The README explains how.\n"));
     return false;
 }
 
@@ -180,7 +181,8 @@ static void remember_name(const char *me)
     free(known);
 }
 
-bool setup_add(const char *folder, const Team *team, const Member *member, Buffer *problem)
+bool setup_add(const char *folder, const Team *team, const Member *member, bool new_name,
+               Buffer *problem)
 {
     char *roster = data_path(folder, "/team.ini");
     Buffer old = {0};
@@ -199,20 +201,24 @@ bool setup_add(const char *folder, const Team *team, const Member *member, Buffe
     if (result == FILE_ERROR) {
         buffer_text(problem, T("讀不到，所以沒辦法存。", "cannot be read, so nothing was saved."));
     } else if (team_parse(&changed, old.data, problem)) {
+        bool other_name = team->count == 0 && strcmp(changed.me, team->me) != 0;
         team_free(&changed);
         /* A file that is there already only gets longer, so that no change of the human is lost.
            Without members nobody has agreed to it, so it must not be a link to another file. */
-        ok = result == FILE_MISSING ? write_new(folder, roster, &added)
+        ok = other_name ? false : result == FILE_MISSING ? write_new(folder, roster, &added)
             : (team->count != 0 || !file_is_link(roster))
                 && file_append(roster, added.data, added.size);
-        buffer_text(problem, T("沒辦法存，請確認你可以在這個資料夾裡建立檔案。",
-                               "cannot be saved. Please check that you may create files in this "
-                               "folder."));
+        buffer_text(problem, other_name
+                    ? T("剛剛被改了，裡面有你的另一個名字。請離開，再重新執行 crossplay。",
+                        "was changed just now and has another name for you. Please leave and "
+                        "start crossplay again.")
+                    : T("沒辦法存，請確認你可以在這個資料夾裡建立檔案。",
+                               "cannot be saved. Please check that you can create files in this folder."));
     }
     if (ok) {
         buffer_clear(problem);
         allow(folder, team, member);
-        if (result == FILE_MISSING) {
+        if (new_name && result == FILE_MISSING) {
             remember_name(team->me);
         }
     }

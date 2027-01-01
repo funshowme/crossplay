@@ -36,7 +36,7 @@ typedef struct {
 } Tokens;
 
 Tokens tokens_read(Json input, Json output);
-/* Adds a cache or reasoning count if present. Bad values and overflow return false. */
+/* Adds a cache or reasoning count if there is one, so not for null. Bad values and overflow return false. */
 bool tokens_add_optional(uint64_t *total, Json value);
 /* A missing part or an overflow makes the whole sum unknown. */
 Tokens tokens_sum(Tokens first, Tokens second);

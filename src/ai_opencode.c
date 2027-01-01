@@ -1,5 +1,7 @@
 #include "ai.h"
 
+#include <string.h>
+
 void opencode_prepare(Launch *launch, const Ask *ask)
 {
     /* The plan agent of OpenCode can still run commands. These rules take the tools away.
@@ -41,7 +43,7 @@ static Tokens step_tokens(Json counts)
 {
     Tokens tokens = tokens_read(json_member(counts, "input"), json_member(counts, "output"));
     Json cache = json_member(counts, "cache");
-    if (!tokens.known || (cache.begin != NULL && *cache.begin != '{')
+    if (!tokens.known || (cache.begin != NULL && strchr("{n", *cache.begin) == NULL)
         || !tokens_add_optional(&tokens.input, json_member(cache, "read"))
         || !tokens_add_optional(&tokens.input, json_member(cache, "write"))
         || !tokens_add_optional(&tokens.output, json_member(counts, "reasoning"))) {

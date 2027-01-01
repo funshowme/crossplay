@@ -83,7 +83,7 @@ void turn_start(Turn *turn, const Ai *ai, const Ask *ask, const char *folder, ui
         buffer_text(&turn->reply.error, T("沒辦法把訊息寫進 .crossplay 資料夾，"
                     "請確認磁碟還有空間，而且你可以在那裡建立檔案",
                     "The message could not be written into the .crossplay folder. Please check that "
-                    "the disk has space and that you may create files there"));
+                    "the disk has space and that you can create files there"));
         launch_free(&launch);
         return;
     }

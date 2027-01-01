@@ -32,7 +32,7 @@ static const char help_chinese[] =
     "停止\n"
     "  Esc         請正在回答的人停下來，也取消後面等著說話的人\n"
     "指令\n"
-    "  /who        看聊天室裡有誰，這次聊天各回答了幾次\n"
+    "  /who        看聊天室裡有誰，這次聊天各回答了幾次、用了多少 token\n"
     "  /add        再加一個角色，馬上就能一起聊\n"
     "  /new        收起現在的對話，重新開始\n"
     "  /stop       和 Esc 一樣\n"
@@ -40,16 +40,16 @@ static const char help_chinese[] =
 
 static const char help_english[] =
     "Talking\n"
-    "  Type something and press Enter to send it. The last line says who will get it\n"
-    "  @name       choose who answers, also several at once. @everyone asks all of them\n"
+    "  Type something and press Enter. The line at the bottom says who will get it\n"
+    "  @name       choose who answers, also several at once. @everyone asks all\n"
     "  Tab         complete a name. Press it again for the next one\n"
     "  Alt+Enter   new line\n"
     "  ↑ ↓         look for something you said before\n"
-    "  You can also send while somebody is answering. They see it when they are done\n"
+    "  You can also send while somebody is answering. They see it afterwards\n"
     "Stopping\n"
     "  Esc         stop the one who is answering and everybody who waits to speak\n"
     "Commands\n"
-    "  /who        who is here and how often everybody answered in this chat\n"
+    "  /who        who is here, and everybody's answers and tokens in this chat\n"
     "  /add        make another character, who can join at once\n"
     "  /new        put this conversation away and start a new one\n"
     "  /stop       the same as Esc\n"
@@ -205,11 +205,11 @@ static void add_hint(Buffer *out, const Tui *tui)
             buffer_format(&hint, T("第 %d 題，共 %d 題 · ", "Question %d of %d · "),
                           tui->create.question - ASK_NAME + 1, ASK_DONE - ASK_NAME);
             if (tui->create.question == ASK_NAME && tui->create.can_change_me) {
-                buffer_text(&hint, T("Esc 改自己名字 · ", "Esc your own name · "));
+                buffer_text(&hint, T("Esc 改自己名字 · ", "Esc to change your name · "));
             }
         }
-        buffer_text(&hint, is_first(tui) ? T("Ctrl+C 離開，不會存", "Ctrl+C leave without saving")
-                    : T("Esc 取消，不會存", "Esc cancel without saving"));
+        buffer_text(&hint, is_first(tui) ? T("Ctrl+C 離開，不會存", "Ctrl+C to leave, nothing is saved")
+                    : T("Esc 取消，不會存", "Esc to cancel, nothing is saved"));
     } else if (is_command(text)) {
         for (size_t i = 0; i < COMMAND_COUNT; i++) {
             buffer_format(&hint, "%s%s", i == 0 ? "" : "  ", commands[i]);
@@ -228,9 +228,9 @@ static void add_hint(Buffer *out, const Tui *tui)
             buffer_format(&hint, "%s%s", i == 0 ? T("傳給 ", "To ") : T("、", ", "),
                           room->team.members[found[i]].name);
         }
-        buffer_text(&hint, room_active(room) ? T(" · Esc 停止", " · Esc stop")
-                    : room->team.count == 1 ? T(" · /add 加角色", " · /add a character")
-                    : T(" · Tab 換人", " · Tab somebody else"));
+        buffer_text(&hint, room_active(room) ? T(" · Esc 停止", " · Esc to stop")
+                    : room->team.count == 1 ? T(" · /add 加角色", " · /add: new character")
+                    : T(" · Tab 換人", " · Tab to switch"));
         buffer_text(&hint, T(" · /help 說明", " · /help"));
     }
     buffer_text(out, tui->color ? (tui->hint.size != 0 ? view_warning : view_dim) : "");
@@ -419,18 +419,19 @@ static void show_welcome(Tui *tui)
     buffer_text(&text, "\n\n");
     view_members(&text, &room->team, view_of(tui));
     buffer_text(&text, "\n");
+    Buffer lines = {0};
     bool alone = room->team.count == 1;
     if (alone) {
-        buffer_text(&text, T("現在只有一個角色。輸入 /add 可以再加，角色之間也會互相聊天。\n\n",
-                             "There is only one character now. Type /add for more, and they will "
-                             "talk to each other too.\n\n"));
+        buffer_text(&lines, T("現在只有一個角色。輸入 /add 可以再加，角色之間也會互相聊天。\n\n",
+                              "There is only one character now. Type /add for more, and they will "
+                              "talk to each other too.\n\n"));
     }
     size_t count = room->chat.count;
     tui->printed = count > OLD_MESSAGES ? count - OLD_MESSAGES : 0;
     if (tui->printed != 0) {
-        buffer_format(&text, T("接著上次的對話。前面還有 %u 則，可以用 crossplay log 看全部。\n\n",
-                               "This goes on from last time. Earlier messages: %u. crossplay log "
-                               "shows all of them.\n\n"),
+        buffer_format(&lines, T("接著上次的對話。前面還有 %u 則，可以用 crossplay log 看全部。\n\n",
+                                "This goes on from last time. Earlier messages: %u. crossplay log "
+                                "shows all of them.\n\n"),
                       (unsigned)tui->printed);
     } else if (count == 0) {
         Buffer greeting = {0};
@@ -439,9 +440,11 @@ static void show_welcome(Tui *tui)
                       alone ? room->team.members[0].name : T("大家", "everybody"),
                       alone ? "" : T("用 @名字 可以指定誰回答。",
                                      " Use @name to choose who answers."));
-        text_space(&text, greeting.data);
+        text_space(&lines, greeting.data);
         buffer_free(&greeting);
     }
+    view_text(&text, buffer_string(&lines), view_of(tui));
+    buffer_free(&lines);
     draw(tui, buffer_string(&text));
     buffer_free(&text);
 }
@@ -538,7 +541,8 @@ static void answer_question(Tui *tui)
     buffer_clear(&tui->problem);
     bool good = create_answer(create, buffer_string(&tui->editor.text), &tui->problem);
     bool done = create->question == ASK_DONE;
-    if (done && !setup_add(room->folder, &room->team, &create->member, &tui->problem)) {
+    if (done && !setup_add(room->folder, &room->team, &create->member,
+                           create->first == ASK_ME, &tui->problem)) {
         create->question = question;    /* so that the human can try again */
         good = false;
     }
@@ -941,8 +945,7 @@ static void run_screen(Tui *tui, bool (*interrupted)(void))
         if (saved && !room->chat.saved && !is_first(tui)) {
             saved = false;
             set_hint(tui, T("對話沒辦法寫進 .crossplay/chat.jsonl，離開後會消失",
-                            ".crossplay/chat.jsonl cannot be written. This chat will be lost when "
-                            "you leave"));
+                            "Cannot save .crossplay/chat.jsonl. This chat will be lost when you leave"));
         }
         check_size(tui);
         draw(tui, "");

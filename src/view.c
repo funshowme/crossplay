@@ -313,7 +313,7 @@ void view_message(Buffer *out, const Team *team, const Message *message, View vi
             buffer_format(out, "%s  ", message->time);
         }
         buffer_format(out, T("%s：%s\n", "%s: %s\n"),
-                      message->name == NULL ? T("系統", "System") : message->name, message->text);
+                      message->name == NULL ? T("系統", "[System]") : message->name, message->text);
         if (work.size != 0) {
             buffer_format(out, T("（%s）\n", "(%s)\n"), work.data);
         }
@@ -426,7 +426,7 @@ static void add_usage(Buffer *out, const Usage *usage)
         buffer_text(out, T(" · 用量總和過大，無法顯示", " · the total is too big to show"));
     }
     if (usage->counted < usage->replies) {
-        buffer_format(out, T("（只計其中 %u 次）", " (counted for %u only)"), (unsigned)usage->counted);
+        buffer_format(out, T("（只計其中 %u 次）", " (from %u of them)"), (unsigned)usage->counted);
     }
 }
 
@@ -453,8 +453,8 @@ void view_who(Buffer *out, const Team *team, const Chat *chat, View view)
         roles = role > roles ? role : roles;
     }
     int hang = names + roles + 4;
-    if (chat != NULL && view.width != 0 && view.width < 2 + hang + MIN_WRAP) {
-        hang = 2;   /* In a narrow /who, line up with the counts instead of the AI column. */
+    if (view.width != 0 && view.width < 2 + hang + MIN_WRAP) {
+        hang = 2;   /* In a narrow window, line up with the counts instead of the AI column. */
     }
     for (size_t i = 0; i < team->count; i++) {
         const Member *member = &team->members[i];

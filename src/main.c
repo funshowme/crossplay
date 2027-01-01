@@ -39,15 +39,15 @@ static const char usage_chinese[] =
     "  --version             顯示版本\n";
 
 static const char usage_english[] =
-    "Crossplay: AIs from different companies play characters who chat and work together\n"
-    "in your terminal.\n"
+    "Crossplay: AIs from different companies play characters who chat and work\n"
+    "together in your terminal.\n"
     "\n"
     "Usage:\n"
-    "  crossplay                open the chat room of this folder. The first time you\n"
-    "                           make a character\n"
-    "  crossplay say MESSAGE    say one thing and leave when everybody has answered.\n"
-    "                           Made for scripts\n"
-    "  crossplay check          ask every AI for a word, to see that all of them work\n"
+    "  crossplay                open the chat room of this folder. The first time\n"
+    "                           you make a character\n"
+    "  crossplay say MESSAGE    say one thing and leave when everybody has\n"
+    "                           answered. Made for scripts\n"
+    "  crossplay check          ask every AI for a word, to see that it works\n"
     "  crossplay log            print the whole conversation\n"
     "\n"
     "Options:\n"
@@ -373,20 +373,22 @@ static int command_main(int argc, char **argv)
     bool valid = true;
     bool help = false;
     lang_detect();
-    /* "--help" still goes on, because "--lang" may come after it. */
+    /* After "--help" only "--lang" still matters. */
     for (int i = 1; i < argc && valid; i++) {
         const char *word = argv[i];
         if (command == NULL && (strcmp(word, "--help") == 0 || strcmp(word, "-h") == 0)) {
             help = true;
+        } else if (strcmp(word, "--lang") == 0) {
+            valid = i + 1 < argc && lang_set(argv[i + 1]);
+            i++;
+        } else if (help) {
+            continue;
         } else if (command == NULL && strcmp(word, "--version") == 0) {
             terminal_print(TO_OUTPUT, "crossplay %s\n", CROSSPLAY_VERSION);
             return 0;
         } else if (strcmp(word, "--cwd") == 0) {
             valid = i + 1 < argc && *argv[i + 1] != '\0';
             cwd = argv[++i];
-        } else if (strcmp(word, "--lang") == 0) {
-            valid = i + 1 < argc && lang_set(argv[i + 1]);
-            i++;
         } else if (command == NULL) {
             valid = strcmp(word, "say") == 0 || strcmp(word, "check") == 0
                 || strcmp(word, "log") == 0;
@@ -397,7 +399,7 @@ static int command_main(int argc, char **argv)
         }
     }
     const char *usage = T(usage_chinese, usage_english);
-    if (help) {
+    if (help && valid) {
         terminal_write(TO_OUTPUT, usage, strlen(usage));
         buffer_free(&text);
         return 0;

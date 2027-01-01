@@ -147,7 +147,7 @@ static bool add_count(uint64_t *total, uint64_t count)
 bool tokens_add_optional(uint64_t *total, Json value)
 {
     uint64_t count;
-    return value.begin == NULL || (json_uint64(value, &count) && add_count(total, count));
+    return value.begin == NULL || *value.begin == 'n' || (json_uint64(value, &count) && add_count(total, count));
 }
 
 Tokens tokens_sum(Tokens first, Tokens second)

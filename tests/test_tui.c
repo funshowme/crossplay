@@ -376,6 +376,50 @@ static void test_change_me(void)
     CHECK(play(third) == EXIT_STOPPED);
 }
 
+static void rename_elsewhere(void)
+{
+    write_text("home/.crossplayrc", "{\"me\":\"Sam\"}\n{\"me\":\"Lee\"}\n");
+}
+
+static void other_me(void)
+{
+    use_roster("me = Pat\n");
+}
+
+/* Two new projects are open at the same time, or the team.ini appears during the questions. */
+static void test_other_name(void)
+{
+    begin("other", "claude");
+    write_text("home/.crossplayrc", "{\"me\":\"Sam\"}\n");
+    static const Step steps[] = {
+        {"你是 Sam。", "小艾" ENTER, rename_elsewhere},
+        {"由哪一家 AI", "1" ENTER, NULL},
+        {"小艾的職務", ENTER, NULL},
+        {"小艾的個性", ENTER, NULL},
+        {"小艾能做什麼？", ENTER, NULL},
+        {"傳給 小艾", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(steps) == 0);
+    Buffer names = read_text("home/.crossplayrc");
+    CHECK(strstr(strstr(names.data, "Lee"), "Sam") == NULL);
+    buffer_free(&names);
+
+    begin("other-me", "claude");
+    static const Step late[] = {
+        {"先認識你：你叫什麼名字？", "Lee" ENTER, NULL},
+        {"接著創第一個 AI 角色", "小艾" ENTER, NULL},
+        {"由哪一家 AI", "1" ENTER, NULL},
+        {"小艾的職務", ENTER, NULL},
+        {"小艾的個性", ENTER, NULL},
+        {"小艾能做什麼？", ENTER, other_me},
+        {"裡面有你的另一個名字", CTRL_C, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(late) == EXIT_STOPPED);
+    CHECK(!contains(".crossplay/team.ini", "小艾"));
+}
+
 /* Even in a very short and narrow terminal, the question title stays visible. */
 static void test_small_create_window(void)
 {
@@ -779,6 +823,138 @@ static void test_linked_roster(void)
 }
 #endif
 
+static void check_no_chinese(const char *text)
+{
+    for (const char *p = text; *p != '\0';) {
+        Glyph glyph = text_glyph(p);
+        /* CJK characters and full-width marks are at U+2E80 or above; UI symbols stay below. */
+        if (glyph.code >= 0x2e80) {
+            char bad[8] = {0};
+            memcpy(bad, p, (size_t)glyph.bytes);
+            CHECK_TEXT(bad, "(English only)");
+            return;
+        }
+        p += glyph.bytes;
+    }
+}
+
+/* Every draw() ends a frame with the hint line, two cursor moves and "\x1b[?25h\x1b[?2026l". */
+static void check_hints_fit(const char *text)
+{
+    static const char frame_end[] = "\x1b[?25h\x1b[?2026l";
+    size_t frames = 0;
+    for (const char *end = text; (end = strstr(end, frame_end)) != NULL;
+         end += sizeof(frame_end) - 1) {
+        const char *p = end;
+        int escapes = 0;
+        while (p > text && escapes < 2) {
+            p--;
+            escapes += *p == '\x1b';
+        }
+        CHECK(escapes == 2);
+        const char *line = p;
+        while (line > text && line[-1] != '\n') {
+            line--;
+        }
+        CHECK(p - line >= 2 && memcmp(line, "  ", 2) == 0);
+        char *hint = copy_bytes(line, (size_t)(p - line));
+        if (strstr(hint, "…") != NULL) {
+            CHECK_TEXT(hint, "(untruncated hint)");
+        }
+        free(hint);
+        frames++;
+    }
+    CHECK(frames > 0);
+}
+
+/* Full English flow at 80 columns: first setup, mistakes, chat, commands, and second launch. */
+static void test_english(const char *root)
+{
+    char *saved_work = work;
+    char *saved_lang = process_getenv("CROSSPLAY_LANG");
+    Buffer base = {0};
+    buffer_format(&base, "%s/english-work", root);
+    folder_create(base.data);
+    work = base.data;
+    process_setenv("CROSSPLAY_LANG", "en");
+    lang_detect();
+    CHECK(lang_english);
+    columns = 80;
+    screen_rows = 30;
+
+    begin("english", "claude codex agy");
+    write_text("mock/claude.txt",
+               "!usage {\"input_tokens\":1500,\"output_tokens\":42}\nHello Sam, ready to help.");
+    write_text("mock/codex.txt",
+               "!usage {\"input_tokens\":800,\"output_tokens\":19}\nHi Sam, Ade here.");
+    static const Step steps[] = {
+        {"Step 1: about you · Ctrl+C to leave, nothing is saved", "Kay" ENTER, NULL},
+        {"Now your first AI character: what is its name?", "kay" ENTER, NULL},
+        {"※ This is your own name.", ESCAPE, NULL},
+        {"› Kay", CTRL_U "Sam" ENTER, NULL},
+        {"You are Sam. Press Esc to change your own name.", "Kay" ENTER, NULL},
+        {"Which AI plays Kay? Type a number.", "9" ENTER, NULL},
+        {"※ There is no choice \"9\". Please type 1 to 3.", "1" ENTER, NULL},
+        {"What is Kay's job?", "Planner" ENTER, NULL},
+        {"What are Kay's personality and way of speaking?",
+         "calm and direct" ENTER, NULL},
+        {"What may Kay do? Type a number.", "4" ENTER, NULL},
+        {"※ There is no choice \"4\". Please type 1 to 3.", "1" ENTER, NULL},
+        {"To Kay · /add: new character · /help", "Hi Kay" ENTER, NULL},
+        {"  Hello Sam, ready to help.", "/help" ENTER, NULL},
+        {"  /quit       leave.", "/who" ENTER, NULL},
+        {"1 answer · input 1,500, output 42 tokens", "/add" ENTER, NULL},
+        {"What is the name of the character?", "sam" ENTER, NULL},
+        {"start crossplay again.", CTRL_U "Ade" ENTER, NULL},
+        {"One AI can play several characters.", "2" ENTER, NULL},
+        {"What is Ade's job?", ENTER, NULL},
+        {"What are Ade's personality and way of speaking?", ENTER, NULL},
+        {"What may Ade do? Type a number.", "2" ENTER, NULL},
+        {"※ Ade (Teammate, Codex) joined the chat room.", "@Ade hello" ENTER, NULL},
+        {"  Hi Sam, Ade here.", "/who" ENTER, NULL},
+        {"1 answer · input 800, output 19 tokens", "/new" ENTER, NULL},
+        {"── New conversation. The old one is in .crossplay/old ──", "/who" ENTER, NULL},
+        {"no answers yet", "Back again" ENTER, NULL},
+        {"  Hello Sam, ready to help.", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(steps) == 0);
+    CHECK(shown("First, about you: what is your name?"));
+    CHECK(shown("name, press Esc.") && shown(".crossplay/team.ini"));
+    CHECK(shown("  You     Sam") && shown("  Name    Kay") && shown("  AI      Claude"));
+    CHECK(shown("  Job     Planner") && shown("  Style   calm and direct"));
+    CHECK(shown("  Rights  can only read files") && shown("  Backup  Antigravity"));
+    CHECK(shown("There is only one character now. Type /add for more"));
+    CHECK(shown("Say hello to Kay, or just say what you want to do."));
+    CHECK(shown("Talking") && shown("Stopping") && shown("Commands"));
+    CHECK(shown("Type /add to make another character."));
+    CHECK(contains(".crossplay/team.ini", "# This is the team of the chat room."));
+    CHECK(contains(".crossplay/team.ini", "me = Sam\n")
+          && contains(".crossplay/team.ini", "role = Teammate\n"));
+    CHECK(contains("mock/claude-1.input", "# Rules of the chat"));
+    check_no_chinese(buffer_string(&output));
+    check_hints_fit(buffer_string(&output));
+
+    /* Reopen the same project: saved chat and usage return, still all English at 80 columns. */
+    static const Step again[] = {
+        {"To Kay · Tab to switch · /help", "/who" ENTER, NULL},
+        {"1 answer · input 1,500, output 42 tokens", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(again) == 0);
+    CHECK(shown("Crossplay") && shown("  Back again") && shown("  Hello Sam, ready to help."));
+    CHECK(!shown("Use this team?") && !shown("There is only one character now."));
+    check_no_chinese(buffer_string(&output));
+    check_hints_fit(buffer_string(&output));
+
+    columns = 100;
+    process_setenv("CROSSPLAY_LANG", saved_lang);
+    free(saved_lang);
+    lang_english = false;
+    work = saved_work;
+    buffer_free(&base);
+}
+
 /* test_tui MOCK FOLDER */
 int main(int argc, char **argv)
 {
@@ -794,6 +970,7 @@ int main(int argc, char **argv)
     work = path.data;
     test_first_time();
     test_change_me();
+    test_other_name();
     test_small_create_window();
     test_cancel();
     test_usage();
@@ -809,6 +986,7 @@ int main(int argc, char **argv)
 #ifndef _WIN32
     test_linked_roster();
 #endif
+    test_english(argv[2]);
     buffer_free(&output);
     free(folder);
     free(work);

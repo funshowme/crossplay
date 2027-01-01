@@ -92,7 +92,7 @@ void create_ask(Buffer *title, Buffer *details, const Create *create)
         }
         break;
     case ASK_ROLE:
-        buffer_format(&text, T("%s的職務是什麼？", "What is the job of %s?"), member->name);
+        buffer_format(&text, T("%s的職務是什麼？", "What is %s's job?"), member->name);
         buffer_format(details, T("例如：工程師、設計師、測試員\n"
                                  "直接按 Enter 跳過，職務就是「%s」。\n",
                                  "For example: Engineer, Designer, Tester\n"
@@ -101,7 +101,7 @@ void create_ask(Buffer *title, Buffer *details, const Create *create)
         break;
     case ASK_PERSONA:
         buffer_format(&text, T("%s的個性和說話方式是什麼？",
-                              "What are the personality and the way of speaking of %s?"),
+                              "What are %s's personality and way of speaking?"),
                       member->name);
         buffer_format(details, T("例如：動手派，說話直接，喜歡開玩笑\n"
                       "直接按 Enter 跳過，就照 %s 平常的方式說話。\n",
