@@ -168,7 +168,7 @@ crossplay
 
 - Three or more AIs of section 1: a product manager, an engineer and a tester, each played by another AI.
 - Two: a product manager and an engineer, each played by another AI.
-- Fewer than two: AIs of section 11 join until there are two. If there are none, the same AI plays both the product manager and the engineer.
+- Fewer than two: AIs of section 11 join until there are two. If there is still only one AI, it plays both the product manager and the engineer.
 
 When it finds no AI at all, it asks you to make the first character yourself, with another AI or a program of your own.
 
@@ -256,7 +256,7 @@ To select text with the mouse, hold Shift while you drag (Fn in the Terminal of 
 | `/stop` | The same as Esc |
 | `/quit` | Leave. The conversation stays and goes on next time |
 
-Anything that starts with `/` and a word is a command. It never goes to an AI, even when it is misspelled. To send a message like that, put a space in front of it.
+If a message starts with `/` and English letters, it counts as a command when the letters are followed by whitespace, a non-ASCII character or the end of the message. It never goes to an AI, even when it is misspelled. To send a message like that, put a space in front of it.
 
 ### Usage
 
