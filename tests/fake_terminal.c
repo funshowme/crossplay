@@ -579,3 +579,18 @@ void fake_write(FakeTerminal *t, const char *bytes, size_t length)
         memmove(input->data, input->data + used, input->size + 1);
     }
 }
+
+bool fake_has_chinese(const FakeTerminal *t)
+{
+    Buffer text = {0};
+    bool found = false;
+    fake_text(t, &text);
+    for (size_t i = 0; i < text.size && !found;) {
+        Glyph glyph = text_glyph(text.data + i);
+        found = (glyph.code >= 0x3000 && glyph.code <= 0x9fff)
+            || (glyph.code >= 0xff00 && glyph.code <= 0xffef);
+        i += (size_t)glyph.bytes;
+    }
+    buffer_free(&text);
+    return found;
+}

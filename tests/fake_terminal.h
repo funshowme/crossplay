@@ -61,5 +61,7 @@ void fake_text(const FakeTerminal *t, Buffer *out);
 /* Coordinates start at 0. Either output may be NULL. */
 bool fake_find(const FakeTerminal *t, const char *text, int *x, int *y);
 FakeLook fake_look(const FakeTerminal *t, int x, int y);
+/* Whether there is a Chinese letter or mark anywhere, for the English version. */
+bool fake_has_chinese(const FakeTerminal *t);
 
 #endif

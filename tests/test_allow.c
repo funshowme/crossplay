@@ -53,22 +53,6 @@ static bool visible(const char *text)
     return fake_find(&window, text, NULL, NULL);
 }
 
-/* Whether the screen has a Chinese letter or mark. */
-static bool has_chinese(void)
-{
-    Buffer text = {0};
-    fake_text(&window, &text);
-    bool found = false;
-    for (size_t i = 0; i < text.size && !found;) {
-        Glyph glyph = text_glyph(text.data + i);
-        found = (glyph.code >= 0x3000 && glyph.code <= 0x9fff)
-            || (glyph.code >= 0xff00 && glyph.code <= 0xffef);
-        i += (size_t)glyph.bytes;
-    }
-    buffer_free(&text);
-    return found;
-}
-
 static AllowChoice press(KeyKind key)
 {
     AllowChoice choice = allow_key(&allow, &room, key);
@@ -200,7 +184,7 @@ static void test_sizes(void)
                     CHECK(visible(names[line]));
                 }
                 if (language != 0) {
-                    CHECK(!has_chinese());
+                    CHECK(!fake_has_chinese(&window));
                 }
                 if (line < 5) {
                     CHECK(press(KEY_DOWN) == ALLOW_NOTHING);
