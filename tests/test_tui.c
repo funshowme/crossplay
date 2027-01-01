@@ -976,14 +976,14 @@ static void test_new_ai(void)
         {"─ 新角色 ─\nGemini CLI 自己的預設\n代打    Claude", DOWN DOWN " ", NULL},
         {"打字可以找一家\n  Claude \n  Gemini CLI \n其他 AI  會說", "gem" ENTER, NULL},
         {"!打字可以找一家\n提醒：Gemini CLI 執行指令前可能沒有檢查", DOWN DOWN DOWN LEFT, NULL},
-        {"想執行指令時\n這一家沒辦法保證", LEFT, NULL},
-        {"想改檔案或執行指令時\n這一家沒辦法保證", ENTER, NULL},
+        {"提醒：Gemini CLI 這一家沒辦法保證。它想執行指令時", LEFT, NULL},
+        {"提醒：Gemini CLI 這一家沒辦法保證。它想改檔案或執行指令時", ENTER, NULL},
         {"※ 阿德（工程師，Gemini CLI）加入了聊天室。", "/permission" ENTER, NULL},
         {"─ 每個角色的權限 ─\n提醒：阿德不一定會照這個權限做，這一家沒辦法保證。", ESCAPE, NULL},
         {"!─ 每個角色的權限 ─", "/edit 小艾" ENTER, NULL},
         {"─ 改角色 ─\n!提醒", UP UP RIGHT, NULL},
         /* It can be a backup too, but nobody chooses that for the human. */
-        {"提醒：這一家沒辦法保證。代打的 Gemini CLI 想改檔案或執行指令時", ESCAPE, NULL},
+        {"提醒：代打的 Gemini CLI 這一家沒辦法保證。它想改檔案或執行指令", ESCAPE, NULL},
         {"!─ 改角色 ─", "/quit" ENTER, NULL},
         {NULL, NULL, NULL}
     };

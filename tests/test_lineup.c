@@ -266,13 +266,13 @@ static void test_no_guarantee(void)
     check_warning((Member){.name = "小艾", .ai = gemini, .can = CAN_RUN},
                   "提醒：Gemini CLI 執行指令前可能沒有檢查，小艾可能會直接改掉或刪掉檔案。");
     check_warning((Member){.name = "小艾", .ai = gemini, .can = CAN_EDIT},
-                  "提醒：這一家沒辦法保證。Gemini CLI 想執行指令時 Crossplay 會拒絕，"
+                  "提醒：Gemini CLI 這一家沒辦法保證。它想執行指令時 Crossplay 會拒絕，"
                   "但它不一定會先問。");
     check_warning((Member){.ai = gemini, .backup = claude, .can = CAN_READ},
-                  "提醒：這一家沒辦法保證。Gemini CLI 想改檔案或執行指令時 Crossplay 會拒絕，"
+                  "提醒：Gemini CLI 這一家沒辦法保證。它想改檔案或執行指令時 Crossplay 會拒絕，"
                   "但它不一定會先問。");
     check_warning((Member){.ai = claude, .backup = gemini, .can = CAN_READ},
-                  "提醒：這一家沒辦法保證。代打的 Gemini CLI 想改檔案或執行指令時 Crossplay "
+                  "提醒：代打的 Gemini CLI 這一家沒辦法保證。它想改檔案或執行指令時 Crossplay "
                   "會拒絕，但它不一定會先問。");
     check_warning((Member){.ai = ai_find("acp"), .command = "bot", .can = CAN_RUN},
                   "提醒：自訂的 AI 執行指令前可能沒有檢查，這個角色可能會直接改掉或刪掉檔案。");
@@ -282,8 +282,8 @@ static void test_no_guarantee(void)
                   "Careful: Gemini CLI may run commands without a check, so Kay could change or "
                   "delete files right away.");
     check_warning((Member){.name = "Kay", .ai = claude, .backup = gemini, .can = CAN_EDIT},
-                  "Careful: nobody can guarantee this. Crossplay refuses when the backup "
-                  "Gemini CLI wants to run commands, but it may not ask first.");
+                  "Careful: nobody can guarantee this for the backup Gemini CLI. Crossplay "
+                  "refuses when it wants to run commands, but it may not ask first.");
     lang_english = false;
 }
 

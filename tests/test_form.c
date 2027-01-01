@@ -313,7 +313,7 @@ static void check_small(FormKind kind)
     while (form.member.can != CAN_READ) {
         CHECK(press(KEY_LEFT) == FORM_NOTHING);
     }
-    CHECK(visible(T("這一家沒辦法保證", "nobody can guarantee")));
+    CHECK(visible(T("提醒：Gemini CLI 這一家", "Careful: nobody can guarantee")));
     CHECK(visible(T("先問。", "may not ask first.")) && !visible(T("存檔後", "Once you save")));
     end();
 }
