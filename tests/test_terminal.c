@@ -316,11 +316,16 @@ static void stop_while_reading(int human, Buffer *seen)
     pid_t pid = fork();
     CHECK(pid >= 0);
     if (pid == 0) {
-        drain_fd(human, seen, 5000);
-        ssize_t count = write(result[1], buffer_string(seen), seen->size);
-        _exit(count == (ssize_t)seen->size ? 0 : 1);
+        Buffer text = {0};
+        drain_fd(human, &text, 5000);
+        ssize_t count = write(result[1], buffer_string(&text), text.size);
+        _exit(count == (ssize_t)text.size ? 0 : 1);
     }
     close(result[1]);
+    if (pid < 0) {
+        close(result[0]);       /* nobody would read */
+        return;
+    }
     terminal_stop();
     drain_fd(result[0], seen, 5000);
     close(result[0]);
