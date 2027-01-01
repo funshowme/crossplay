@@ -275,6 +275,24 @@ static List take_list(List *list)
     return taken;
 }
 
+/* The tokens for this answer alone. */
+static Tokens used_tokens(const Room *room)
+{
+    const Reply *reply = &room->turn.reply;
+    if (!room->turn.ai->totals) {
+        return room->silent ? tokens_sum(room->silent_tokens, reply->tokens) : reply->tokens;
+    }
+    Tokens earlier = {.known = true};
+    for (size_t i = 0; i < room->chat.count; i++) {
+        const Message *message = &room->chat.messages[i];
+        if (message->session != NULL && reply->session != NULL
+            && strcmp(message->session, reply->session) == 0) {
+            earlier = tokens_sum(earlier, message->tokens);
+        }
+    }
+    return tokens_rest(reply->tokens, earlier);
+}
+
 static void add_reply(Room *room)
 {
     size_t index = (size_t)room->speaker;
@@ -289,7 +307,7 @@ static void add_reply(Room *room)
         .ai = copy_text(room->turn.ai->id),
         .session = reply->session == NULL ? NULL : copy_text(reply->session),
         .seen = room->read,
-        .tokens = room->silent ? tokens_sum(room->silent_tokens, reply->tokens) : reply->tokens,
+        .tokens = used_tokens(room),
         .changed = take_list(&reply->changed),
         .ran = take_list(&reply->ran)
     });

@@ -268,20 +268,40 @@ static void test_missing_tokens(void)
     CHECK(!contains(".crossplay/chat.jsonl", "\"tokens_"));
     end();
 
-    begin("missing-tokens", "[甲]\nai = codex\n");
-    write_text("mock/codex-1.txt", "!usage {\"input_tokens\":1,\"output_tokens\":2}");
-    write_text("mock/codex-2.txt", "第二次沒用量");
-    write_text("mock/codex-3.txt", "");
-    write_text("mock/codex-4.txt", "!usage {\"input_tokens\":2,\"output_tokens\":1}\n"
+    begin("missing-tokens", "[甲]\nai = opencode\n");
+    write_text("mock/opencode-1.txt", "!usage {\"input\":1,\"output\":2}");
+    write_text("mock/opencode-2.txt", "第二次沒用量");
+    write_text("mock/opencode-3.txt", "");
+    write_text("mock/opencode-4.txt", "!usage {\"input\":2,\"output\":1}\n"
                "第一次沒用量");
-    write_text("mock/codex-5.txt", "!usage {\"input_tokens\":18446744073709551615,"
-               "\"output_tokens\":0}");
-    write_text("mock/codex-6.txt", "!usage {\"input_tokens\":1,\"output_tokens\":0}\n超過上限");
+    write_text("mock/opencode-5.txt", "!usage {\"input\":18446744073709551615,"
+               "\"output\":0}");
+    write_text("mock/opencode-6.txt", "!usage {\"input\":1,\"output\":0}\n超過上限");
     say("一");
     say("二");
     say("三");
     CHECK(!contains(".crossplay/chat.jsonl", "\"tokens_"));
-    check_who("  甲  隊員  Codex，只能看檔案\n    回答了 3 次\n");
+    check_who("  甲  隊員  OpenCode，只能看檔案\n    回答了 3 次\n");
+    end();
+
+    /* Codex counts the whole conversation again every time. Only the difference is new. */
+    begin("totals", "[甲]\nai = codex\n");
+    write_text("mock/codex-1.txt", "!usage {\"input_tokens\":100,\"output_tokens\":5}\n一");
+    write_text("mock/codex-2.txt", "!usage {\"input_tokens\":220,\"output_tokens\":15}\n二");
+    write_text("mock/codex-3.txt", "!usage {\"input_tokens\":30,\"output_tokens\":1}\n三");
+    write_text("mock/codex-4.txt", "!usage {\"input_tokens\":40,\"output_tokens\":2}\n四");
+    say("一");
+    end();
+    open_room();
+    say("二");
+    check_who("  甲  隊員  Codex，只能看檔案\n    回答了 2 次 · 輸入 220、輸出 15 token\n");
+    CHECK(room.chat.messages[3].tokens.input == 120 && room.chat.messages[3].tokens.output == 10);
+    /* A smaller total means that Codex started to count again, so nobody knows the difference. */
+    say("三");
+    CHECK(!room.chat.messages[5].tokens.known);
+    CHECK(room_restart(&room));
+    say("四");
+    CHECK(room.chat.messages[1].tokens.input == 40);
     end();
 
     /* Keep old and damaged replies, but ignore their counts and those on non-AI messages. */
@@ -587,14 +607,15 @@ static void test_silent(void)
                "!usage {\"input_tokens\":70,\"output_tokens\":3}");
     write_text("mock/codex-2.txt", "!run make\n!usage {\"input_tokens\":150,\"output_tokens\":20}\n"
                "寫好了，@小吉 請檢查");
-    write_text("mock/agy-1.txt", "");
-    write_text("mock/agy-2.txt", "");
+    write_text("mock/agy-1.txt", "!usage {\"total_tokens\":73,\"output_tokens\":3}");
+    write_text("mock/agy-2.txt", "!usage {\"total_tokens\":165,\"output_tokens\":15}");
     say("@阿德 寫 c.c");
     check_chat("Sam: @阿德 寫 c.c\n阿德: 寫好了，@小吉 請檢查\n小吉: （沒有留下文字）\n");
     CHECK(contains("mock/codex-2.args", "\ncodex-session-1\n"));
     CHECK(contains("mock/codex-2.input", "沒有留下任何文字"));
     CHECK(room.chat.messages[1].changed.count == 1 && room.chat.messages[1].ran.count == 2);
-    CHECK(contains(".crossplay/chat.jsonl", "\"tokens_in\":220,\"tokens_out\":23"));
+    CHECK(contains(".crossplay/chat.jsonl", "\"tokens_in\":150,\"tokens_out\":20"));
+    CHECK(contains(".crossplay/chat.jsonl", "\"tokens_in\":220,\"tokens_out\":18"));
 
     /* What the human says meanwhile is still news for the next turn. */
     write_text("mock/codex-3.txt", "");

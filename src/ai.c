@@ -13,20 +13,20 @@ static void custom_prepare(Launch *launch, const Ask *ask);
 const Ai ais[AI_COUNT] = {
     {"claude", "Claude", "claude", "CROSSPLAY_CLAUDE",
      {"執行 claude，再輸入 /login", "run claude, then type /login"},
-     true, claude_prepare, claude_event},
+     false, true, claude_prepare, claude_event},
     {"codex", "Codex", "codex", "CROSSPLAY_CODEX", {"執行 codex login", "run codex login"},
-     true, codex_prepare, codex_event},
+     true, true, codex_prepare, codex_event},
     {"agy", "Antigravity", "agy", "CROSSPLAY_AGY",
      {"執行一次 agy，照畫面登入", "run agy once and follow the steps"},
-     true, agy_prepare, agy_event},
+     false, true, agy_prepare, agy_event},
     {"opencode", "OpenCode", "opencode", "CROSSPLAY_OPENCODE",
      {"執行 opencode auth login", "run opencode auth login"},
-     false, opencode_prepare, opencode_event},
+     false, false, opencode_prepare, opencode_event},
     {"grok", "Grok", "grok", "CROSSPLAY_GROK", {"執行 grok login", "run grok login"},
-     true, grok_prepare, claude_event},
+     false, true, grok_prepare, claude_event},
     {"custom", "自訂程式", NULL, NULL,
      {"照那個程式的說明登入", "sign in the way that program explains"},
-     false, custom_prepare, NULL}
+     false, false, custom_prepare, NULL}
 };
 
 const Ai *ai_find(const char *id)
@@ -157,6 +157,15 @@ Tokens tokens_sum(Tokens first, Tokens second)
         return (Tokens){0};
     }
     return first;
+}
+
+Tokens tokens_rest(Tokens total, Tokens earlier)
+{
+    if (!total.known || !earlier.known || total.input < earlier.input
+        || total.output < earlier.output) {
+        return (Tokens){0};
+    }
+    return (Tokens){total.input - earlier.input, total.output - earlier.output, true};
 }
 
 void reply_session(Reply *reply, Json id)

@@ -40,6 +40,8 @@ Tokens tokens_read(Json input, Json output);
 bool tokens_add_optional(uint64_t *total, Json value);
 /* A missing part or an overflow makes the whole sum unknown. */
 Tokens tokens_sum(Tokens first, Tokens second);
+/* What is left of a total. Unknown when the earlier part is bigger. */
+Tokens tokens_rest(Tokens total, Tokens earlier);
 
 /* What came back so far. */
 typedef struct {
@@ -75,6 +77,7 @@ typedef struct {
     const char *program;
     const char *variable;   /* environment variable with the path of another program */
     const char *login[2];   /* how the human signs in, in Chinese and in English */
+    bool totals;            /* reports the tokens of the whole conversation, not of one answer */
     bool guarded;           /* checks commands itself, so "run" is a reasonable default */
     void (*prepare)(Launch *launch, const Ask *ask);
     void (*event)(Reply *reply, Json event);    /* NULL when the output is plain text */
