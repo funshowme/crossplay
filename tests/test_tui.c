@@ -18,6 +18,8 @@
 #define CTRL_U "\x15"
 #define TAB "\t"
 #define BACKTAB "\x1b[Z"
+#define UP "\x1b[A"
+#define DOWN "\x1b[B"
 #define PAGE_UP "\x1b[5~"
 #define PAGE_DOWN "\x1b[6~"
 #define WHEEL_UP "\x1b[<64;40;9M"
@@ -978,6 +980,74 @@ static void test_looking_back(void)
     buffer_free(&kept);
 }
 
+/* The menu is above the input. It gets shorter with every letter. */
+static void test_menu(void)
+{
+    use_three("menu");
+    write_text("mock/claude.txt", "好");
+    write_text("mock/codex.txt", "好的");
+    write_text("mock/agy.txt", "!wait go-1\n收到");
+    static const Step steps[] = {
+        {"傳給 小艾\n/ 選單", "/", NULL},
+        {"│ /\n│ /add \n/who \n/copy \n離開，對話會留著", "q", NULL},
+        {"!/add \n│ /quit  離開，對話會留著", ESCAPE, NULL},
+        {"!離開，對話會留著\n│ /q", "u", NULL},
+        {"離開，對話會留著", CTRL_U "/h", NULL},
+        {"│ /help  看按鍵和指令的說明\nEnter 選這個   ↑ ↓ 換一個   Esc 關掉選單\n!Enter 送出", ENTER, NULL},
+        {"滑鼠點名字", ESCAPE, NULL},
+        {"!滑鼠點名字\n說點什麼…", "/", NULL},
+        {"/add \n", DOWN DOWN DOWN UP, NULL},
+        {"/add \n", "", NULL},
+        {"/who  ", CLICK "/who", NULL},
+        {"誰在這裡", ESCAPE, NULL},
+        {"!誰在這裡", "/wrong" ENTER, NULL},
+        /* What cannot be done stays in the input, so that it can be corrected. */
+        {"沒有這個指令，打 / 可以看全部的指令\n│ /wrong", CTRL_U "@", NULL},
+        {"│ ● 小艾  產品經理 · Claude\n● 阿德  工程師 · Codex\n大家    每一位都回答", "小", NULL},
+        {"!工程師 · Codex\n測試員 · Antigravity", DOWN ENTER, NULL},
+        /* Codex plays somebody whose name is harder to type. */
+        {"│ @小吉 \n傳給 小吉\n!產品經理 · Claude", "和 @co", NULL},
+        {"● 阿德  工程師 · Codex", TAB, NULL},
+        {"│ @小吉 和 @阿德 \n傳給 小吉、阿德", "寫信給 me@c", NULL},
+        {"me@c\n!工程師 · Codex", ENTER, NULL},
+        {"      @小吉 和 @阿德 寫信給 me@c", "", let_go},
+        {"!Esc 停止\n    好的", "@", NULL},
+        {"每一位都回答", CLICK "每一位都回答", NULL},
+        {"│ @大家 \n傳給 小艾、阿德、小吉", CTRL_U "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(steps) == 0);
+}
+
+/* Somebody who does not know what to say can choose something. */
+static void test_ideas(void)
+{
+    use_three("ideas");
+    write_text("mock/claude.txt", "好");
+    static const Step steps[] = {
+        {"大家到齊了。想做什麼？\n直接打字\n↑ ↓ 選擇", "嗨", NULL},
+        {"│ 嗨\n!想做什麼", CTRL_U, NULL},
+        {"想做什麼", DOWN ENTER, NULL},
+        {"│ 看一下這個資料夾，告訴我裡面有什麼\n!想做什麼", CTRL_U, NULL},
+        {"想做什麼", CLICK "幫我想五個專題題目，你們互相討論", NULL},
+        {"│ 幫我想五個專題題目，你們互相討論", CTRL_U, NULL},
+        {"想做什麼", UP ENTER, NULL},
+        {"│ 做一個猜數字的網頁遊戲", ENTER, NULL},
+        {"    好\n!Esc 停止\n!想做什麼", "/new" ENTER, NULL},
+        {"新的對話。\n想做什麼", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(steps) == 0);
+    begin("idea-for-one", "claude");
+    use_roster("me = Sam\n[小艾]\nai = claude\n");
+    home_allow(folder, "小艾 claude read\n");
+    static const Step one[] = {
+        {"小艾準備好了。想做什麼？\n幫我想五個專題題目\n!互相討論\n!Tab 換人", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(one) == 0);
+}
+
 static void nothing_copied(void)
 {
     CHECK(window.clipboard.size == 0);
@@ -1214,7 +1284,7 @@ static void test_unknown_command(void)
     home_allow(folder, "小艾 claude read\n");
     static const Step steps[] = {
         {"傳給 小艾", "/address" ENTER, NULL},
-        {"沒有這個指令", "/add 小吉" ENTER, NULL},
+        {"沒有這個指令", CTRL_U "/add 小吉" ENTER, NULL},
         {"│ 小吉", ESCAPE, NULL},
         {"取消了，沒有加角色", "/quit" ENTER, NULL},
         {NULL, NULL, NULL}
@@ -1407,6 +1477,8 @@ int main(int argc, char **argv)
     test_receiver();
     test_receiver_line();
     test_side();
+    test_menu();
+    test_ideas();
     test_looking_back();
     test_copy();
     test_leaving();

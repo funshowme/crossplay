@@ -1,0 +1,230 @@
+#include "menu.h"
+#include "draw.h"
+#include "lang.h"
+#include "text.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+static const struct {
+    const char *name;
+    const char *chinese;
+    const char *english;
+} commands[] = {
+    {"/add", "加一個角色", "Add a character"},
+    {"/who", "看誰在這裡，用了多少 token", "See who is here and the tokens used"},
+    {"/new", "收起對話，重新開始", "Put this chat away and start again"},
+    {"/copy", "複製上一則回答", "Copy the last answer"},
+    {"/stop", "請正在回答的人停下來", "Stop whoever is answering"},
+    {"/help", "看按鍵和指令的說明", "See all the keys and commands"},
+    {"/quit", "離開，對話會留著", "Leave. The chat stays"}
+};
+enum { COMMAND_COUNT = sizeof(commands) / sizeof(*commands) };
+
+void menu_free(Menu *menu)
+{
+    free(menu->typed);
+    *menu = (Menu){0};
+}
+
+bool menu_is_command(const char *text)
+{
+    /* These two can have a name behind them. */
+    return *text == '/' && (text[1 + strspn(text + 1, "abcdefghijklmnopqrstuvwxyz")] == '\0'
+                            || menu_rest(text, "/add") != NULL
+                            || menu_rest(text, "/edit") != NULL);
+}
+
+const char *menu_rest(const char *text, const char *command)
+{
+    size_t length = strlen(command);
+    if (strncmp(text, command, length) != 0 || text[length] != ' ') {
+        return NULL;
+    }
+    return text + length + strspn(text + length, " ");
+}
+
+static bool starts_with(const char *text, const char *start)
+{
+    return text_same(text, start, strlen(start));
+}
+
+static void add_item(Menu *menu, const char *name, const char *about, int member)
+{
+    if (menu->count < MAX_ITEMS) {
+        menu->items[menu->count++] = (Item){name, about, member};
+    }
+}
+
+static void add_members(Menu *menu, const Team *team, const char *typed)
+{
+    for (size_t i = 0; i < team->count; i++) {
+        const Member *member = &team->members[i];
+        /* "@co" finds the member played by Codex, which is easier to type than Chinese. */
+        if (starts_with(member->name, typed) || starts_with(member->ai->id, typed)
+            || starts_with(member->ai->name, typed)) {
+            add_item(menu, member->name, member->role, (int)i);
+        }
+    }
+}
+
+static bool is_letter(char letter)
+{
+    return (letter >= '0' && letter <= '9') || (letter >= 'a' && letter <= 'z')
+        || (letter >= 'A' && letter <= 'Z');
+}
+
+static void find_items(Menu *menu, const Team *team, const char *text, size_t caret)
+{
+    menu->count = 0;
+    menu->to = caret;
+    /* A command is the whole message, and nothing comes after the caret. */
+    if (*text == '/' && text[caret] == '\0') {
+        const char *name = menu_rest(text, "/edit");
+        menu->from = 0;
+        if (name != NULL) {
+            menu->from = (size_t)(name - text);
+            add_members(menu, team, name);
+        } else {
+            for (size_t i = 0; i < COMMAND_COUNT; i++) {
+                if (starts_with(commands[i].name, text)) {
+                    add_item(menu, commands[i].name, T(commands[i].chinese, commands[i].english),
+                             -1);
+                }
+            }
+        }
+        return;
+    }
+    /* Look for the @ that the caret is still behind. */
+    size_t start = caret;
+    while (start > 0 && strchr(" \n", text[start - 1]) == NULL && text[start - 1] != '@'
+           && !(start >= 3 && strncmp(text + start - 3, "＠", 3) == 0)) {
+        start--;
+    }
+    if (start == 0 || strchr(" \n", text[start - 1]) != NULL) {
+        return;
+    }
+    menu->from = start - (text[start - 1] == '@' ? 1 : 3);
+    if (menu->from > 0 && is_letter(text[menu->from - 1])) {
+        return;                 /* an e-mail address */
+    }
+    char *typed = copy_bytes(text + start, caret - start);
+    add_members(menu, team, typed);
+    if (team->count > 1 && (starts_with("大家", typed) || starts_with("all", typed)
+                            || starts_with("everyone", typed))) {
+        add_item(menu, T("大家", "everyone"), T("每一位都回答", "All of them answer"), -1);
+    }
+    /* With the whole name there is nothing left to choose. */
+    if (menu->count == 1 && strcmp(menu->items[0].name, typed) == 0) {
+        menu->count = 0;
+    }
+    free(typed);
+}
+
+void menu_update(Menu *menu, const Team *team, const Editor *editor)
+{
+    char *typed = copy_bytes(buffer_string(&editor->text), editor->caret);
+    if (menu->typed == NULL || strcmp(menu->typed, typed) != 0) {
+        menu->picked = 0;
+        menu->closed = false;
+    }
+    free(menu->typed);
+    menu->typed = typed;
+    find_items(menu, team, buffer_string(&editor->text), editor->caret);
+    if (menu->closed) {
+        menu->count = 0;
+    }
+    menu->picked = menu->picked < menu->count ? menu->picked : 0;
+}
+
+void menu_move(Menu *menu, int lines)
+{
+    if (menu->count != 0) {
+        size_t down = lines > 0 ? 1 : menu->count - 1;
+        menu->picked = (menu->picked + down) % menu->count;
+    }
+}
+
+void menu_close(Menu *menu)
+{
+    menu->closed = true;
+    menu->count = 0;
+}
+
+void menu_complete(Menu *menu, Editor *editor)
+{
+    const Item *item = &menu->items[menu->picked];
+    const char *text = buffer_string(&editor->text);
+    Buffer filled = {0};
+    if (*text == '/' && menu->from == 0) {
+        buffer_text(&filled, item->name);
+        /* This command needs to know who. */
+        buffer_text(&filled, strcmp(item->name, "/edit") == 0 ? " " : "");
+    } else if (*text == '/') {
+        buffer_text(&filled, item->name);
+    } else {
+        buffer_format(&filled, "@%s ", item->name);
+    }
+    editor_replace(editor, menu->from, menu->to, filled.data);
+    buffer_free(&filled);
+}
+
+void menu_draw(const Menu *menu, Screen *screen, int x, int top, int bottom, int width,
+               const Team *team)
+{
+    if (menu->count == 0) {
+        return;
+    }
+    int names = 0;
+    int abouts = 0;
+    for (size_t i = 0; i < menu->count; i++) {
+        const Item *item = &menu->items[i];
+        int name = text_width(item->name, strlen(item->name)) + (item->member >= 0 ? 2 : 0);
+        int about = text_width(item->about, strlen(item->about));
+        if (item->member >= 0) {
+            const char *ai = ai_name(team->members[item->member].ai);
+            about += text_width(" · ", strlen(" · ")) + text_width(ai, strlen(ai));
+        }
+        names = name > names ? name : names;
+        abouts = about > abouts ? about : abouts;
+    }
+    int wanted = names + abouts + 8;
+    wanted = wanted < 44 ? 44 : wanted;
+    int rows = (int)menu->count < bottom - top - 2 ? (int)menu->count : bottom - top - 2;
+    if (rows < 1) {
+        return;
+    }
+    /* When there is not enough room, the chosen line stays visible. */
+    int first = (int)menu->picked < rows ? 0 : (int)menu->picked - rows + 1;
+    Area box = {x, bottom - rows - 2, wanted < width ? wanted : width, rows + 2};
+    screen_fill(screen, box, COLOR_SIDE);
+    screen_box(screen, box, COLOR_LINE);
+    for (int i = 0; i < rows; i++) {
+        const Item *item = &menu->items[first + i];
+        bool picked = first + i == (int)menu->picked;
+        int y = box.y + 1 + i;
+        Area line = {box.x + 1, y, box.width - 2, 1};
+        int left = box.x + 2;
+        int end = box.x + box.width - 2;
+        if (picked) {
+            screen_fill(screen, line, COLOR_PICKED);
+        }
+        if (item->member >= 0) {
+            int look = COLOR_MEMBER + item->member;
+            screen_text(screen, left, y, "●", look | LOOK_BOLD);
+            draw_fit(screen, left + 2, y, end - left - 2, item->name, look | LOOK_BOLD);
+        } else {
+            draw_fit(screen, left, y, end - left, item->name,
+                     picked ? COLOR_ACCENT | LOOK_BOLD : COLOR_TEXT);
+        }
+        int column = left + names + 2;
+        Buffer about = {0};
+        buffer_text(&about, item->about);
+        if (item->member >= 0) {
+            buffer_format(&about, " · %s", ai_name(team->members[item->member].ai));
+        }
+        draw_fit(screen, column, y, end - column, about.data, picked ? COLOR_TEXT : COLOR_DIM);
+        buffer_free(&about);
+        screen_zone(screen, line, DO_ITEM + first + i);
+    }
+}

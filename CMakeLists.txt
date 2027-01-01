@@ -27,7 +27,7 @@ add_library(crossplay_core STATIC
     # The terminal
     src/terminal.c src/keys.c src/editor.c src/screen.c src/draw.c src/view.c
     # What is in the window
-    src/side.c src/talk.c src/create.c src/setup.c src/tui.c)
+    src/side.c src/talk.c src/menu.c src/create.c src/setup.c src/tui.c)
 target_include_directories(crossplay_core PUBLIC src)
 if(WIN32)
     target_sources(crossplay_core PRIVATE

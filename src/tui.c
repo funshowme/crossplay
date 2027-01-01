@@ -3,6 +3,7 @@
 #include "draw.h"
 #include "editor.h"
 #include "lang.h"
+#include "menu.h"
 #include "setup.h"
 #include "side.h"
 #include "talk.h"
@@ -81,7 +82,9 @@ typedef struct {
     uint64_t stepped;
     Side side;
     Talk talk;
+    Menu menu;
     Editor editor;
+    size_t idea;            /* the chosen one, while nobody has said anything yet */
     int target;             /* who gets the message. -1 leaves it to the room */
     bool chosen;            /* the human has chosen who gets it */
     Buffer hint;            /* shown instead of the keys until the next one */
@@ -116,11 +119,21 @@ static void set_hint(Tui *tui, const char *text)
     buffer_text(&tui->hint, text);
 }
 
-/* A command is one word. Only "/add" may have a name behind it. */
-static bool is_command(const char *text)
+enum { IDEA_COUNT = 3 };
+
+/* Something to begin with. */
+static const char *idea(const Tui *tui, size_t index)
 {
-    return *text == '/' && (text[1 + strspn(text + 1, "abcdefghijklmnopqrstuvwxyz")] == '\0'
-                            || strncmp(text, "/add ", 5) == 0);
+    bool several = tui->room->team.count > 1;
+    return index == 0 ? T("做一個猜數字的網頁遊戲", "Make a number guessing game as a web page")
+        : index == 1 ? T("看一下這個資料夾，告訴我裡面有什麼", "Look at this folder and tell me what is in it")
+        : several ? T("幫我想五個專題題目，你們互相討論", "Find five ideas for a project and discuss them")
+        : T("幫我想五個專題題目", "Find five ideas for a project");
+}
+
+static bool has_ideas(const Tui *tui)
+{
+    return tui->room->chat.count == 0 && !room_active(tui->room) && tui->editor.text.size == 0;
 }
 
 /* Who will get the message that is being typed. Returns how many there are. Mentions in the
@@ -249,16 +262,24 @@ static void draw_hints(Tui *tui, int x, int y, int end)
         draw_fit(&tui->screen, x, y, end - x, tui->hint.data, COLOR_WARN);
         return;
     }
+    if (tui->menu.count != 0) {
+        hints[count++] = (KeyHint){"Enter", T("選這個", "take this one"), -1};
+        hints[count++] = (KeyHint){"↑ ↓", T("換一個", "choose"), -1};
+        hints[count++] = (KeyHint){"Esc", T("關掉選單", "close the menu"), -1};
+        draw_keys(&tui->screen, x, y, end, hints, count);
+        return;
+    }
     bool go_on = tui->editor.text.size == 0 && room_paused(room);
     hints[count++] = (KeyHint){"Enter", go_on ? T("讓大家繼續", "let them go on")
                                : T("送出", "send"), -1};
+    if (room_active(room)) {
+        hints[count++] = (KeyHint){"Esc", T("停止", "stop"), DO_STOP};
+    }
     if (room->team.count > 1) {
         hints[count++] = (KeyHint){"Tab", T("換人", "switch"), DO_NEXT};
     }
     hints[count++] = (KeyHint){"@", T("點名", "call somebody"), DO_MENTION};
-    if (room_active(room)) {
-        hints[count++] = (KeyHint){"Esc", T("停止", "stop"), DO_STOP};
-    }
+    hints[count++] = (KeyHint){"/", T("選單", "menu"), DO_MENU};
     if (!layout_of(tui).wide) {
         hints[count++] = (KeyHint){"F1", T("說明", "help"), DO_HELP};
     }
@@ -266,6 +287,43 @@ static void draw_hints(Tui *tui, int x, int y, int end)
         hints[count++] = (KeyHint){"PgUp", T("看前面", "look back"), DO_UP};
     }
     draw_keys(&tui->screen, x, y, end, hints, count);
+}
+
+/* Helps when nobody has said anything yet. */
+static void draw_ideas(Tui *tui, Area area)
+{
+    Screen *screen = &tui->screen;
+    const Team *team = &tui->room->team;
+    int y = area.y + (area.height > 16 ? (area.height - 8) / 2 : area.height > 8 ? 1 : 0);
+    int widest = 0;
+    Buffer title = {0};
+    if (team->count > 1) {
+        buffer_text(&title, T("大家到齊了。想做什麼？", "Everybody is here. What would you like to do?"));
+    } else {
+        buffer_format(&title, T("%s準備好了。想做什麼？", "%s is ready. What would you like to do?"),
+                      team->members[0].name);
+    }
+    draw_fit(screen, area.x, y, area.width, title.data, COLOR_TEXT | LOOK_BOLD);
+    buffer_free(&title);
+    draw_fit(screen, area.x, y + 1, area.width,
+             T("直接打字，或選一個開始：", "Just type, or choose something to begin with:"), COLOR_DIM);
+    for (size_t i = 0; i < IDEA_COUNT; i++) {
+        int width = text_width(idea(tui, i), strlen(idea(tui, i)));
+        widest = width > widest ? width : widest;
+    }
+    int width = widest + 4 < 50 ? 50 : widest + 4;
+    for (size_t i = 0; i < IDEA_COUNT; i++) {
+        bool picked = tui->idea == i;
+        Area line = {area.x - 1, y + 3 + (int)i, width < area.width + 2 ? width : area.width + 2, 1};
+        if (picked) {
+            screen_fill(screen, line, COLOR_PICKED);
+        }
+        draw_fit(screen, area.x + 1, line.y, line.width - 3, idea(tui, i),
+                 picked ? COLOR_ACCENT | LOOK_BOLD : COLOR_SOFT);
+        screen_zone(screen, line, DO_ITEM + (int)i);
+    }
+    draw_fit(screen, area.x, y + 4 + IDEA_COUNT, area.width,
+             T("↑ ↓ 選擇，Enter 放進輸入框", "↑ ↓ choose, Enter puts it into the input"), COLOR_DIM);
 }
 
 static void draw_chat(Tui *tui)
@@ -294,6 +352,9 @@ static void draw_chat(Tui *tui)
     int top = layout.wide ? 1 : 2;
     Area talk = {x, top, width, box.y - 1 - top};
     talk_draw(&tui->talk, screen, talk, room, tui->step, DO_END);
+    if (has_ideas(tui)) {
+        draw_ideas(tui, talk);
+    }
 
     screen_box(screen, box, COLOR_LINE);
     draw_receivers(tui, box.x + 2, box.y, box.x + box.width - 1);
@@ -304,6 +365,7 @@ static void draw_chat(Tui *tui)
     }
     draw_editor(screen, &tui->editor, (Area){x + 1, box.y + 1, width - 2, rows}, first);
     draw_hints(tui, x + 1, tui->height - 1, x + width);
+    menu_draw(&tui->menu, screen, box.x, top, box.y, box.width, &room->team);
 }
 
 /* The lines that do not start with a space are titles. */
@@ -539,7 +601,8 @@ static void copy_answer(Tui *tui)
     set_hint(tui, T("還沒有可以複製的回答", "There is no answer to copy yet"));
 }
 
-static void run_command(Tui *tui, const char *command)
+/* Returns false when there is no such command. */
+static bool run_command(Tui *tui, const char *command)
 {
     Room *room = tui->room;
     if (strcmp(command, "/help") == 0) {
@@ -548,7 +611,7 @@ static void run_command(Tui *tui, const char *command)
         open_popup(tui, POPUP_WHO);
     } else if (strcmp(command, "/copy") == 0) {
         copy_answer(tui);
-    } else if (strcmp(command, "/add") == 0 || strncmp(command, "/add ", 5) == 0) {
+    } else if (strcmp(command, "/add") == 0 || menu_rest(command, "/add") != NULL) {
         start_create(tui);
         if (tui->creating) {
             set_editor(tui, command + 4 + strspn(command + 4, " "));
@@ -570,9 +633,11 @@ static void run_command(Tui *tui, const char *command)
     } else if (strcmp(command, "/quit") == 0) {
         tui->quit = true;
     } else {
-        set_hint(tui, T("沒有這個指令，輸入 /help 看說明",
-                        "There is no such command. Type /help to see all of them"));
+        set_hint(tui, T("沒有這個指令，打 / 可以看全部的指令",
+                        "There is no such command. Type / to see all of them"));
+        return false;
     }
+    return true;
 }
 
 /* Sends a message to the one whose name stands above the input. */
@@ -605,15 +670,54 @@ static void submit(Tui *tui)
     }
     char *text = copy_text(buffer_string(&tui->editor.text));
     set_editor(tui, "");
-    if (is_command(text)) {
-        run_command(tui, text);
+    if (menu_is_command(text)) {
+        if (!run_command(tui, text)) {
+            set_editor(tui, text);      /* so that it can be corrected */
+        }
     } else if (text[strspn(text, " \t\n")] != '\0') {
         say(tui, text);
     } else if (room_paused(tui->room)) {
         room_continue(tui->room);
         tui->said = process_now_ms();
+    } else if (has_ideas(tui)) {
+        set_editor(tui, idea(tui, tui->idea));
     }
     free(text);
+}
+
+/* Takes the line that was chosen in the menu. A command begins at once. */
+static void choose_item(Tui *tui)
+{
+    menu_complete(&tui->menu, &tui->editor);
+    if (menu_is_command(buffer_string(&tui->editor.text))) {
+        submit(tui);
+    }
+}
+
+/* The menu gets the keys first. Returns whether it used this one. */
+static bool menu_key(Tui *tui, KeyKind kind)
+{
+    Menu *menu = &tui->menu;
+    if (menu->count == 0) {
+        return false;
+    }
+    switch (kind) {
+    case KEY_UP:
+    case KEY_DOWN:
+        menu_move(menu, kind == KEY_UP ? -1 : 1);
+        return true;
+    case KEY_TAB:
+        menu_complete(menu, &tui->editor);
+        return true;
+    case KEY_ENTER:
+        choose_item(tui);
+        return true;
+    case KEY_ESCAPE:
+        menu_close(menu);
+        return true;
+    default:
+        return false;
+    }
 }
 
 /* Puts an older or newer message of the human into the editor. */
@@ -680,6 +784,16 @@ static void click(Tui *tui, int what)
         choose_receiver(tui, (size_t)(what - DO_MEMBER));
         return;
     }
+    if (what >= DO_ITEM) {
+        size_t item = (size_t)(what - DO_ITEM);
+        if (item < tui->menu.count) {
+            tui->menu.picked = item;
+            choose_item(tui);
+        } else if (has_ideas(tui) && item < IDEA_COUNT) {
+            set_editor(tui, idea(tui, item));
+        }
+        return;
+    }
     switch (what) {
     case DO_ADD:
         set_editor(tui, "");
@@ -690,6 +804,13 @@ static void click(Tui *tui, int what)
         break;
     case DO_MENTION:
         editor_insert(&tui->editor, "@", 1);
+        break;
+    case DO_MENU:
+        if (tui->editor.text.size == 0) {
+            editor_insert(&tui->editor, "/", 1);
+        } else {
+            set_hint(tui, T("選單要在空白的輸入框打 /", "For the menu, type / into the empty input"));
+        }
         break;
     case DO_HELP:
         open_popup(tui, POPUP_HELP);
@@ -764,6 +885,14 @@ static void handle_key(Tui *tui, const Key *key, bool more)
         popup_key(tui, key, what);
         return;
     }
+    /* Pasted text arrives in one piece. Only these two keys can be a part of it. */
+    bool pasted = (tui->pasting || more) && (key->kind == KEY_ENTER || key->kind == KEY_TAB);
+    if (!tui->creating && !pasted && menu_key(tui, key->kind)) {
+        menu_update(&tui->menu, &tui->room->team, &tui->editor);
+        keep_receiver(tui);
+        tui->last = key->kind;
+        return;
+    }
     switch (key->kind) {
     case KEY_TEXT:
         editor_insert(&tui->editor, key->text, key->length);
@@ -779,15 +908,14 @@ static void handle_key(Tui *tui, const Key *key, bool more)
         }
         break;
     case KEY_ENTER:
-        /* Pasted text arrives in one piece. Its line breaks must not send the message. */
-        if (tui->pasting || more) {
+        if (pasted) {
             editor_insert(&tui->editor, "\n", 1);
         } else {
             submit(tui);
         }
         break;
     case KEY_TAB:
-        if (tui->pasting || more) {
+        if (pasted) {
             editor_insert(&tui->editor, "\t", 1);
         } else if (!tui->creating) {
             choose_next(tui, true);
@@ -834,7 +962,9 @@ static void handle_key(Tui *tui, const Key *key, bool more)
         break;
     case KEY_UP:
     case KEY_DOWN:
-        if (!editor_key(&tui->editor, key->kind, input_width(tui)) && !tui->creating) {
+        if (!tui->creating && has_ideas(tui)) {
+            tui->idea = (tui->idea + (key->kind == KEY_UP ? IDEA_COUNT - 1 : 1)) % IDEA_COUNT;
+        } else if (!editor_key(&tui->editor, key->kind, input_width(tui)) && !tui->creating) {
             browse_history(tui, key->kind == KEY_UP);
         }
         break;
@@ -845,6 +975,7 @@ static void handle_key(Tui *tui, const Key *key, bool more)
     tui->last = key->kind;
     if (!tui->creating) {
         keep_receiver(tui);
+        menu_update(&tui->menu, &tui->room->team, &tui->editor);
     }
 }
 
@@ -903,6 +1034,7 @@ static void close_window(Tui *tui)
     screen_free(&tui->screen);
     side_free(&tui->side);
     talk_free(&tui->talk);
+    menu_free(&tui->menu);
     editor_free(&tui->editor);
     create_free(&tui->create);
     buffer_free(&tui->problem);
