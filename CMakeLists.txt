@@ -56,16 +56,16 @@ if(BUILD_TESTING)
     set_tests_properties(create PROPERTIES FIXTURES_REQUIRED empty FIXTURES_SETUP files)
 
     foreach(name text keys terminal screen draw start form allow files lang team lineup ai acp
-            paths process turn room tui)
+            paths gaps tui_gaps process turn room tui)
         add_executable(test_${name} tests/test_${name}.c)
         target_link_libraries(test_${name} PRIVATE crossplay_core)
     endforeach()
     # These look at what a terminal would show.
-    foreach(name terminal screen draw start form allow tui)
+    foreach(name terminal screen draw start form allow gaps tui_gaps tui)
         target_sources(test_${name} PRIVATE tests/fake_terminal.c)
     endforeach()
     # These look for programs in a folder of their own.
-    foreach(name start lineup form room tui)
+    foreach(name start lineup form gaps tui_gaps room tui)
         target_sources(test_${name} PRIVATE tests/fake_path.c)
     endforeach()
     add_executable(mock_ai tests/mock_ai.c)
@@ -87,15 +87,17 @@ if(BUILD_TESTING)
     add_test(NAME ai COMMAND test_ai "${CMAKE_CURRENT_SOURCE_DIR}/tests/events")
     add_test(NAME acp COMMAND test_acp "${work}/acp")
     add_test(NAME paths COMMAND test_paths)
+    add_test(NAME gaps COMMAND test_gaps "${work}/gaps")
+    add_test(NAME tui_gaps COMMAND test_tui_gaps "$<TARGET_FILE:mock_ai>" "${work}/tui_gaps")
     add_test(NAME process COMMAND test_process "$<TARGET_FILE:test_process>" "${work}/process")
     add_test(NAME turn COMMAND test_turn "$<TARGET_FILE:mock_ai>" "${work}/turn")
     add_test(NAME room COMMAND test_room "$<TARGET_FILE:mock_ai>" "${work}/room")
     add_test(NAME tui COMMAND test_tui "$<TARGET_FILE:mock_ai>" "${work}/tui")
-    set_tests_properties(files start lineup form acp process turn room tui
+    set_tests_properties(files start lineup form acp gaps tui_gaps process turn room tui
         PROPERTIES FIXTURES_REQUIRED files TIMEOUT 60)
     set_tests_properties(terminal PROPERTIES TIMEOUT 60)
     # This one starts the whole program, which would use the language of the computer.
-    set_tests_properties(tui PROPERTIES ENVIRONMENT "CROSSPLAY_LANG=zh")
+    set_tests_properties(tui tui_gaps PROPERTIES ENVIRONMENT "CROSSPLAY_LANG=zh")
 
     add_test(NAME readme COMMAND "${CMAKE_COMMAND}" "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/readme.cmake")
