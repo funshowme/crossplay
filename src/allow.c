@@ -151,7 +151,8 @@ static void add_risks(Buffer *out, const Allow *allow, const Room *room, bool co
                     : T("提醒：沒辦法保證會照這個權限做：", "Careful: nobody can guarantee this for "));
         buffer_text(out, buffer_string(&names));
         if (count > most && most == 0) {
-            buffer_format(out, T("%u 位", "%u characters"), (unsigned)count);
+            buffer_format(out, T("%u 位", count == 1 ? "%u character" : "%u characters"),
+                          (unsigned)count);
         } else if (count > most) {
             buffer_format(out, T("等 %u 位", " and %u more"),
                           (unsigned)(lang_english ? count - most : count));

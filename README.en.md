@@ -491,7 +491,7 @@ In January 2027, on Linux with real accounts, these two programs were used as "o
 
 | Command | What was tried |
 | --- | --- |
-| `agy acp` (Antigravity CLI 1.6.7) | Chatting, going on with a conversation, reading and changing files, running commands, and stopping in the middle of one. When it could only read files, it did not change any |
+| `agy acp` (Antigravity CLI 1.6.7) | Chatting, going on with a conversation, reading and changing files, running commands, and stopping in the middle of one. When it could only read files, it did not change any. It asks before it runs commands, but **not before it changes files**, not even behind a link that leads out of the project |
 | `opencode acp` (OpenCode 2.7.0) | Chatting, reading files, running commands, and stopping in the middle of one. When it could only read files, it did not change any, but it **ran a command without asking first** |
 
 Usually, please choose Antigravity and OpenCode directly. Crossplay has a part that was written just for each of them, with better limits and more complete token counts.

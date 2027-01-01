@@ -341,31 +341,37 @@ static void test_eight(void)
    all the names, it says how many there are. */
 static void test_both_warnings(void)
 {
-    static const char *const who[2][2] = {
-        {"小艾、小艾、小艾、小艾。", "4 位。"}, {"Kay and 3 more.", "4 characters."}
+    static const struct {
+        bool english;
+        size_t count;           /* half of them may run commands */
+        char *name;
+        const char *who;
+    } cases[] = {
+        {false, 8, "小艾", "小艾、小艾、小艾、小艾。"},
+        {false, 8, "一個名字很長很長的角色", "4 位。"},
+        {true, 8, "Kay", "Kay and 3 more."},
+        {true, 8, "Somebody Long", "4 characters."},
+        {true, 2, "A Very Long Name Indeed", "1 character."},
     };
-    static char *const names[2][2] = {{"小艾", "一個名字很長很長的角色"}, {"Kay", "Somebody Long"}};
-    for (int language = 0; language < 2; language++) {
-        for (int length = 0; length < 2; length++) {
-            lang_english = language != 0;
-            begin(40, 12);
-            allow_free(&allow);
-            room.team.count = 8;
-            for (size_t i = 0; i < 8; i++) {
-                room.team.members[i] = (Member){
-                    .name = names[language][length], .ai = ai_find("gemini"),
-                    .can = i < 4 ? CAN_RUN : CAN_READ
-                };
-            }
-            allow_open(&allow, &room);
-            look();
-            CHECK(visible(language == 0 ? "執行指令前可能不會檢查" : "without a check")
-                  && visible(language == 0 ? "沒辦法保證" : "nobody can guarantee"));
-            CHECK(visible(who[language][length]));
-            CHECK(visible(language == 0 ? "全部的人" : "Everybody")
-                  && visible(language == 0 ? "存檔" : "Save"));
-            end();
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
+        lang_english = cases[i].english;
+        begin(40, 12);
+        allow_free(&allow);
+        room.team.count = cases[i].count;
+        for (size_t k = 0; k < cases[i].count; k++) {
+            room.team.members[k] = (Member){
+                .name = cases[i].name, .ai = ai_find("gemini"),
+                .can = k < cases[i].count / 2 ? CAN_RUN : CAN_READ
+            };
         }
+        allow_open(&allow, &room);
+        look();
+        CHECK(visible(lang_english ? "without a check" : "執行指令前可能不會檢查")
+              && visible(lang_english ? "nobody can guarantee" : "沒辦法保證"));
+        CHECK(visible(cases[i].who));
+        CHECK(visible(lang_english ? "Everybody" : "全部的人")
+              && visible(lang_english ? "Save" : "存檔"));
+        end();
     }
     lang_english = false;
 }
