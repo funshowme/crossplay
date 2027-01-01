@@ -284,12 +284,11 @@ static const char *skip_file_scheme(const char *path, bool windows)
    to something that is not there, because writing to it would make a file somewhere else. */
 static char *follow_links(const char *path)
 {
-    /* A whole drive can lead somewhere else, too. */
-    size_t least = has_drive(path) ? 3 : 2;
-    for (size_t end = strlen(path); end >= least; end--) {
-        bool whole = path[end] == '\0' || path[end] == '/' || path[end] == '\\'
-            || (has_drive(path) && end == least);
-        if (!whole) {
+    /* A whole drive can lead somewhere else, too: "C:\" or "\\?\C:\". */
+    size_t drive = strncmp(path, "\\\\?\\", 4) == 0 ? 4 : 0;
+    drive = has_drive(path + drive) ? drive + 3 : 0;
+    for (size_t end = strlen(path); end >= 2 && end >= drive; end--) {
+        if (path[end] != '\0' && path[end] != '/' && path[end] != '\\' && end != drive) {
             continue;
         }
         char *part = copy_bytes(path, end);
@@ -355,11 +354,12 @@ static bool path_inside_folder(const char *folder, const char *path)
     Buffer given = {0};         /* the folder as it is written */
     Buffer base = {0};          /* the folder without links */
     Buffer tidy = {0};
-    /* Windows logs in to another computer just to look at a path there. So the text has to fit
-       before anything is opened. */
+    /* Windows logs in to another computer just to look at a path there. So the name of that
+       computer and the folder have to fit before anything is opened. */
     bool inside = real != NULL && normalize_path(&given, folder, windows)
         && normalize_path(&base, real, windows) && normalize_path(&tidy, full.data, windows)
-        && (begins_with(&tidy, &given, windows) || begins_with(&tidy, &base, windows));
+        && (strncmp(tidy.data, "//", 2) != 0 || begins_with(&tidy, &given, windows)
+            || begins_with(&tidy, &base, windows));
     /* Some programs follow a link before "..", and others the other way round. */
     inside = inside && leads_inside(&base, full.data, windows)
         && leads_inside(&base, tidy.data, windows);

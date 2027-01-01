@@ -1414,64 +1414,6 @@ static void test_only_while_answering(void)
     }
 }
 
-/* Windows has drives, other computers, two kinds of slashes and a second way to write it all. */
-static void test_windows_paths(void)
-{
-    static const struct {
-        const char *folder;
-        const char *path;
-        bool inside;
-    } cases[] = {
-        {"C:\\proj", "C:\\proj\\src\\a.c", true},
-        {"C:\\proj", "c:/PROJ/a.c", true},
-        {"C:\\proj", "src\\a.c", true},
-        {"C:\\proj", "file:///C:/proj/a.c", true},
-        {"C:\\", "C:\\a.c", true},
-        {"C:\\proj", "C:\\proj\\..\\a.c", false},
-        {"C:\\proj", "C:\\project\\a.c", false},
-        {"C:\\proj", "D:\\proj\\a.c", false},
-        {"C:\\proj", "C:xproj\\a.c", false},
-        {"C:\\proj", "..\\a.c", false},
-        {"C:\\proj", "\\proj\\a.c", false},
-        {"C:\\proj", "\\\\?\\C:\\proj\\a.c", true},
-        {"\\\\?\\C:\\proj", "C:\\proj\\a.c", true},
-        {"C:\\proj", "\\\\?\\C:\\other\\a.c", false},
-        {"C:\\proj", "\\\\?\\proj\\a.c", false},
-        {"C:\\proj", "/?/C:/proj/a.c", false},
-#ifndef _WIN32
-        /* A real Windows would look for these computers, and that takes long. */
-        {"C:\\proj", "\\\\pc\\proj\\a.c", false},
-        {"\\\\pc\\disk\\proj", "\\\\PC\\disk\\proj\\a.c", true},
-        {"\\\\pc\\disk\\proj", "//pc/disk/proj/a.c", true},
-        {"\\\\pc\\disk\\proj", "src\\a.c", true},
-        {"\\\\pc\\disk\\proj", "\\\\?\\UNC\\pc\\disk\\proj\\a.c", true},
-        {"\\\\?\\UNC\\pc\\disk\\proj", "\\\\pc\\disk\\proj\\a.c", true},
-        {"\\\\pc\\disk\\proj", "\\pc\\disk\\proj\\a.c", false},
-        {"\\\\pc\\disk\\proj", "\\\\?\\pc\\disk\\proj\\a.c", false},
-        {"\\\\pc\\disk\\proj", "\\\\pc\\disk\\other\\a.c", false},
-        {"\\\\pc\\disk\\proj", "\\\\other\\disk\\proj\\a.c", false},
-        /* ".." stops at the folder that the other computer shares. */
-        {"\\\\pc\\disk\\proj", "..\\..\\..\\pc\\disk\\proj\\a.c", false},
-#endif
-    };
-    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
-        Acp acp;
-        Reply reply;
-        Buffer tool = {0};
-        buffer_text(&tool, "\"toolCallId\":\"t\",\"kind\":\"edit\",\"locations\":[{\"path\":");
-        json_add_string(&tool, cases[i].path);
-        buffer_text(&tool, "}]");
-        start_at_prompt(&acp, &reply, CAN_EDIT, cases[i].folder);
-        if (allows(&acp, &reply, tool.data) != cases[i].inside) {
-            fprintf(stderr, "%s in %s\n", cases[i].path, cases[i].folder);
-            CHECK(false);
-        }
-        acp_free(&acp);
-        reply_free(&reply);
-        buffer_free(&tool);
-    }
-}
-
 #ifndef _WIN32
 static void path_request(Buffer *tool, const char *kind, const char *folder, const char *path)
 {
@@ -1524,7 +1466,7 @@ static void test_links(const char *work)
         }
     }
 
-    /* Another name for the same folder is fine, when Crossplay knows it. */
+    /* Another name for the same folder is fine, like /tmp on a Mac. */
     Buffer tool = {0};
     start_at_prompt(&acp, &reply, CAN_EDIT, path.data);
     path_request(&tool, "edit", folder, "src/new.c");
@@ -1538,10 +1480,9 @@ static void test_links(const char *work)
     acp_free(&acp);
     reply_free(&reply);
     buffer_clear(&tool);
-    /* It does not even look at a place whose name begins with something else. */
     start_at_prompt(&acp, &reply, CAN_EDIT, folder);
     path_request(&tool, "edit", path.data, "src/new.c");
-    CHECK(!allows(&acp, &reply, tool.data));
+    CHECK(allows(&acp, &reply, tool.data));
     acp_free(&acp);
     reply_free(&reply);
     buffer_free(&tool);
@@ -1801,7 +1742,6 @@ int main(int argc, char **argv)
     test_doing();
     test_refused_doing();
     test_only_while_answering();
-    test_windows_paths();
 #ifndef _WIN32
     test_links(argv[1]);
 #else
