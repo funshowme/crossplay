@@ -160,7 +160,17 @@ static void test_side_gaps(void)
     CHECK(strstr(txt, "用量到上限了") != NULL);
     CHECK(strstr(txt, "不能用這個模型") != NULL);
     CHECK(strstr(txt, "沒辦法回答") != NULL);
-    CHECK(strstr(txt, "前面還有") != NULL);
+    /* Nothing is missing between the number and the first file below it. */
+    const char *more = strstr(txt, "前面還有 ");
+    CHECK(more != NULL);
+    unsigned missing = more == NULL ? 0 : (unsigned)strtoul(more + strlen("前面還有 "), NULL, 10);
+    CHECK(missing > 1 && missing < 12);
+    for (unsigned i = 0; i < 12; i++) {
+        Buffer p = {0};
+        buffer_format(&p, "src/file_%u.c", i);
+        CHECK((strstr(txt, p.data) != NULL) == (i >= missing));
+        buffer_free(&p);
+    }
     free(txt);
 
     /* Chat restart (count drops) clears cached files in side. */
