@@ -91,6 +91,7 @@ static void forget_all(Room *room)
         set_memory(&room->memory[i][0], NULL, 0);
         set_memory(&room->memory[i][1], NULL, 0);
         room->on_backup[i] = false;
+        room->trouble[i] = (Trouble){0};
     }
 }
 
@@ -301,6 +302,7 @@ static void add_reply(Room *room)
     char *text = own_words(room, member, reply->text.size != 0 ? reply->text.data
                            : T("（沒有留下文字）", "(no reply)"));
     set_memory(&room->memory[index][room->by_backup], reply->session, room->read);
+    room->trouble[index] = (Trouble){0};
     chat_add(&room->chat, (Message){
         .name = copy_text(member->name),
         .text = text,
@@ -423,7 +425,10 @@ static void add_failure(Room *room)
             buffer_format(&text, T("\n原始訊息：%s", "\nIts own words: %s"), reply->error.data);
         }
     }
-    room->failures += reply->failure != FAIL_STOPPED;
+    if (reply->failure != FAIL_STOPPED) {
+        room->failures++;
+        room->trouble[room->speaker] = (Trouble){reply->failure, room->turn.ai};
+    }
     add_notice(room, &text, room->speaker, true);
 }
 

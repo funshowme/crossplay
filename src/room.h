@@ -12,6 +12,12 @@ typedef struct {
     size_t seen;
 } Memory;
 
+/* Why a member could not answer the last time. */
+typedef struct {
+    Failure failure;        /* FAIL_NONE after a good answer */
+    const Ai *ai;           /* it may have been the backup */
+} Trouble;
+
 /* The chat room: who is there, what was said and who speaks next. One member speaks at a time. */
 typedef struct {
     char *folder;           /* the project everyone works in */
@@ -34,6 +40,7 @@ typedef struct {
 
     Memory memory[MAX_MEMBERS][2];      /* with the first AI and with the backup */
     bool on_backup[MAX_MEMBERS];        /* the first AI cannot be used for now */
+    Trouble trouble[MAX_MEMBERS];
 } Room;
 
 /* Takes over the approved team on success. On failure the caller still owns it

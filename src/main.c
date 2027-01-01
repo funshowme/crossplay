@@ -272,6 +272,29 @@ static bool is_too_big(const char *folder)
     return result;
 }
 
+/* The window is gone, and this is the only line that stays. */
+static void say_goodbye(const Room *room, const char *cwd)
+{
+    Buffer again = {0};
+    buffer_text(&again, cwd == NULL ? T("在這個資料夾再執行一次 crossplay", "Run crossplay here again")
+                : T("再執行一次 crossplay --cwd ", "Run crossplay --cwd "));
+    if (cwd != NULL) {
+        buffer_format(&again, T("%s", "%s again"), cwd);
+    }
+    if (!room->chat.saved) {
+        terminal_print(TO_ERROR, T("對話沒辦法寫進 .crossplay/chat.jsonl，所以沒有存起來。\n",
+                                   "The conversation was not saved, because .crossplay/chat.jsonl "
+                                   "cannot be written.\n"));
+    } else if (room->chat.count == 0) {
+        terminal_print(TO_OUTPUT, T("角色都留著。%s，就能開始聊。\n",
+                                    "The characters are saved. %s to start.\n"), again.data);
+    } else {
+        terminal_print(TO_OUTPUT, T("對話留著了。%s，就能接著聊。\n",
+                                    "The conversation is saved. %s to go on.\n"), again.data);
+    }
+    buffer_free(&again);
+}
+
 /* Says why the chat screen is gone, if that needs an explanation. Returns the exit code. */
 static int explain_end(TuiResult result)
 {
@@ -355,7 +378,11 @@ static int run(const char *command, const char *text, const char *cwd)
     buffer_free(&problem);
     free(folder);
     if (chat) {
-        result = explain_end(tui_run(&room, interrupted));
+        TuiResult end = tui_run(&room, interrupted);
+        result = explain_end(end);
+        if (end == TUI_DONE) {
+            say_goodbye(&room, cwd);
+        }
     } else if (strcmp(command, "say") == 0) {
         result = say(&room, text);
     } else if (strcmp(command, "check") == 0) {

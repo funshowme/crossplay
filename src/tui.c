@@ -1,32 +1,34 @@
 #include "tui.h"
 #include "create.h"
+#include "draw.h"
 #include "editor.h"
 #include "lang.h"
 #include "setup.h"
+#include "talk.h"
 #include "terminal.h"
 #include "text.h"
 #include "view.h"
 
 #include <stdint.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 enum {
-    OLD_MESSAGES = 6,       /* shown again when a conversation continues */
+    LEAST_WIDTH = 40,
+    LEAST_HEIGHT = 12,
+    MOST_WIDTH = 104,       /* longer lines are hard to read */
+    POPUP_WIDTH = 78,
     INPUT_ROWS = 8,
-    STATUS_WIDTH = 16,      /* at least this much for what somebody is doing */
-    SETTLE_MS = 200,        /* a window that is being resized has to stay still this long */
+    BUSY_MS = 160,          /* how often the sign of somebody who is answering moves */
     CONFIRM_MS = 3000,      /* time for the second Ctrl+C */
     BELL_MS = 20000         /* ring when the human had to wait longer than this */
 };
 
 static const char help_chinese[] =
     "說話\n"
-    "  直接打字，按 Enter 送出。最下面一行會寫這句話要傳給誰\n"
+    "  Enter       送出。輸入框上會寫這句話要傳給誰\n"
     "  @名字       指定誰回答，可以一次找好幾位；@大家 會請每一位都回答\n"
-    "  Tab         補完名字，再按一次換下一位\n"
-    "  Alt+Enter   換行\n"
+    "  Alt+Enter   換行，也可以按 Ctrl+J\n"
     "  ↑ ↓         找以前說過的話\n"
     "  有人正在回答時也可以插話，對方說完後就會看到\n"
     "停止\n"
@@ -40,10 +42,9 @@ static const char help_chinese[] =
 
 static const char help_english[] =
     "Talking\n"
-    "  Type something and press Enter. The line at the bottom says who will get it\n"
+    "  Enter       send. Above the input it says who will get it\n"
     "  @name       choose who answers, also several at once. @everyone asks all\n"
-    "  Tab         complete a name. Press it again for the next one\n"
-    "  Alt+Enter   new line\n"
+    "  Alt+Enter   new line, like Ctrl+J\n"
     "  ↑ ↓         look for something you said before\n"
     "  You can also send while somebody is answering. They see it afterwards\n"
     "Stopping\n"
@@ -55,48 +56,38 @@ static const char help_english[] =
     "  /stop       the same as Esc\n"
     "  /quit       leave. The conversation stays and goes on next time\n";
 
-static const char *const commands[] = {"/help", "/who", "/add", "/new", "/stop", "/quit"};
-enum { COMMAND_COUNT = sizeof(commands) / sizeof(*commands) };
-
-/* What the Tab key filled in, so that pressing it again can offer the next choice. */
-typedef struct {
-    bool active;
-    char *typed;
-    size_t from;
-    size_t to;
-    size_t choice;
-} Completion;
+/* What covers the chat until it is closed. */
+typedef enum { POPUP_NONE, POPUP_HELP, POPUP_WHO } Popup;
 
 typedef struct {
     Room *room;
-    Editor editor;
-    bool color;
+    Screen screen;
     int width;
     int height;
-    size_t printed;         /* how many messages are on the screen */
-    bool gap;               /* the line above the frame is empty */
-    Buffer frame;           /* the lines at the bottom that keep changing */
-    int caret_row;          /* rows between the top of the frame and the caret */
-    Buffer hint;            /* shown instead of the usual hint until the next key */
+    bool dirty;             /* the picture has to be drawn again */
+    unsigned step;          /* of the sign of somebody who is answering */
+    uint64_t stepped;
+    Talk talk;
+    Editor editor;
+    Buffer hint;            /* shown instead of the keys until the next one */
     char bytes[8192];       /* typed, but not handled yet */
     size_t count;
     bool pasting;
     KeyKind last;           /* the key before this one */
     size_t history;         /* the old message in the editor. SIZE_MAX means a new one */
     char *draft;            /* the new message while looking at old ones */
-    Completion completion;
+    Popup popup;
+    int popup_top;          /* rows above the visible part */
+    int popup_rows;         /* rows of everything in it */
+    int popup_height;       /* rows that are visible */
     bool creating;          /* what is typed answers the questions about a new character */
     Create create;
     Buffer problem;         /* why the last answer does not work */
+    Buffer warning;         /* what the human has to know about the new character */
     uint64_t said;          /* when the human last spoke */
     uint64_t interrupt;     /* when Ctrl+C was pressed the first time */
     bool quit;
 } Tui;
-
-static View view_of(const Tui *tui)
-{
-    return (View){.width = tui->width > 1 ? tui->width - 1 : 1, .color = tui->color};
-}
 
 /* Without members there is no chat room yet, only the questions about the first character. */
 static bool is_first(const Tui *tui)
@@ -110,80 +101,6 @@ static void set_hint(Tui *tui, const char *text)
     buffer_text(&tui->hint, text);
 }
 
-/* The terminal needs a carriage return at the end of every line. */
-static void add_lines(Buffer *out, const char *text)
-{
-    while (*text != '\0') {
-        size_t length = strcspn(text, "\n");
-        buffer_add(out, text, length);
-        text += length;
-        if (*text == '\n') {
-            buffer_text(out, "\r\n");
-            text++;
-        }
-    }
-}
-
-static void add_duration(Buffer *out, uint64_t milliseconds)
-{
-    unsigned seconds = (unsigned)(milliseconds / 1000);
-    if (seconds < 60) {
-        buffer_format(out, T("%u 秒", "%u s"), seconds);
-    } else {
-        buffer_format(out, T("%u 分 %02u 秒", "%u min %02u s"), seconds / 60, seconds % 60);
-    }
-}
-
-static void add_waiting(Buffer *out, const Room *room)
-{
-    for (size_t i = 0; i < room->waiting; i++) {
-        buffer_format(out, "%s%s", i == 0 ? T("接下來：", "next: ") : T("、", ", "),
-                      room->team.members[room->queue[i]].name);
-    }
-}
-
-/* "● 阿德 正在修改 main.c · 12 秒 · 接下來：小吉" */
-static void add_status(Buffer *out, const Tui *tui)
-{
-    const Room *room = tui->room;
-    const char *name = room->team.members[room->speaker].name;
-    /* The line must not break into two. What is less important gets the space that is left. */
-    Buffer who = {0};
-    Buffer end = {0};
-    int left = tui->width - 1 - text_width("●  ", strlen("●  "));
-    text_fit(&who, name, left < 1 ? 1 : left);
-    left -= text_width(who.data, who.size);
-    buffer_text(&end, " · ");
-    add_duration(&end, process_now_ms() - room->turn.started);
-    if (left - text_width(end.data, end.size) < STATUS_WIDTH) {
-        buffer_clear(&end);
-    }
-    left -= text_width(buffer_string(&end), end.size);
-    int dot = text_width(" · ", strlen(" · "));
-    if (room->waiting != 0 && left - dot >= STATUS_WIDTH * 2) {
-        Buffer waiting = {0};
-        size_t before = end.size;
-        add_waiting(&waiting, room);
-        buffer_text(&end, " · ");
-        text_fit(&end, waiting.data, left - dot - STATUS_WIDTH);
-        left -= text_width(end.data + before, end.size - before);
-        buffer_free(&waiting);
-    }
-    view_color(out, (size_t)room->speaker, tui->color);
-    buffer_format(out, "● %s", who.data);
-    buffer_text(out, tui->color ? view_plain : "");
-    if (left >= text_width("…", strlen("…"))) {
-        const Buffer *status = &room->turn.reply.status;
-        buffer_text(out, " ");
-        text_fit(out, status->size == 0 ? T("正在想…", "thinking…") : status->data, left);
-    }
-    buffer_text(out, tui->color ? view_dim : "");
-    buffer_text(out, buffer_string(&end));
-    buffer_text(out, tui->color ? view_plain : "");
-    buffer_free(&who);
-    buffer_free(&end);
-}
-
 /* A command is one word. Only "/add" may have a name behind it. */
 static bool is_command(const char *text)
 {
@@ -191,309 +108,227 @@ static bool is_command(const char *text)
                             || strncmp(text, "/add ", 5) == 0);
 }
 
-static void add_hint(Buffer *out, const Tui *tui)
+/* Who will get the message that is being typed. Returns how many there are. */
+static size_t find_receivers(const Tui *tui, size_t found[MAX_MEMBERS])
 {
     const Room *room = tui->room;
     const char *text = buffer_string(&tui->editor.text);
-    Buffer hint = {0};
-    if (tui->hint.size != 0) {
-        buffer_text(&hint, tui->hint.data);
-    } else if (tui->creating) {
-        if (tui->create.question == ASK_ME) {
-            buffer_text(&hint, T("第 1 步：認識你 · ", "About you · "));
-        } else if (tui->create.question != ASK_DONE) {
-            buffer_format(&hint, T("第 %d 題，共 %d 題 · ", "Question %d/%d · "),
-                          tui->create.question - ASK_NAME + 1, ASK_DONE - ASK_NAME);
-        }
-        bool own = tui->create.question == ASK_NAME && tui->create.can_change_me;
-        if (own) {
-            buffer_text(&hint, T("Esc 改自己名字 · ", "Esc: your name · "));
-        }
-        buffer_text(&hint, is_first(tui) ? T("Ctrl+C 離開，不會存",
-                                                own ? "Ctrl+C: leave" : "Ctrl+C: leave without saving")
-                    : T("Esc 取消，不會存", "Esc: cancel without saving"));
-    } else if (is_command(text)) {
-        for (size_t i = 0; i < COMMAND_COUNT; i++) {
-            buffer_format(&hint, "%s%s", i == 0 ? "" : "  ", commands[i]);
-        }
-    } else if (*text == '\0' && room_paused(room)) {
-        buffer_text(&hint, T("按 Enter 讓大家繼續，或直接說話 · ",
-                             "Enter: go on, or say something · "));
-        add_waiting(&hint, room);
-    } else {
-        size_t found[MAX_MEMBERS];
-        size_t count = team_mentions(&room->team, text, MENTION_NOBODY, found);
-        if (count == 0) {
-            found[count++] = room_listener(room);
-        }
-        for (size_t i = 0; i < count; i++) {
-            buffer_format(&hint, "%s%s", i == 0 ? T("傳給 ", "To ") : T("、", ", "),
-                          room->team.members[found[i]].name);
-        }
-        buffer_text(&hint, room_active(room) ? T(" · Esc 停止", " · Esc: stop")
-                    : room->team.count == 1 ? T(" · /add 加角色", " · /add: new character")
-                    : T(" · Tab 換人", " · Tab: switch"));
-        buffer_text(&hint, T(" · /help 說明", " · /help"));
-    }
-    buffer_text(out, tui->color ? (tui->hint.size != 0 ? view_warning : view_dim) : "");
-    text_fit(out, buffer_string(&hint), tui->width > 3 ? tui->width - 3 : 1);
-    buffer_text(out, tui->color ? view_plain : "");
-    buffer_free(&hint);
-}
-
-static int input_width(const Tui *tui)
-{
-    return tui->width - 3 < 4 ? 4 : tui->width - 3;
-}
-
-static int count_lines(const char *text)
-{
-    int count = 0;
-    for (const char *p = text; (p = strchr(p, '\n')) != NULL; p++) {
-        count++;
+    size_t count = team_mentions(&room->team, text, MENTION_NOBODY, found);
+    if (count == 0) {
+        found[count++] = room_listener(room);
     }
     return count;
 }
 
-/* Adds at most this many rows of already wrapped text. Returns how many were added. */
-static int add_wrapped(Buffer *out, const Tui *tui, const char *style, const char *lines, int most)
+/* How many rows the input has now, and which one of them is the first visible one. */
+static int input_rows(const Editor *editor, int width, int most, int *first)
 {
-    int rows = 0;
-    for (const char *line = lines; *line != '\0' && rows < most; rows++) {
-        size_t length = strcspn(line, "\n");
-        buffer_text(out, tui->color ? style : "");
-        buffer_add(out, line, length);
-        buffer_text(out, tui->color ? view_plain : "");
-        buffer_text(out, "\r\n");
-        line += length + (line[length] == '\n');
-    }
-    return rows;
+    Place caret = editor_place(editor, editor->caret, width);
+    int total = editor_place(editor, editor->text.size, width).row + 1;
+    int shown = total < most ? total : most;
+    *first = caret.row < shown ? 0 : caret.row - shown + 1;
+    return shown;
 }
 
-/* The question about the new character. When the window is short, the title comes first so
-   that the human can always see what is being asked. */
-static int add_question(Buffer *out, const Tui *tui, int most)
+/* Draws the text being typed and puts the real caret into it. Input methods for Chinese show
+   their window there. */
+static void draw_editor(Screen *screen, const Editor *editor, Area area, int first)
 {
-    if (most <= 0) {
-        return 0;
+    Place caret = editor_place(editor, editor->caret, area.width);
+    for (int i = 0; i < area.height; i++) {
+        Buffer row = {0};
+        editor_row(editor, first + i, area.width, &row);
+        screen_text(screen, area.x, area.y + i, buffer_string(&row), COLOR_TEXT);
+        buffer_free(&row);
     }
-    Buffer reason = {0};
-    Buffer title = {0};
-    Buffer details = {0};
-    Buffer wrapped[3] = {{0}, {0}, {0}};
-    if (tui->problem.size != 0) {
-        buffer_format(&reason, "※ %s", tui->problem.data);
-    }
-    create_ask(&title, &details, &tui->create);
-    View view = view_of(tui);
-    view_text(&wrapped[0], buffer_string(&reason), view);
-    view_text(&wrapped[1], buffer_string(&title), view);
-    view_text(&wrapped[2], buffer_string(&details), view);
-    int title_rows = count_lines(buffer_string(&wrapped[1]));
-    int reason_rows = count_lines(buffer_string(&wrapped[0]));
-    int shown_title = title_rows < most ? title_rows : most;
-    int left = most - shown_title;
-    int shown_reason = reason_rows < left ? reason_rows : left;
-    int shown_details = left - shown_reason;
-    int rows = add_wrapped(out, tui, view_warning, buffer_string(&wrapped[0]), shown_reason);
-    rows += add_wrapped(out, tui, view_bold, buffer_string(&wrapped[1]), shown_title);
-    rows += add_wrapped(out, tui, view_plain, buffer_string(&wrapped[2]), shown_details);
-    buffer_free(&reason);
-    buffer_free(&title);
-    buffer_free(&details);
-    for (size_t i = 0; i < 3; i++) {
-        buffer_free(&wrapped[i]);
-    }
-    return rows;
+    screen_caret(screen, area.x + caret.column, area.y + caret.row - first);
 }
 
-/* Builds the changing part of the screen. Returns how many rows it has. */
-static int build_frame(const Tui *tui, Buffer *out, Place *caret)
+/* The title of the input says who will get it. */
+static void draw_receivers(Tui *tui, int x, int y, int end)
 {
-    int rows = 0;
-    int width = input_width(tui);
-    if (tui->room->speaker >= 0) {
-        add_status(out, tui);
-        buffer_text(out, "\r\n");
-        rows++;
-    }
-    buffer_text(out, tui->color ? view_dim : "");
-    int line = text_width("─", strlen("─"));
-    for (int i = line; i < tui->width; i += line) {
-        buffer_text(out, "─");
-    }
-    buffer_text(out, tui->color ? view_plain : "");
-    buffer_text(out, "\r\n");
-    rows++;
-    if (tui->creating) {
-        /* Leave at least two rows below: one for the input and one for the hint. */
-        rows += add_question(out, tui, tui->height - rows - 2);
-    }
-
-    Place place = editor_place(&tui->editor, tui->editor.caret, width);
-    int total = editor_place(&tui->editor, tui->editor.text.size, width).row + 1;
-    int shown = tui->height - rows - 3;
-    shown = shown < 1 ? 1 : shown > INPUT_ROWS ? INPUT_ROWS : shown;
-    int first = place.row < shown ? 0 : place.row - shown + 1;
-    for (int row = first; row < total && row < first + shown; row++) {
-        buffer_text(out, row == 0 ? "› " : "  ");
-        editor_row(&tui->editor, row, width, out);
-        buffer_text(out, "\r\n");
-        if (row == place.row) {
-            *caret = (Place){rows, place.column + 2};
+    const Team *team = &tui->room->team;
+    size_t found[MAX_MEMBERS];
+    size_t count = find_receivers(tui, found);
+    x = screen_text(&tui->screen, x, y, T(" 傳給 ", " To "), COLOR_SOFT);
+    for (size_t i = 0; i < count && x < end - 2; i++) {
+        if (i != 0) {
+            x = screen_text(&tui->screen, x, y, T("、", ", "), COLOR_SOFT);
         }
-        rows++;
+        x = draw_fit(&tui->screen, x, y, end - 1 - x, team->members[found[i]].name,
+                     (COLOR_MEMBER + (int)found[i]) | LOOK_BOLD);
     }
-    buffer_text(out, "  ");
-    add_hint(out, tui);
-    return rows + 1;
+    screen_text(&tui->screen, x, y, " ", COLOR_SOFT);
 }
 
-/* Prints new messages above the frame and draws the frame again. The terminal keeps
-   everything above it, so the human can scroll back and copy as usual. */
-static void draw(Tui *tui, const char *extra)
+static void draw_hints(Tui *tui, int x, int y, int end)
 {
-    Buffer frame = {0};
-    Place caret = {0, 0};
-    int rows = build_frame(tui, &frame, &caret);
-    buffer_format(&frame, "\x1b[%dA\r\x1b[%dC", rows - 1 - caret.row, caret.column);
-    size_t count = tui->room->chat.count;
-    if (tui->printed == count && *extra == '\0'
-        && strcmp(buffer_string(&frame), buffer_string(&tui->frame)) == 0) {
-        buffer_free(&frame);
+    const Room *room = tui->room;
+    KeyHint hints[8];
+    size_t count = 0;
+    if (tui->hint.size != 0) {
+        draw_fit(&tui->screen, x, y, end - x, tui->hint.data, COLOR_WARN);
         return;
     }
-    Buffer out = {0};
-    /* The first code asks the terminal to show everything at once. */
-    buffer_text(&out, "\x1b[?2026h\x1b[?25l\r");
-    if (tui->frame.size != 0 && tui->caret_row > 0) {
-        buffer_format(&out, "\x1b[%dA", tui->caret_row);
+    bool go_on = tui->editor.text.size == 0 && room_paused(room);
+    hints[count++] = (KeyHint){"Enter", go_on ? T("讓大家繼續", "let them go on")
+                               : T("送出", "send"), -1};
+    hints[count++] = (KeyHint){"@", T("點名", "call somebody"), DO_MENTION};
+    if (room_active(room)) {
+        hints[count++] = (KeyHint){"Esc", T("停止", "stop"), DO_STOP};
     }
-    buffer_text(&out, "\x1b[J");
-    add_lines(&out, extra);
-    size_t length = strlen(extra);
-    if (length != 0) {
-        tui->gap = length > 1 && strcmp(extra + length - 2, "\n\n") == 0;
-    }
-    Buffer messages = {0};
-    if (tui->printed < count && !tui->gap) {
-        buffer_text(&messages, "\n");
-        tui->gap = true;
-    }
-    for (; tui->printed < count; tui->printed++) {
-        view_message(&messages, &tui->room->team, &tui->room->chat.messages[tui->printed],
-                     view_of(tui));
-    }
-    add_lines(&out, buffer_string(&messages));
-    buffer_add(&out, frame.data, frame.size);
-    buffer_text(&out, "\x1b[?25h\x1b[?2026l");
-    terminal_write(TO_OUTPUT, out.data, out.size);
-    buffer_free(&messages);
-    buffer_free(&out);
-    buffer_free(&tui->frame);
-    tui->frame = frame;
-    tui->caret_row = caret.row;
+    hints[count++] = (KeyHint){"F1", T("說明", "help"), DO_HELP};
+    draw_keys(&tui->screen, x, y, end, hints, count);
 }
 
-/* The end of a path says more than its start. */
-static void add_path(Buffer *out, const char *path, int columns)
+static void draw_chat(Tui *tui)
 {
-    if (text_width(path, strlen(path)) > columns) {
-        while (*path != '\0' && text_width(path, strlen(path)) > columns - 1) {
-            path += text_glyph(path).bytes;
-        }
-        buffer_text(out, "…");
-    }
-    buffer_text(out, path);
-}
-
-static void show_welcome(Tui *tui)
-{
-    static const char title[] = "Crossplay";
+    Screen *screen = &tui->screen;
     const Room *room = tui->room;
-    Buffer text = {0};
-    buffer_text(&text, "\n");
-    buffer_text(&text, tui->color ? view_bold : "");
-    buffer_text(&text, title);
-    buffer_text(&text, tui->color ? view_plain : "");
-    buffer_text(&text, "  ");
-    add_path(&text, room->folder, tui->width - 3 - (int)strlen(title));
-    buffer_text(&text, "\n\n");
-    view_members(&text, &room->team, view_of(tui));
-    buffer_text(&text, "\n");
-    Buffer lines = {0};
-    bool alone = room->team.count == 1;
-    if (alone) {
-        buffer_text(&lines, T("現在只有一個角色。輸入 /add 可以再加，角色之間也會互相聊天。\n\n",
-                              "There is only one character now. Type /add for more, and they will "
-                              "talk to each other too.\n\n"));
+    int x = 2;
+    int width = tui->width - 4 < MOST_WIDTH ? tui->width - 4 : MOST_WIDTH;
+    Buffer path = {0};
+    screen_fill(screen, (Area){0, 0, tui->width, 1}, COLOR_SIDE);
+    int after = screen_text(screen, x, 0, "Crossplay", COLOR_TEXT | LOOK_BOLD);
+    draw_path(&path, room->folder, x + width - after - 2);
+    screen_text(screen, after + 2, 0, buffer_string(&path), COLOR_DIM);
+    buffer_free(&path);
+
+    int first;
+    int most = tui->height / 3 < INPUT_ROWS ? tui->height / 3 : INPUT_ROWS;
+    int rows = input_rows(&tui->editor, width - 2, most, &first);
+    Area box = {x - 1, tui->height - rows - 3, width + 2, rows + 2};
+    Area talk = {x, 2, width, box.y - 3};
+    talk_draw(&tui->talk, screen, talk, room, tui->step, DO_END);
+
+    screen_box(screen, box, COLOR_LINE);
+    draw_receivers(tui, box.x + 2, box.y, box.x + box.width - 1);
+    if (tui->editor.text.size == 0) {
+        draw_fit(screen, x + 1, box.y + 1, width - 2, room_paused(room)
+                 ? T("按 Enter 讓大家繼續，或直接說話…", "Press Enter to let them go on, or type…")
+                 : T("說點什麼…", "Say something…"), COLOR_DIM);
     }
-    size_t count = room->chat.count;
-    tui->printed = count > OLD_MESSAGES ? count - OLD_MESSAGES : 0;
-    if (tui->printed != 0) {
-        buffer_format(&lines, T("接著上次的對話。前面還有 %u 則，可以用 crossplay log 看全部。\n\n",
-                                "This goes on from last time. Earlier messages: %u. crossplay log "
-                                "shows all of them.\n\n"),
-                      (unsigned)tui->printed);
-    } else if (count == 0) {
-        Buffer greeting = {0};
-        buffer_format(&greeting, T("跟%s打聲招呼，或直接說你想做什麼。%s\n\n",
-                                 "Say hello to %s, or just say what you want to do.%s\n\n"),
-                      alone ? room->team.members[0].name : T("大家", "everybody"),
-                      alone ? "" : T("用 @名字 可以指定誰回答。",
-                                     " Use @name to choose who answers."));
-        text_space(&lines, greeting.data);
-        buffer_free(&greeting);
-    }
-    view_text(&text, buffer_string(&lines), view_of(tui));
-    buffer_free(&lines);
-    draw(tui, buffer_string(&text));
-    buffer_free(&text);
+    draw_editor(screen, &tui->editor, (Area){x + 1, box.y + 1, width - 2, rows}, first);
+    draw_hints(tui, x + 1, tui->height - 1, x + width);
 }
 
-/* What was answered about the new character so far. */
-static void show_answers(Tui *tui)
+/* Draws what is inside of the popup and returns how many rows it has. */
+static int draw_page(const Tui *tui, Screen *screen, int x, int y, int width)
 {
+    const Room *room = tui->room;
+    if (tui->popup == POPUP_HELP) {
+        return view_draw_text(screen, x, y, width, T(help_chinese, help_english), COLOR_TEXT);
+    }
+    return view_draw_who(screen, x, y, width, &room->team, &room->chat);
+}
+
+static void draw_open_popup(Tui *tui)
+{
+    Screen *screen = &tui->screen;
+    int width = tui->width - 4 < POPUP_WIDTH ? tui->width - 4 : POPUP_WIDTH;
+    int rows = draw_page(tui, NULL, 0, 0, width - 6);
+    int most = tui->height - 2 - 5;
+    int shown = rows < most ? rows : most;
+    Area box = {(tui->width - width) / 2, (tui->height - shown - 5) / 2, width, shown + 5};
+    draw_popup(screen, box, tui->popup == POPUP_HELP ? T("說明", "Help")
+               : T("誰在這裡", "Who is here"));
+    tui->popup_rows = rows;
+    tui->popup_height = shown;
+    tui->popup_top = tui->popup_top > rows - shown ? rows - shown : tui->popup_top;
+    tui->popup_top = tui->popup_top < 0 ? 0 : tui->popup_top;
+    Area inside = {box.x + 3, box.y + 2, width - 6, shown};
+    Area before = screen_clip(screen, inside);
+    draw_page(tui, screen, inside.x, inside.y - tui->popup_top, inside.width);
+    screen_clip(screen, before);
+    KeyHint hints[2];
+    size_t count = 0;
+    if (rows > shown) {
+        hints[count++] = (KeyHint){"↑ ↓", T("往下看", "scroll"), -1};
+    }
+    hints[count++] = (KeyHint){"Esc", T("關閉", "close"), DO_CLOSE};
+    draw_keys(screen, inside.x, box.y + box.height - 2, inside.x + inside.width, hints, count);
+}
+
+/* The questions about a new character. */
+static void draw_questions(Tui *tui)
+{
+    Screen *screen = &tui->screen;
+    int width = tui->width - 4 < POPUP_WIDTH ? tui->width - 4 : POPUP_WIDTH;
+    int x = (tui->width - width) / 2;
+    int y = 1;
     Buffer lines = {0};
-    Buffer text = {0};
-    buffer_text(&lines, is_first(tui) ? 
-                T("\n這個資料夾還沒有角色。先創一個，創好就能開始聊天。\n\n",
-                  "\nThis folder has no characters yet. Make one, and the chat can start.\n\n")
-                : T("── 新角色 ──\n\n", "── New character ──\n\n"));
+    Buffer title = {0};
+    Buffer details = {0};
+    screen_text(screen, x, y, "Crossplay", COLOR_ACCENT | LOOK_BOLD);
+    y += 2;
+    y += view_draw_text(screen, x, y, width, is_first(tui)
+                        ? T("這個資料夾還沒有角色。先創一個，創好就能開始聊天。",
+                            "This folder has no characters yet. Make one, and the chat can start.")
+                        : T("新角色", "New character"), COLOR_SOFT);
     for (int i = tui->create.first; i < (int)tui->create.question; i++) {
         create_line(&lines, &tui->create, (Question)i);
     }
-    view_text(&text, lines.data, view_of(tui));
-    draw(tui, text.data);
+    y += view_draw_text(screen, x, y, width, buffer_string(&lines), COLOR_TEXT) + 1;
+    if (tui->warning.size != 0) {
+        const KeyHint go_on = {"Enter", T("知道了", "I understand"), -1};
+        y += view_draw_text(screen, x, y, width, tui->warning.data, COLOR_WARN) + 1;
+        draw_keys(screen, x, y, x + width, &go_on, 1);
+        buffer_free(&lines);
+        return;
+    }
+    create_ask(&title, &details, &tui->create);
+    if (tui->problem.size != 0) {
+        y += view_draw_text(screen, x, y, width, tui->problem.data, COLOR_WARN);
+    }
+    y += view_draw_text(screen, x, y, width, buffer_string(&title), COLOR_TEXT | LOOK_BOLD);
+    y += view_draw_text(screen, x, y, width, buffer_string(&details), COLOR_DIM);
     buffer_free(&lines);
-    buffer_free(&text);
+    buffer_free(&title);
+    buffer_free(&details);
+
+    int first;
+    int rows = input_rows(&tui->editor, width - 4, 3, &first);
+    y = y > tui->height - rows - 3 ? tui->height - rows - 3 : y;
+    Area box = {x, y, width, rows + 2};
+    screen_fill(screen, box, COLOR_BASE);
+    screen_box(screen, box, COLOR_LINE);
+    draw_editor(screen, &tui->editor, (Area){x + 2, y + 1, width - 4, rows}, first);
+    bool own = tui->create.question == ASK_NAME && tui->create.can_change_me;
+    const KeyHint hints[] = {
+        {"Enter", T("下一題", "next"), -1},
+        {is_first(tui) ? "Ctrl+C" : "Esc", is_first(tui) ? T("離開，不會存", "leave without saving")
+         : T("取消，不會存", "cancel without saving"), -1},
+        {"Esc", T("改自己名字", "your name"), -1}
+    };
+    if (tui->hint.size != 0) {
+        draw_fit(screen, x + 2, y + rows + 2, width - 4, tui->hint.data, COLOR_WARN);
+    } else {
+        draw_keys(screen, x + 2, y + rows + 2, x + width, hints, own ? 3 : 2);
+    }
 }
 
-/* After the window changed its size the old lines are broken in unknown places. */
-static void redraw_all(Tui *tui)
+static void draw(Tui *tui)
 {
-    terminal_write(TO_OUTPUT, "\x1b[H\x1b[J", 6);
-    buffer_clear(&tui->frame);
-    tui->caret_row = 0;
-    tui->gap = true;
-    /* Go back over as many messages as fit into the window. */
-    size_t first = tui->room->chat.count;
-    int left = tui->height - 5;
-    Buffer text = {0};
-    while (first > 0 && left > 0) {
-        buffer_clear(&text);
-        view_message(&text, &tui->room->team, &tui->room->chat.messages[first - 1], view_of(tui));
-        for (const char *p = text.data; (p = strchr(p, '\n')) != NULL; p++) {
-            left--;
+    Screen *screen = &tui->screen;
+    screen_clear(screen, tui->width, tui->height);
+    if (tui->width < LEAST_WIDTH || tui->height < LEAST_HEIGHT) {
+        view_draw_text(screen, 0, 0, tui->width, T("視窗太小了，請拉大一點。",
+                       "This window is too small. Please make it bigger."), COLOR_TEXT);
+    } else if (tui->creating) {
+        draw_questions(tui);
+    } else {
+        draw_chat(tui);
+        if (tui->popup != POPUP_NONE) {
+            draw_open_popup(tui);
         }
-        first -= left >= 0 || first == tui->room->chat.count;
     }
-    buffer_free(&text);
-    tui->printed = first;
-    draw(tui, "");
-    if (tui->creating) {
-        show_answers(tui);
+    Buffer out = {0};
+    screen_send(screen, &out);
+    if (out.size != 0) {
+        terminal_write(TO_OUTPUT, out.data, out.size);
     }
+    buffer_free(&out);
+    tui->dirty = false;
 }
 
 static void set_editor(Tui *tui, const char *text)
@@ -502,6 +337,12 @@ static void set_editor(Tui *tui, const char *text)
     tui->history = SIZE_MAX;
     free(tui->draft);
     tui->draft = NULL;
+}
+
+static void open_popup(Tui *tui, Popup popup)
+{
+    tui->popup = popup;
+    tui->popup_top = 0;
 }
 
 static void start_create(Tui *tui)
@@ -516,7 +357,6 @@ static void start_create(Tui *tui)
                         "There is no AI on this computer. The README explains how to install one"));
     } else {
         tui->creating = true;
-        show_answers(tui);
     }
 }
 
@@ -531,8 +371,20 @@ static void cancel_create(Tui *tui)
     buffer_clear(&tui->problem);
     tui->creating = false;
     set_editor(tui, "");
-    const char *text = T("\n── 取消了，沒有加角色 ──\n\n", "\n── Canceled, nobody was added ──\n\n");
-    draw(tui, tui->gap ? text + 1 : text);
+    set_hint(tui, T("取消了，沒有加角色", "Canceled, nobody was added"));
+}
+
+/* The new character is saved. */
+static void finish_create(Tui *tui)
+{
+    buffer_clear(&tui->warning);
+    if (is_first(tui)) {
+        tui->quit = true;               /* the chat room can open now */
+        return;
+    }
+    room_join(tui->room, &tui->create.member);
+    tui->create.member = (Member){0};
+    tui->creating = false;
 }
 
 static void answer_question(Tui *tui)
@@ -551,53 +403,21 @@ static void answer_question(Tui *tui)
     if (good || question == ASK_AI || question == ASK_CAN) {
         set_editor(tui, "");            /* a wrong name stays, because it can be corrected */
     }
-    if (!good) {
-        return;
-    }
-    Buffer lines = {0};
-    Buffer text = {0};
-    create_line(&lines, create, question);
-    view_text(&text, lines.data, view_of(tui));
-    if (done) {
-        Buffer warning = {0};
-        create_warning(&warning, create);
-        buffer_text(&text, "\n");
-        if (warning.size != 0) {
-            view_message(&text, &room->team, &(Message){.text = warning.data}, view_of(tui));
-        }
-        buffer_free(&warning);
-        if (is_first(tui)) {
-            tui->quit = true;           /* the chat room can open now */
-        } else {
-            room_join(room, &create->member);
-            create->member = (Member){0};
-            tui->creating = false;
+    if (good && done) {
+        create_warning(&tui->warning, create);
+        if (tui->warning.size == 0) {
+            finish_create(tui);
         }
     }
-    draw(tui, text.data);
-    buffer_free(&lines);
-    buffer_free(&text);
 }
 
 static void run_command(Tui *tui, const char *command)
 {
     Room *room = tui->room;
     if (strcmp(command, "/help") == 0) {
-        Buffer text = {0};
-        view_text(&text, T(help_chinese, help_english), view_of(tui));
-        buffer_text(&text, "\n");
-        draw(tui, text.data);
-        buffer_free(&text);
+        open_popup(tui, POPUP_HELP);
     } else if (strcmp(command, "/who") == 0) {
-        Buffer text = {0};
-        view_who(&text, &room->team, &room->chat, view_of(tui));
-        view_text(&text, T("\n輸入 /add 可以再加角色。\n"
-                             "想改設定，請編輯 .crossplay/team.ini，再重新執行 crossplay。\n\n",
-                             "\nType /add to make another character.\n"
-                             "To change settings, edit .crossplay/team.ini and start crossplay "
-                             "again.\n\n"), view_of(tui));
-        draw(tui, text.data);
-        buffer_free(&text);
+        open_popup(tui, POPUP_WHO);
     } else if (strcmp(command, "/add") == 0 || strncmp(command, "/add ", 5) == 0) {
         start_create(tui);
         if (tui->creating) {
@@ -608,9 +428,9 @@ static void run_command(Tui *tui, const char *command)
             set_hint(tui, T("還有人在回答，請先按 Esc 停止",
                             "Somebody is still answering. Press Esc first"));
         } else if (room_restart(room)) {
-            tui->printed = 0;
-            draw(tui, T("── 新的對話。之前的對話收在 .crossplay/old ──\n\n",
-                        "── New conversation. The old one is in .crossplay/old ──\n\n"));
+            talk_restart(&tui->talk);
+            set_hint(tui, T("新的對話。之前的對話收在 .crossplay/old",
+                            "New conversation. The old one is in .crossplay/old"));
         } else {
             set_hint(tui, T("沒辦法把舊的對話移到 .crossplay/old",
                             "The old conversation could not be moved to .crossplay/old"));
@@ -637,6 +457,7 @@ static void submit(Tui *tui)
         run_command(tui, text);
     } else if (text[strspn(text, " \t\n")] != '\0') {
         room_say(tui->room, text);
+        talk_end(&tui->talk);
         tui->said = process_now_ms();
     } else if (room_paused(tui->room)) {
         room_continue(tui->room);
@@ -669,90 +490,13 @@ static void browse_history(Tui *tui, bool older)
     }
 }
 
-static bool starts_with(const char *text, const char *start)
-{
-    return text_same(text, start, strlen(start));
-}
-
-/* Returns the choice with this number for what was typed, or NULL after the last one. */
-static const char *completion_choice(const Tui *tui, const char *typed, size_t number)
-{
-    if (*typed == '/') {
-        for (size_t i = 0; i < COMMAND_COUNT; i++) {
-            if (starts_with(commands[i], typed) && number-- == 0) {
-                return commands[i];
-            }
-        }
-        return NULL;
-    }
-    const Team *team = &tui->room->team;
-    for (size_t i = 0; i < team->count; i++) {
-        const Member *member = &team->members[i];
-        /* "@co" finds the member played by Codex, which is easier to type than Chinese. */
-        if ((starts_with(member->name, typed) || starts_with(member->ai->id, typed)
-             || starts_with(member->ai->name, typed)) && number-- == 0) {
-            return member->name;
-        }
-    }
-    bool everybody = starts_with("大家", typed) || starts_with("all", typed)
-        || starts_with("everyone", typed);
-    return team->count > 1 && everybody && number == 0 ? T("大家", "everyone") : NULL;
-}
-
-static void complete(Tui *tui)
-{
-    Completion *completion = &tui->completion;
-    Editor *editor = &tui->editor;
-    const char *text = buffer_string(&editor->text);
-    if (completion->active) {
-        completion->choice++;
-    } else {
-        /* Look for the @ or / that the caret is still behind. */
-        size_t start = editor->caret;
-        while (start > 0 && strchr(" \n", text[start - 1]) == NULL && text[start - 1] != '@'
-               && !(start >= 3 && strncmp(text + start - 3, "＠", 3) == 0)) {
-            start--;
-        }
-        bool at = start > 0 && strchr(" \n", text[start - 1]) == NULL;
-        bool command = !at && start == 0 && *text == '/';
-        if (!at && !command) {
-            start = editor->caret;
-        }
-        free(completion->typed);
-        completion->typed = copy_bytes(text + start, editor->caret - start);
-        completion->from = !at ? start : text[start - 1] == '@' ? start - 1 : start - 3;
-        completion->to = editor->caret;
-        completion->choice = 0;
-    }
-    const char *choice = completion_choice(tui, completion->typed, completion->choice);
-    if (choice == NULL && completion->choice != 0) {
-        completion->choice = 0;
-        choice = completion_choice(tui, completion->typed, 0);
-    }
-    if (choice == NULL) {
-        return;
-    }
-    Buffer filled = {0};
-    if (*choice == '/') {
-        buffer_text(&filled, choice);
-    } else {
-        /* "hello@name" would look like an e-mail address. */
-        char before = completion->from == 0 ? ' ' : text[completion->from - 1];
-        bool letter = (before >= '0' && before <= '9') || (before >= 'a' && before <= 'z')
-            || (before >= 'A' && before <= 'Z');
-        buffer_format(&filled, "%s@%s ", letter ? " " : "", choice);
-    }
-    editor_replace(editor, completion->from, completion->to, filled.data);
-    completion->to = editor->caret;
-    completion->active = true;
-    buffer_free(&filled);
-}
-
 static void interrupt(Tui *tui)
 {
     uint64_t now = process_now_ms();
     if (tui->creating) {
         cancel_create(tui);
+    } else if (tui->popup != POPUP_NONE) {
+        tui->popup = POPUP_NONE;
     } else if (tui->editor.text.size != 0) {
         set_editor(tui, "");
     } else if (tui->interrupt != 0 && now - tui->interrupt < CONFIRM_MS) {
@@ -764,14 +508,96 @@ static void interrupt(Tui *tui)
     }
 }
 
+static void escape(Tui *tui)
+{
+    if (!tui->creating) {
+        room_stop(tui->room);
+    } else if (tui->create.can_change_me && tui->create.question == ASK_NAME) {
+        create_back(&tui->create);
+        buffer_clear(&tui->problem);
+        set_editor(tui, tui->room->team.me == NULL ? "" : tui->room->team.me);
+    } else if (is_first(tui)) {
+        set_hint(tui, T("按 Ctrl+C 可以離開，不會存任何東西",
+                        "Press Ctrl+C to leave. Nothing will be saved"));
+    } else {
+        cancel_create(tui);
+    }
+}
+
+static void click(Tui *tui, int what)
+{
+    switch (what) {
+    case DO_MENTION:
+        editor_insert(&tui->editor, "@", 1);
+        break;
+    case DO_HELP:
+        open_popup(tui, POPUP_HELP);
+        break;
+    case DO_STOP:
+        room_stop(tui->room);
+        break;
+    case DO_END:
+        talk_end(&tui->talk);
+        break;
+    default:
+        break;
+    }
+}
+
+static void popup_key(Tui *tui, const Key *key, int what)
+{
+    int page = tui->popup_height > 1 ? tui->popup_height - 1 : 1;
+    switch (key->kind) {
+    case KEY_UP:
+    case KEY_DOWN:
+        tui->popup_top += key->kind == KEY_UP ? -1 : 1;
+        break;
+    case KEY_WHEEL_UP:
+    case KEY_WHEEL_DOWN:
+        tui->popup_top += key->kind == KEY_WHEEL_UP ? -3 : 3;
+        break;
+    case KEY_PAGE_UP:
+    case KEY_PAGE_DOWN:
+        tui->popup_top += key->kind == KEY_PAGE_UP ? -page : page;
+        break;
+    case KEY_CLICK:
+        tui->popup = what == DO_CLOSE ? POPUP_NONE : tui->popup;
+        break;
+    case KEY_ESCAPE:
+    case KEY_ENTER:
+    case KEY_HELP:
+    case KEY_INTERRUPT:
+        tui->popup = POPUP_NONE;
+        break;
+    default:
+        break;
+    }
+}
+
+static int input_width(const Tui *tui)
+{
+    int width = tui->creating ? POPUP_WIDTH : MOST_WIDTH;
+    width = tui->width - 4 < width ? tui->width - 4 : width;
+    return width - (tui->creating ? 4 : 2);
+}
+
 static void handle_key(Tui *tui, const Key *key, bool more)
 {
     if (key->kind == KEY_NONE) {
         return;
     }
+    tui->dirty = true;
     buffer_clear(&tui->hint);
-    if (key->kind != KEY_TAB) {
-        tui->completion.active = false;
+    if (tui->warning.size != 0) {
+        if (key->kind == KEY_ENTER || key->kind == KEY_ESCAPE || key->kind == KEY_INTERRUPT) {
+            finish_create(tui);
+        }
+        return;
+    }
+    int what = key->kind == KEY_CLICK ? screen_touched(&tui->screen, key->x, key->y) : -1;
+    if (tui->popup != POPUP_NONE) {
+        popup_key(tui, key, what);
+        return;
     }
     switch (key->kind) {
     case KEY_TEXT:
@@ -798,27 +624,10 @@ static void handle_key(Tui *tui, const Key *key, bool more)
     case KEY_TAB:
         if (tui->pasting || more) {
             editor_insert(&tui->editor, "\t", 1);
-        } else if (!tui->creating) {
-            complete(tui);
         }
         break;
     case KEY_ESCAPE:
-        if (!tui->creating) {
-            room_stop(tui->room);
-        } else if (tui->create.can_change_me && tui->create.question == ASK_NAME) {
-            bool had_me_line = tui->create.first == ASK_ME;
-            create_back(&tui->create);
-            buffer_clear(&tui->problem);
-            set_editor(tui, tui->room->team.me == NULL ? "" : tui->room->team.me);
-            if (had_me_line) {
-                redraw_all(tui);
-            }
-        } else if (is_first(tui)) {
-            set_hint(tui, T("按 Ctrl+C 可以離開，不會存任何東西",
-                            "Press Ctrl+C to leave. Nothing will be saved"));
-        } else {
-            cancel_create(tui);
-        }
+        escape(tui);
         break;
     case KEY_INTERRUPT:
         interrupt(tui);
@@ -833,7 +642,15 @@ static void handle_key(Tui *tui, const Key *key, bool more)
         }
         break;
     case KEY_REDRAW:
-        redraw_all(tui);
+        screen_forget(&tui->screen);
+        break;
+    case KEY_HELP:
+        if (!tui->creating) {
+            open_popup(tui, POPUP_HELP);
+        }
+        break;
+    case KEY_CLICK:
+        click(tui, what);
         break;
     case KEY_UP:
     case KEY_DOWN:
@@ -848,10 +665,10 @@ static void handle_key(Tui *tui, const Key *key, bool more)
     tui->last = key->kind;
 }
 
-/* Returns false when the terminal is gone. */
-static bool handle_input(Tui *tui)
+/* Waits for keys, without an end when "wait" is negative. Returns false when the terminal is
+   gone. */
+static bool handle_input(Tui *tui, int wait)
 {
-    unsigned wait = room_active(tui->room) ? 40 : 200;
     /* A single Esc is only known after a moment without more bytes. */
     int count = terminal_read(tui->bytes + tui->count, sizeof(tui->bytes) - tui->count,
                               tui->count != 0 ? 40 : wait);
@@ -867,7 +684,8 @@ static bool handle_input(Tui *tui)
             break;
         }
         used += length;
-        handle_key(tui, &key, used < tui->count);
+        /* The mouse can move at any time, but pasted text goes on with more text. */
+        handle_key(tui, &key, used < tui->count && tui->bytes[used] != '\x1b');
     }
     memmove(tui->bytes, tui->bytes + used, tui->count - used);
     tui->count -= used;
@@ -876,83 +694,67 @@ static bool handle_input(Tui *tui)
 
 static void check_size(Tui *tui)
 {
-    static int new_width, new_height;
-    static uint64_t since;
     int width, height;
     terminal_size(&width, &height);
-    if (width == tui->width && height == tui->height) {
-        since = 0;
-        return;
-    }
-    uint64_t now = process_now_ms();
-    if (since == 0 || width != new_width || height != new_height) {
-        new_width = width;
-        new_height = height;
-        since = now;
-    } else if (now - since >= SETTLE_MS) {
-        bool wide = width != tui->width;
-        tui->width = width;
-        tui->height = height;
-        since = 0;
-        if (wide) {
-            redraw_all(tui);
-        }
-    }
+    tui->dirty |= width != tui->width || height != tui->height;
+    tui->width = width;
+    tui->height = height;
 }
 
-static bool open_screen(Tui *tui)
+static bool open_window(Tui *tui)
 {
     tui->history = SIZE_MAX;
-    tui->color = terminal_colors(TO_OUTPUT);
     if (!terminal_start()) {
         return false;
     }
-    terminal_size(&tui->width, &tui->height);
-    /* Ask the terminal to mark pasted text. */
-    terminal_write(TO_OUTPUT, "\x1b[?2004h", 8);
+    screen_start(&tui->screen, terminal_palette());
+    check_size(tui);
+    tui->dirty = true;
     return true;
 }
 
-/* Leaves the screen with what was printed and without the input line. */
-static void close_screen(Tui *tui)
+static void close_window(Tui *tui)
 {
-    Buffer out = {0};
-    buffer_text(&out, "\x1b[?2004l\r");
-    if (tui->caret_row > 0) {
-        buffer_format(&out, "\x1b[%dA", tui->caret_row);
-    }
-    buffer_text(&out, "\x1b[J");
-    terminal_write(TO_OUTPUT, out.data, out.size);
-    buffer_free(&out);
     terminal_stop();
+    screen_free(&tui->screen);
+    talk_free(&tui->talk);
     editor_free(&tui->editor);
     create_free(&tui->create);
     buffer_free(&tui->problem);
-    buffer_free(&tui->frame);
+    buffer_free(&tui->warning);
     buffer_free(&tui->hint);
     free(tui->draft);
-    free(tui->completion.typed);
 }
 
-static void run_screen(Tui *tui, bool (*interrupted)(void))
+static void run_window(Tui *tui, bool (*interrupted)(void))
 {
     Room *room = tui->room;
     bool active = false;
     bool saved = true;
     while (!tui->quit && !interrupted()) {
-        room_step(room);
-        if (active && !room_active(room) && process_now_ms() - tui->said >= BELL_MS) {
+        tui->dirty |= room_step(room);
+        uint64_t now = process_now_ms();
+        if (active && !room_active(room) && now - tui->said >= BELL_MS) {
             terminal_write(TO_OUTPUT, "\a", 1);
         }
         active = room_active(room);
         if (saved && !room->chat.saved && !is_first(tui)) {
             saved = false;
+            tui->dirty = true;
             set_hint(tui, T("對話沒辦法寫進 .crossplay/chat.jsonl，離開後會消失",
                             "Cannot save .crossplay/chat.jsonl. This chat will be lost when you leave"));
         }
+        if (room->speaker >= 0 && now - tui->stepped >= BUSY_MS) {
+            tui->stepped = now;
+            tui->step++;
+            tui->dirty = true;
+        }
         check_size(tui);
-        draw(tui, "");
-        if (!handle_input(tui)) {
+        if (tui->dirty) {
+            draw(tui);
+        }
+        /* When nobody is answering, nothing happens until the human does something. */
+        if (!handle_input(tui, active ? 40 : -1)) {
             break;
         }
     }
@@ -964,12 +766,12 @@ TuiResult tui_create(const char *folder, Team *team, bool (*interrupted)(void))
     Room room = {.folder = copy_text(folder), .team = *team, .speaker = -1};
     Tui tui = {.room = &room};
     TuiResult result = TUI_UNUSABLE;
-    if (open_screen(&tui)) {
+    if (open_window(&tui)) {
         start_create(&tui);
         tui.quit = !tui.creating;
-        run_screen(&tui, interrupted);
+        run_window(&tui, interrupted);
         result = tui.create.question == ASK_DONE ? TUI_DONE : TUI_CANCELED;
-        close_screen(&tui);
+        close_window(&tui);
     }
     *team = room.team;      /* it may have the name of the human now */
     free(room.folder);
@@ -979,19 +781,20 @@ TuiResult tui_create(const char *folder, Team *team, bool (*interrupted)(void))
 TuiResult tui_run(Room *room, bool (*interrupted)(void))
 {
     Tui tui = {.room = room};
-    if (!open_screen(&tui)) {
+    if (!open_window(&tui)) {
         return TUI_UNUSABLE;
     }
-    show_welcome(&tui);
-    run_screen(&tui, interrupted);
+    run_window(&tui, interrupted);
     /* Let the one who is speaking stop properly, so that the chat says so. */
     room_stop(room);
+    if (room->speaker >= 0) {
+        set_hint(&tui, T("正在離開…", "Leaving…"));
+        draw(&tui);
+    }
     for (int i = 0; room->speaker >= 0 && i < 150; i++) {
         room_step(room);
         process_sleep(20);
     }
-    set_editor(&tui, "");
-    draw(&tui, "");
-    close_screen(&tui);
+    close_window(&tui);
     return TUI_DONE;
 }

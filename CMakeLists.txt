@@ -25,7 +25,9 @@ add_library(crossplay_core STATIC
     # The chat room
     src/team.c src/chat.c src/prompt.c src/room.c src/home.c
     # The terminal
-    src/terminal.c src/view.c src/keys.c src/editor.c src/create.c src/setup.c src/tui.c)
+    src/terminal.c src/keys.c src/editor.c src/screen.c src/draw.c src/view.c
+    # What is in the window
+    src/talk.c src/create.c src/setup.c src/tui.c)
 target_include_directories(crossplay_core PUBLIC src)
 if(WIN32)
     target_sources(crossplay_core PRIVATE
@@ -53,9 +55,13 @@ if(BUILD_TESTING)
     set_tests_properties(clean PROPERTIES FIXTURES_SETUP empty)
     set_tests_properties(create PROPERTIES FIXTURES_REQUIRED empty FIXTURES_SETUP files)
 
-    foreach(name text files lang team create ai process room tui)
+    foreach(name text keys terminal screen files lang team create ai process room tui)
         add_executable(test_${name} tests/test_${name}.c)
         target_link_libraries(test_${name} PRIVATE crossplay_core)
+    endforeach()
+    # These look at what a terminal would show.
+    foreach(name terminal screen tui)
+        target_sources(test_${name} PRIVATE tests/fake_terminal.c)
     endforeach()
     add_executable(mock_ai tests/mock_ai.c)
     target_link_libraries(mock_ai PRIVATE crossplay_core ${unicode_main})
@@ -64,6 +70,9 @@ if(BUILD_TESTING)
     target_compile_definitions(test_tui PRIVATE CROSSPLAY_VERSION="${PROJECT_VERSION}")
 
     add_test(NAME text COMMAND test_text)
+    add_test(NAME keys COMMAND test_keys)
+    add_test(NAME terminal COMMAND test_terminal)
+    add_test(NAME screen COMMAND test_screen)
     add_test(NAME files COMMAND test_files "${work}/files")
     add_test(NAME lang COMMAND test_lang)
     add_test(NAME team COMMAND test_team)
@@ -82,9 +91,6 @@ if(BUILD_TESTING)
     set(cases usage language talk untrusted exit_codes check home)
     if(NOT WIN32)
         list(APPEND cases interrupt)
-        add_executable(test_terminal tests/test_terminal.c)
-        target_link_libraries(test_terminal PRIVATE crossplay_core)
-        add_test(NAME terminal COMMAND test_terminal)
     endif()
     foreach(case IN LISTS cases)
         add_test(NAME cli_${case} COMMAND "${CMAKE_COMMAND}"

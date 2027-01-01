@@ -179,7 +179,7 @@ static void test_keys(void)
     check_keys("\x1b", false, "?");
     check_keys("\x1b", true, "Q");
     check_keys("\x1b[", false, "?");
-    check_keys("\x1b[1;5A", true, ".");
+    check_keys("\x1b[1;5A", true, "^");
     check_keys("\xe4\xb8", false, "?");
     check_keys("\x03\x04\t\x7f\x17\x15\x0b\x0c", true, "IC\tBwbaR");
 }
