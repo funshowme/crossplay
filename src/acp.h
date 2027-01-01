@@ -19,6 +19,7 @@ typedef struct {
     char *kind;
     char *target;
     List paths;             /* all file paths reported for this tool */
+    List shown;             /* status lines this tool put into reply->doing */
     bool has_path;          /* any path field was seen on this tool */
     bool has_command;       /* any command field was seen in rawInput */
     bool outside;           /* any reported path was outside the project folder */

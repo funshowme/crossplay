@@ -422,13 +422,51 @@ static void test_status_ends(void)
 {
     check_status("claude", CLAUDE_STARTS("1", "make"), "正在執行 make", 0, 0);
     check_status("claude", CLAUDE_STARTS("1", "make") CLAUDE_ENDS("1"), "", 1, 0);
-    /* The other one still runs. */
+    /* The other one still runs, no matter which one finishes first. */
     check_status("claude", CLAUDE_STARTS("1", "make") CLAUDE_STARTS("2", "ctest") CLAUDE_ENDS("1"),
                  "正在執行 ctest", 1, 0);
+    check_status("claude", CLAUDE_STARTS("1", "make") CLAUDE_STARTS("2", "ctest") CLAUDE_ENDS("2"),
+                 "正在執行 make", 1, 0);
+    check_status("claude", CLAUDE_STARTS("1", "make") CLAUDE_STARTS("2", "ctest")
+                 CLAUDE_ENDS("2") CLAUDE_ENDS("1"), "", 2, 0);
+    /* Two identical commands keep the status until both have ended. */
+    check_status("claude", CLAUDE_STARTS("1", "make") CLAUDE_STARTS("2", "make") CLAUDE_ENDS("1"),
+                 "正在執行 make", 1, 0);
+    check_status("claude", CLAUDE_STARTS("1", "make") CLAUDE_STARTS("2", "make")
+                 CLAUDE_ENDS("1") CLAUDE_ENDS("2"), "", 1, 0);
     check_status("codex", CODEX("started"), "正在執行 make", 0, 0);
     check_status("codex", CODEX("started") CODEX("completed"), "", 1, 0);
     check_status("agy", AGY("ACTIVE"), "正在修改 a.c", 0, 0);
     check_status("agy", AGY("ACTIVE") AGY("DONE"), "", 0, 1);
+
+    /* A remark is shown temporarily and never pushed into doing. */
+    Reply reply = read_events("claude",
+        "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\","
+        "\"text\":\"先看一下\"}]}}\n");
+    CHECK_TEXT(buffer_string(&reply.status), "先看一下");
+    CHECK(reply.doing.count == 0);
+    reply_free(&reply);
+
+    check_status("claude",
+        "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\","
+        "\"text\":\"先看一下\"}]}}\n"
+        CLAUDE_STARTS("1", "make") CLAUDE_ENDS("1"), "", 1, 0);
+
+    /* Starting with an empty target is ignored so OpenCode pending({}) -> completed(cmd) clears. */
+    check_status("opencode",
+        "{\"type\":\"tool_use\",\"part\":{\"tool\":\"bash\","
+        "\"state\":{\"status\":\"pending\",\"input\":{}}}}\n", "", 0, 0);
+    check_status("opencode",
+        "{\"type\":\"tool_use\",\"part\":{\"tool\":\"bash\","
+        "\"state\":{\"status\":\"pending\",\"input\":{}}}}\n"
+        "{\"type\":\"tool_use\",\"part\":{\"tool\":\"bash\","
+        "\"state\":{\"status\":\"completed\",\"input\":{\"command\":\"ls\"}}}}\n", "", 1, 0);
+
+    /* reply_free clears doing so nothing leaks into a later turn or backup. */
+    reply = read_events("claude", CLAUDE_STARTS("1", "make"));
+    CHECK(reply.doing.count == 1);
+    reply_free(&reply);
+    CHECK(reply.doing.count == 0 && reply.status.size == 0);
 }
 
 int main(int argc, char **argv)

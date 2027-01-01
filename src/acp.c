@@ -75,11 +75,18 @@ static void end_message(Acp *acp)
     buffer_text(&acp->out, "}}\n");
 }
 
+static void clear_doing(Reply *reply)
+{
+    list_free(&reply->doing);
+    buffer_clear(&reply->status);
+}
+
 static void fail_acp(Acp *acp, Reply *reply, Failure failure, const char *message)
 {
     acp->phase = ACP_DONE;
     acp->waiting_id = 0;
     acp->failed = true;
+    clear_doing(reply);
     if (failure != FAIL_NONE && (reply->failure == FAIL_NONE || failure == FAIL_LOGIN
         || failure == FAIL_MODEL || failure == FAIL_STOPPED)) {
         reply->failure = failure;
@@ -137,6 +144,7 @@ static void free_tool(AcpTool *tool)
     free(tool->kind);
     free(tool->target);
     list_free(&tool->paths);
+    list_free(&tool->shown);
     *tool = (AcpTool){0};
 }
 
@@ -679,35 +687,29 @@ static void report_tool_paths(Reply *reply, const AcpTool *tool, Json tool_call,
     list_free(&paths);
 }
 
-static void handle_tool_update(Acp *acp, Reply *reply, Json update, bool is_new)
+static void refresh_status(Reply *reply)
 {
-    if (is_new) {
-        finalize_text(reply);
-        acp->reset_text = true;
-        acp->has_segment = false;
-        buffer_clear(&acp->pending_text);
+    buffer_clear(&reply->status);
+    if (reply->doing.count != 0) {
+        buffer_text(&reply->status, reply->doing.items[reply->doing.count - 1]);
     }
-    AcpTool *tool = record_tool(acp, update);
-    Json status = json_member(update, "status");
-    ToolState state = TOOL_STARTED;
-    if (json_is(status, "completed")) {
-        state = TOOL_DONE;
-    } else if (json_is(status, "failed")) {
-        state = TOOL_FAILED;
-    } else if (!is_new && status.begin == NULL) {
-        return;     /* metadata-only update without a status transition */
-    }
-    if (tool != NULL && state != TOOL_STARTED && tool->reported) {
+}
+
+static void clear_tool_shown(AcpTool *tool, Reply *reply)
+{
+    if (tool == NULL || tool->shown.count == 0) {
         return;
     }
-    if (tool != NULL && state != TOOL_STARTED) {
-        tool->reported = true;
-        if (tool->refused && state == TOOL_FAILED) {
-            return;     /* it was not allowed, so nothing happened */
-        }
+    for (size_t i = 0; i < tool->shown.count; i++) {
+        list_remove(&reply->doing, tool->shown.items[i]);
     }
-    const char *kind = tool != NULL && tool->kind != NULL ? tool->kind : "";
-    const char *target = tool != NULL && tool->target != NULL ? tool->target : "";
+    list_free(&tool->shown);
+    refresh_status(reply);
+}
+
+static void run_tool_report(Reply *reply, const AcpTool *tool, Json update, const char *kind,
+                            const char *target, ToolState state)
+{
     if (strcmp(kind, "read") == 0) {
         report_tool_paths(reply, tool, update, true, state);
     } else if (strcmp(kind, "edit") == 0 || strcmp(kind, "delete") == 0
@@ -723,6 +725,63 @@ static void handle_tool_update(Acp *acp, Reply *reply, Json update, bool is_new)
         text_clean(&clean, target, strlen(target));
         reply_status(reply, action, buffer_string(&clean), state);
         buffer_free(&clean);
+    }
+}
+
+static void handle_tool_update(Acp *acp, Reply *reply, Json update, bool is_new)
+{
+    if (is_new) {
+        finalize_text(reply);
+        acp->reset_text = true;
+        acp->has_segment = false;
+        buffer_clear(&acp->pending_text);
+    }
+    AcpTool *tool = record_tool(acp, update);
+    Json status = json_member(update, "status");
+    ToolState state;
+    if (json_is(status, "completed")) {
+        state = TOOL_DONE;
+    } else if (json_is(status, "failed") || json_is(status, "cancelled")
+               || json_is(status, "canceled")) {
+        state = TOOL_FAILED;
+    } else if (json_is(status, "pending") || json_is(status, "in_progress")
+               || (is_new && (status.begin == NULL || *status.begin == 'n'))) {
+        state = TOOL_STARTED;
+    } else {
+        return;     /* metadata-only update or unknown status: keep current state */
+    }
+    if (tool != NULL && tool->reported) {
+        return;
+    }
+    if (tool != NULL && tool->refused && state != TOOL_DONE) {
+        clear_tool_shown(tool, reply);
+        if (state == TOOL_FAILED) {
+            tool->reported = true;
+        }
+        return;
+    }
+    if (tool != NULL && state != TOOL_STARTED) {
+        tool->reported = true;
+    }
+    const char *kind = tool != NULL && tool->kind != NULL ? tool->kind : "";
+    const char *target = tool != NULL && tool->target != NULL ? tool->target : "";
+    clear_tool_shown(tool, reply);
+    if (tool != NULL && state != TOOL_STARTED) {
+        /* This tool's own status was removed above; keep other ongoing tools untouched. */
+        List saved = reply->doing;
+        reply->doing = (List){0};
+        run_tool_report(reply, tool, update, kind, target, state);
+        list_free(&reply->doing);
+        reply->doing = saved;
+        refresh_status(reply);
+        return;
+    }
+    size_t before = reply->doing.count;
+    run_tool_report(reply, tool, update, kind, target, state);
+    if (tool != NULL && state == TOOL_STARTED) {
+        for (size_t i = before; i < reply->doing.count; i++) {
+            list_add(&tool->shown, reply->doing.items[i]);
+        }
     }
 }
 
@@ -855,22 +914,23 @@ static void handle_permission(Acp *acp, Reply *reply, Json id, Json params)
         allowed = is_read_kind(kind) && !outside;
     }
     free(inline_kind);
-    if (tool != NULL) {
-        tool->refused = !allowed;
-        if (!allowed) {
-            buffer_clear(&reply->status);
-        }
-    }
-
     Json options = json_member(params, "options");
     char *chosen = NULL;
+    bool granted = false;
     if (!acp->cancelled && allowed) {
         chosen = find_option(options, "allow_once");
+        granted = chosen != NULL;
     }
     if (!acp->cancelled && chosen == NULL) {
         chosen = find_option(options, "reject_once");
         if (chosen == NULL) {
             chosen = find_option(options, "reject_always");
+        }
+    }
+    if (tool != NULL) {
+        tool->refused = !granted;
+        if (!granted) {
+            clear_tool_shown(tool, reply);
         }
     }
 
@@ -1306,6 +1366,7 @@ static void handle_prompt_result(Acp *acp, Reply *reply, Json result)
         reply->tokens = turn;
     }
     finalize_text(reply);
+    clear_doing(reply);
     acp->phase = ACP_DONE;
     acp->waiting_id = 0;
 

@@ -329,18 +329,29 @@ void reply_add_text(Reply *reply, Json value)
     put_text(reply, value, false);
 }
 
+static void show_doing(Reply *reply)
+{
+    buffer_clear(&reply->status);
+    if (reply->doing.count != 0) {
+        buffer_text(&reply->status, reply->doing.items[reply->doing.count - 1]);
+    }
+}
+
 void reply_status(Reply *reply, const char *action, const char *target, ToolState state)
 {
+    if (target == NULL || *target == '\0') {
+        return;
+    }
     Buffer status = {0};
-    buffer_format(&status, "%s%s%s", action, *action != '\0' && *target != '\0' ? " " : "",
-                  target);
-    bool shown = strcmp(buffer_string(&status), buffer_string(&reply->status)) == 0;
-    if (state == TOOL_STARTED || shown) {
-        buffer_clear(&reply->status);
-    }
+    buffer_format(&status, "%s%s%s", action, *action != '\0' ? " " : "", target);
     if (state == TOOL_STARTED) {
-        buffer_text(&reply->status, buffer_string(&status));
+        if (reply->doing.count < MAX_LISTED) {
+            list_add(&reply->doing, status.data);
+        }
+    } else {
+        list_remove(&reply->doing, status.data);
     }
+    show_doing(reply);
     buffer_free(&status);
 }
 
@@ -353,9 +364,8 @@ void reply_remark(Reply *reply, Json value)
         size_t length = clean.size;
         const char *trimmed = text_trim(buffer_string(&clean), &length);
         if (length != 0) {
-            char *remark = copy_bytes(trimmed, length);
-            reply_status(reply, "", remark, TOOL_STARTED);
-            free(remark);
+            buffer_clear(&reply->status);
+            buffer_add(&reply->status, trimmed, length);
         }
         buffer_free(&clean);
     }
@@ -611,6 +621,7 @@ void reply_free(Reply *reply)
     buffer_free(&reply->text);
     buffer_free(&reply->status);
     buffer_free(&reply->error);
+    list_free(&reply->doing);
     list_free(&reply->read);
     list_free(&reply->changed);
     list_free(&reply->ran);

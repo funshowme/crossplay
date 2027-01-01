@@ -287,8 +287,35 @@ static void test_view(void)
     team_free(&team);
 }
 
+static void test_list(void)
+{
+    List list = {0};
+    CHECK(!list_remove(&list, "a"));
+    list_add(&list, "a");
+    list_add(&list, "b");
+    list_add(&list, "a");
+    list_add(&list, "c");
+    CHECK(!list_remove(&list, "missing"));
+    CHECK(list.count == 4);
+    /* Removes only one matching item (the newest one) and keeps the order of the rest. */
+    CHECK(list_remove(&list, "a"));
+    CHECK(list.count == 3);
+    CHECK_TEXT(list.items[0], "a");
+    CHECK_TEXT(list.items[1], "b");
+    CHECK_TEXT(list.items[2], "c");
+    CHECK(list_remove(&list, "b"));
+    CHECK(list.count == 2 && strcmp(list.items[0], "a") == 0 && strcmp(list.items[1], "c") == 0);
+    CHECK(list_remove(&list, "a"));
+    CHECK(list.count == 1 && strcmp(list.items[0], "c") == 0);
+    CHECK(list_remove(&list, "c"));
+    CHECK(list.count == 0);
+    CHECK(!list_remove(&list, "c"));
+    list_free(&list);
+}
+
 int main(void)
 {
+    test_list();
     test_json();
     test_text();
     test_editor();

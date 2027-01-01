@@ -1204,6 +1204,180 @@ static void test_mode_switching_rules(void)
                NULL);
 }
 
+/* Tool status updates with changing targets, concurrent tools, cancellations, unknown statuses,
+   and refused permissions (including missing allow_once and Esc). */
+static void test_status_and_refusal_edge_cases(void)
+{
+    Acp acp;
+    Reply reply;
+
+    /* 1. tool_call title -> tool_call_update rawInput.command / locations does not stick. */
+    start_at_prompt(&acp, &reply, CAN_RUN, "/project");
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+         "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call\","
+         "\"toolCallId\":\"t1\",\"kind\":\"execute\",\"title\":\"Run tests\","
+         "\"status\":\"in_progress\"}}}");
+    CHECK_TEXT(buffer_string(&reply.status), "正在執行 Run tests");
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+         "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call_update\","
+         "\"toolCallId\":\"t1\",\"rawInput\":{\"command\":\"ctest\"},"
+         "\"status\":\"completed\"}}}");
+    CHECK_TEXT(buffer_string(&reply.status), "");
+    CHECK(reply.doing.count == 0 && reply.ran.count == 1
+          && strcmp(reply.ran.items[0], "ctest") == 0);
+
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+         "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call\","
+         "\"toolCallId\":\"t2\",\"kind\":\"edit\",\"title\":\"Edit file\","
+         "\"status\":\"pending\"}}}");
+    CHECK_TEXT(buffer_string(&reply.status), "正在修改 Edit file");
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+         "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call_update\","
+         "\"toolCallId\":\"t2\",\"locations\":[{\"path\":\"/project/a.c\"}],"
+         "\"status\":\"in_progress\"}}}");
+    CHECK_TEXT(buffer_string(&reply.status), "正在修改 a.c");
+    CHECK(reply.doing.count == 1);
+    tool_ends(&acp, &reply, "t2", "completed");
+    CHECK_TEXT(buffer_string(&reply.status), "");
+    CHECK(reply.doing.count == 0 && list_has(&reply.changed, "a.c"));
+
+    /* 2. Concurrent ACP tools: newer finishing first falls back to older; identical pair stays. */
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+         "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call\","
+         "\"toolCallId\":\"c1\",\"kind\":\"read\",\"locations\":[{\"path\":\"/project/r.c\"}],"
+         "\"status\":\"in_progress\"}}}");
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+         "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call\","
+         "\"toolCallId\":\"c2\",\"kind\":\"execute\",\"rawInput\":{\"command\":\"make\"},"
+         "\"status\":\"in_progress\"}}}");
+    CHECK_TEXT(buffer_string(&reply.status), "正在執行 make");
+    tool_ends(&acp, &reply, "c2", "completed");
+    CHECK_TEXT(buffer_string(&reply.status), "正在讀取 r.c");
+    CHECK(reply.doing.count == 1);
+    tool_ends(&acp, &reply, "c1", "completed");
+    CHECK_TEXT(buffer_string(&reply.status), "");
+    CHECK(reply.doing.count == 0);
+
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+         "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call\","
+         "\"toolCallId\":\"d1\",\"kind\":\"execute\",\"rawInput\":{\"command\":\"make\"},"
+         "\"status\":\"in_progress\"}}}");
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+         "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call\","
+         "\"toolCallId\":\"d2\",\"kind\":\"execute\",\"rawInput\":{\"command\":\"make\"},"
+         "\"status\":\"in_progress\"}}}");
+    tool_ends(&acp, &reply, "d1", "completed");
+    CHECK_TEXT(buffer_string(&reply.status), "正在執行 make");
+    CHECK(reply.doing.count == 1);
+    tool_ends(&acp, &reply, "d2", "completed");
+    CHECK_TEXT(buffer_string(&reply.status), "");
+    CHECK(reply.doing.count == 0);
+
+    /* 3. Non-refused cancelled / canceled are treated as failed; unknown status is ignored. */
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+         "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call\","
+         "\"toolCallId\":\"u1\",\"kind\":\"execute\",\"rawInput\":{\"command\":\"sleep 60\"},"
+         "\"status\":\"in_progress\"}}}");
+    tool_ends(&acp, &reply, "u1", "queued");
+    CHECK_TEXT(buffer_string(&reply.status), "正在執行 sleep 60");
+    CHECK(reply.doing.count == 1);
+    tool_ends(&acp, &reply, "u1", "cancelled");
+    CHECK_TEXT(buffer_string(&reply.status), "");
+    CHECK(list_has(&reply.ran, "sleep 60（沒有成功）"));
+
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+         "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call\","
+         "\"toolCallId\":\"u2\",\"kind\":\"execute\",\"rawInput\":{\"command\":\"sleep 30\"},"
+         "\"status\":\"in_progress\"}}}");
+    tool_ends(&acp, &reply, "u2", "canceled");
+    CHECK_TEXT(buffer_string(&reply.status), "");
+    CHECK(list_has(&reply.ran, "sleep 30（沒有成功）"));
+
+    /* 4. Missing allow_once under CAN_RUN refuses, clears status, and marks tool refused. */
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+         "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call\","
+         "\"toolCallId\":\"na1\",\"kind\":\"execute\",\"rawInput\":{\"command\":\"only-always\"},"
+         "\"status\":\"pending\"}}}");
+    CHECK_TEXT(buffer_string(&reply.status), "正在執行 only-always");
+    char *ans = ask_perm(&acp, &reply,
+        "{\"jsonrpc\":\"2.0\",\"id\":80,\"method\":\"session/request_permission\",\"params\":{"
+        "\"sessionId\":\"s1\",\"toolCall\":{\"toolCallId\":\"na1\"},\"options\":["
+        "{\"optionId\":\"all\",\"kind\":\"allow_always\"},"
+        "{\"optionId\":\"no\",\"kind\":\"reject_once\"}]}}");
+    Json out = json_member(json_member(json_parse(ans), "result"), "outcome");
+    CHECK(json_is(json_member(out, "optionId"), "no"));
+    free(ans);
+    CHECK_TEXT(buffer_string(&reply.status), "");
+    tool_ends(&acp, &reply, "na1", "failed");
+    CHECK(!list_has(&reply.ran, "only-always（沒有成功）"));
+
+    /* 5. Refused after acp_cancel (Esc) clears status and marks tool refused. */
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+         "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call\","
+         "\"toolCallId\":\"es1\",\"kind\":\"execute\",\"rawInput\":{\"command\":\"after-esc\"},"
+         "\"status\":\"pending\"}}}");
+    CHECK_TEXT(buffer_string(&reply.status), "正在執行 after-esc");
+    acp_cancel(&acp);
+    free(take_line(&acp));
+    ans = ask_perm(&acp, &reply,
+        "{\"jsonrpc\":\"2.0\",\"id\":81,\"method\":\"session/request_permission\",\"params\":{"
+        "\"sessionId\":\"s1\",\"toolCall\":{\"toolCallId\":\"es1\"},\"options\":["
+        "{\"optionId\":\"yes\",\"kind\":\"allow_once\"}]}}");
+    out = json_member(json_member(json_parse(ans), "result"), "outcome");
+    CHECK(json_is(json_member(out, "outcome"), "cancelled"));
+    free(ans);
+    CHECK_TEXT(buffer_string(&reply.status), "");
+    tool_ends(&acp, &reply, "es1", "cancelled");
+    CHECK(!list_has(&reply.ran, "after-esc（沒有成功）"));
+    acp_free(&acp);
+    reply_free(&reply);
+
+    /* 6. Refusing another tool keeps ongoing tool status; refused never resurrects on updates. */
+    start_at_prompt(&acp, &reply, CAN_READ, "/project");
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+         "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call\","
+         "\"toolCallId\":\"keep\",\"kind\":\"read\",\"locations\":[{\"path\":\"/project/k.c\"}],"
+         "\"status\":\"in_progress\"}}}");
+    CHECK_TEXT(buffer_string(&reply.status), "正在讀取 k.c");
+    /* Refused without a prior tool_call must not touch keep. */
+    CHECK(!allows(&acp, &reply, "\"toolCallId\":\"bad1\",\"kind\":\"execute\","
+                  "\"rawInput\":{\"command\":\"rm -rf /\"}"));
+    CHECK_TEXT(buffer_string(&reply.status), "正在讀取 k.c");
+    /* Refused with a prior tool_call removes only bad2 and restores keep. */
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+         "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call\","
+         "\"toolCallId\":\"bad2\",\"kind\":\"execute\",\"rawInput\":{\"command\":\"rm -rf /\"},"
+         "\"status\":\"pending\"}}}");
+    CHECK_TEXT(buffer_string(&reply.status), "正在執行 rm -rf /");
+    CHECK(!allows(&acp, &reply, "\"toolCallId\":\"bad2\",\"kind\":\"execute\","
+                  "\"rawInput\":{\"command\":\"rm -rf /\"}"));
+    CHECK_TEXT(buffer_string(&reply.status), "正在讀取 k.c");
+    tool_ends(&acp, &reply, "bad2", "in_progress");
+    CHECK_TEXT(buffer_string(&reply.status), "正在讀取 k.c");
+    tool_ends(&acp, &reply, "bad2", "cancelled");
+    CHECK_TEXT(buffer_string(&reply.status), "正在讀取 k.c");
+    CHECK(reply.ran.count == 0);
+    /* Finished prompt clears leftover doing. */
+    feed(&acp, &reply,
+         "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"stopReason\":\"end_turn\"}}");
+    CHECK(reply.doing.count == 0 && reply.status.size == 0);
+    acp_free(&acp);
+    reply_free(&reply);
+
+    /* 7. RPC error clears leftover doing too. */
+    start_at_prompt(&acp, &reply, CAN_RUN, "/project");
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+         "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call\","
+         "\"toolCallId\":\"e1\",\"kind\":\"execute\",\"rawInput\":{\"command\":\"make\"},"
+         "\"status\":\"in_progress\"}}}");
+    CHECK(reply.doing.count == 1);
+    feed(&acp, &reply,
+         "{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32603,\"message\":\"boom\"}}");
+    CHECK(reply.doing.count == 0 && reply.status.size == 0);
+    acp_free(&acp);
+    reply_free(&reply);
+}
+
 int main(void)
 {
     lang_english = false;
@@ -1219,6 +1393,7 @@ int main(void)
     test_multi_file_and_many_tools();
     test_unclear_requests();
     test_refused_tools();
+    test_status_and_refusal_edge_cases();
     test_mode_switching_rules();
     return check_failures != 0;
 }

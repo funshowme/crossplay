@@ -49,6 +49,7 @@ typedef struct {
     char *session;
     Buffer text;            /* stays empty when the AI only worked and said nothing */
     Buffer status;          /* one line about what the AI is doing now */
+    List doing;             /* ongoing actions; the newest one is shown as status */
     List read;              /* files it looked at while working (not saved) */
     List changed;           /* files it wrote */
     List ran;               /* commands it ran */

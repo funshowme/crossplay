@@ -110,6 +110,22 @@ bool list_has(const List *list, const char *text)
     return false;
 }
 
+bool list_remove(List *list, const char *text)
+{
+    for (size_t i = list->count; i-- > 0;) {
+        if (strcmp(list->items[i], text) == 0) {
+            free(list->items[i]);
+            list->count--;
+            if (i < list->count) {
+                memmove(list->items + i, list->items + i + 1,
+                        (list->count - i) * sizeof(*list->items));
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
 void list_free(List *list)
 {
     for (size_t i = 0; i < list->count; i++) {
