@@ -197,10 +197,7 @@ Type `/add`, or click on "+ New character", to open a table. Name, job and perso
 crossplay check
 ```
 
-`crossplay check` asks each AI for a short reply, including the backups.
-If a check fails, it tells you why. You might need to sign in, or your account might be
-out of quota or lack access to the model. A blank reply also fails the check.
-Crossplay tells you it connected but received no answer.
+`crossplay check` asks each AI for a short reply, including the backups. If a check fails, it tells you why. You might need to sign in, or your account might be out of quota or lack access to the model. A blank reply also fails the check. Crossplay tells you it connected but received no answer.
 
 ## 4. How to chat
 
@@ -317,15 +314,9 @@ One AI can play several characters, and each of them has its own memory.
 
 ### Backups
 
-When you create a character, Crossplay picks a backup if another AI from section 1 is installed.
-For "other AI" or "other", choose a backup yourself if you want one.
-You also need to choose manually if you want a backup from section 11.
-Use `/edit` to change or remove the backup.
+When you create a character, Crossplay picks a backup if another AI from section 1 is installed. For "other AI" or "other", choose a backup yourself if you want one. You also need to choose manually if you want a backup from section 11. Use `/edit` to change or remove the backup.
 
-The backup answers as the same character if the first AI is missing, needs you to sign in,
-runs out of quota or cannot use the model. The chat tells you why.
-If the AI crashes after it starts changing files or running commands, Crossplay asks you to
-check what it did. It won't retry automatically or call in a backup.
+The backup answers as the same character if the first AI is missing, needs you to sign in, runs out of quota or cannot use the model. The chat tells you why. If something goes wrong after the AI has started to change files or run commands, Crossplay does not try again by itself and calls no backup. It asks you to check what was done.
 
 ### Other programs
 
@@ -341,11 +332,7 @@ role = Engineer
 can = edit
 ```
 
-**"other"** is for programs that read the conversation from standard input and print a reply.
-Crossplay sends only the text of the conversation. The program runs in your project folder.
-It can still read and write files or run commands with your account's permissions.
-Only use programs you trust. This example runs a model on your computer with
-[Ollama](https://ollama.com/).
+**"other"** is for programs that read the conversation from standard input and print a reply. Crossplay sends only the text of the conversation. The program runs in your project folder. It can still read and write files or run commands with your account's permissions. Only use programs you trust. This example runs a model on your computer with [Ollama](https://ollama.com/).
 
 ```ini
 [Olly]
@@ -364,12 +351,7 @@ role = Comedian
 | `edit`: change files | Also has tools to change files | A sandbox that can only write to the project and temporary folders. **It can run commands in there too** | Running commands is blocked | Running commands is blocked | Has no tool to run commands |
 | `run`: change files and run commands | Claude checks commands first | The same as `edit` | Commands run in a sandbox and are checked before they may leave it | **Runs them directly, without a sandbox or checks** | Grok checks commands first |
 
-The AIs in section 11 and "other AI" use ACP. **Crossplay can't guarantee they follow these
-limits.** You'll see a reminder when you pick one. Each AI decides whether to ask before
-changing files or running commands. If it asks, Crossplay answers according to `can`.
-It only approves requests for files outside the project folder with `run`.
-When you change an ACP character's permissions, Crossplay starts a new conversation on its
-next turn and sends it the recent chat history.
+The AIs in section 11 and "other AI" use ACP. **Crossplay can't guarantee they follow these limits.** You'll see a reminder when you pick one. Each AI decides whether to ask before changing files or running commands. If it asks, Crossplay answers according to `can`. For files outside the project folder it only agrees with `run`. After you change what such a character may do, Crossplay starts a new conversation for its next answer and sends it the recent chat.
 
 Please know before you start:
 
@@ -379,10 +361,7 @@ Please know before you start:
 - `run` with OpenCode has no checks at all, so be careful. You see a reminder when you make such a character.
 - Commands in the sandbox of Codex have no network, so work such as downloading packages fails.
 - Ubuntu 24.04 and later do not let Antigravity make a sandbox by default. Then it can only change files and not run commands, and the chat room says so. To allow it, follow the [official steps](https://antigravity.google/docs/sandbox/#ubuntu-apparmor-user-namespace-restriction), which add an AppArmor profile for `agy` only.
-- MCP lets an AI use services such as email or GitHub. The limits above don't cover these services,
-  so Crossplay blocks MCP tools for the five AIs in the table. With ACP, Crossplay may
-  not recognize an MCP tool even if the AI asks first. In the AI's settings, turn off any
-  MCP servers you don't want it to use.
+- MCP lets an AI use services such as email or GitHub. The limits above don't cover these services, so Crossplay blocks MCP tools for the five AIs in the table. With ACP, Crossplay may not recognize an MCP tool even if the AI asks first. In the AI's settings, turn off any MCP servers you don't want it to use.
 - You do not need to confirm characters that you made or changed in the chat room. If the AIs, rights or programs in `team.ini` change, `crossplay` lists what every character may do and asks you to agree once. So neither somebody else's project nor an AI can secretly give a character more rights.
 - The tools still read your personal settings, such as `CLAUDE.md` and `AGENTS.md`.
 
@@ -445,15 +424,9 @@ Apart from the tools of the companies, `crossplay` does not send anything anywhe
 
 **Nothing can be pasted after `/copy`.** Some terminals do not let programs use the clipboard, and some need a setting for it. Hold Shift, select the text with the mouse, and copy it the way your terminal does.
 
-**A tool is missing from PATH.** Set its path with the environment variable `CROSSPLAY_CLAUDE`,
-`CROSSPLAY_CODEX`, `CROSSPLAY_AGY`, `CROSSPLAY_OPENCODE` or `CROSSPLAY_GROK`.
-For other tools, choose "other AI" and enter the full path followed by the required arguments.
+**A tool is missing from PATH.** Set its path with the environment variable `CROSSPLAY_CLAUDE`, `CROSSPLAY_CODEX`, `CROSSPLAY_AGY`, `CROSSPLAY_OPENCODE` or `CROSSPLAY_GROK`. For other tools, choose "other AI" and enter the full path followed by the required arguments.
 
-**Crossplay can't find or start an installed tool on Windows.** Crossplay supports `.exe` files
-and programs installed with npm. It reads npm's `.cmd` launcher to find the program to run.
-It skips `.cmd` files it can't interpret and doesn't run `.bat` or `.ps1` files.
-If you choose "other AI" and the path contains spaces, put double quotes around just the path.
-Then add the arguments the tool needs, as in `"C:\Program Files\MyBot\bot.exe" --acp`.
+**Crossplay can't find or start an installed tool on Windows.** Crossplay supports `.exe` files and programs installed with npm. It reads npm's `.cmd` launcher to find the program to run. It skips `.cmd` files it can't interpret and doesn't run `.bat` or `.ps1` files. If you choose "other AI" and the path contains spaces, put double quotes around just the path. Then add the arguments the tool needs, as in `"C:\Program Files\MyBot\bot.exe" --acp`.
 
 ## 10. For people who want to change the program
 
@@ -506,12 +479,8 @@ The output of these tools may change later. If something does not work, please r
 
 Many AI tools speak [ACP](https://agentclientprotocol.com/) (Agent Client Protocol), a common standard between editors and AIs. Crossplay uses it to talk to the programs below.
 
-- When you open "New character", Crossplay looks for these programs in PATH.
-  It doesn't run or download them. Crossplay can't use Cursor's current Windows launcher,
-  so it doesn't list Cursor on Windows.
-- If Crossplay detects that you need to sign in, the chat tells you how.
-  Where the table says "See its documentation", click the AI's name for instructions.
-  Crossplay never asks for your password or key.
+- When you open "New character", Crossplay looks for these programs in PATH. It doesn't run or download them. Crossplay can't use Cursor's current Windows launcher, so it doesn't list Cursor on Windows.
+- If Crossplay detects that you need to sign in, the chat tells you how. Where the table says "See its documentation", click the AI's name for instructions. Crossplay never asks for your password or key.
 - What they may do cannot be guaranteed. Section 6 explains why.
 - For a program that is not in the table, choose "other AI" and write the command yourself, as in "Other programs" in section 5.
 - Some of these programs have a name that other tools also use, for example `goose` and `duo`. They never join a team by themselves, so you have to choose them.
