@@ -806,7 +806,7 @@ static void add_failure(Room *room)
         room_explain(&text, room->turn.ai, member, reply->failure);
         buffer_text(&text, T("。", "."));
         if (reply->acted && !room->silent && (can_start_over(room) || has_backup(room))) {
-            buffer_text(&text, T("它已經開始改檔案或執行指令，所以沒有換人重做。請先看看做到哪裡。",
+            buffer_text(&text, T("它已經開始改檔案或執行指令，所以沒有自動重做。請先看看做到哪裡。",
                                  " It had already started to change files or run commands, so "
                                  "nobody did it again. Please look first how far it got."));
         }

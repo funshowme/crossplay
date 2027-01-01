@@ -1118,7 +1118,7 @@ static void test_problems(void)
     say("改 b.c");
     const Message *last = &room.chat.messages[room.chat.count - 1];
     CHECK_TEXT(last->text, "阿德沒辦法回答：Codex 發生問題。它已經開始改檔案或執行指令，"
-               "所以沒有換人重做。請先看看做到哪裡。\n原始訊息：something broke");
+               "所以沒有自動重做。請先看看做到哪裡。\n原始訊息：something broke");
     CHECK(last->changed.count == 1 && last->name == NULL);
 
     /* A crash, where the program only complains on stderr. */
@@ -1328,7 +1328,7 @@ static void test_begun(const char *mock)
     say("裝起來");
     CHECK(!exists("mock/claude-2.args") && !exists("mock/agy-1.args"));
     CHECK_TEXT(room.chat.messages[1].text, "小克沒辦法回答：Claude 發生問題。它已經開始改檔案或執行指令，"
-               "所以沒有換人重做。請先看看做到哪裡。\n原始訊息：out of memory");
+               "所以沒有自動重做。請先看看做到哪裡。\n原始訊息：out of memory");
     end();
 
     /* What an ACP program only wants to do has not begun, until Crossplay allows it. */
