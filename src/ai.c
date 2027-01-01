@@ -146,15 +146,42 @@ void launch_add(Launch *launch, const char *argument)
     }
 }
 
+/* Splits a command string at spaces. Quotes keep a part with spaces together. */
+static void split_command(Launch *launch, const char *command)
+{
+    const char *p = command == NULL ? "" : command;
+    while (*(p += strspn(p, " \t")) != '\0') {
+        const char *end = *p == '"' ? strchr(p + 1, '"') : NULL;
+        size_t length = end != NULL ? (size_t)(end - p - 1) : strcspn(p, " \t");
+        const char *start = end != NULL ? p + 1 : p;
+        char *part = copy_bytes(start, length);
+        launch_add(launch, part);
+        free(part);
+        p = end != NULL ? end + 1 : p + length;
+    }
+}
+
 void launch_ask(Launch *launch, const Ai *ai, const Ask *ask)
 {
     *launch = (Launch){0};
     if (ai->program != NULL) {
-        char *program = program_of(ai);
+        char *program = ai->variable == NULL ? copy_text(ai->program) : program_of(ai);
         launch_add(launch, program);
         free(program);
     }
-    ai->prepare(launch, ask);
+    if (ai->acp != NULL) {
+        if (ai->program == NULL) {
+            split_command(launch, ask->command);
+            if (launch->count == 0) {
+                return;
+            }
+        }
+        split_command(launch, ai->acp);
+        return;
+    }
+    if (ai->prepare != NULL) {
+        ai->prepare(launch, ask);
+    }
 }
 
 void launch_free(Launch *launch)
@@ -166,19 +193,9 @@ void launch_free(Launch *launch)
     *launch = (Launch){0};
 }
 
-/* Splits the command at spaces. Quotes keep a part with spaces together. */
 static void custom_prepare(Launch *launch, const Ask *ask)
 {
-    const char *p = ask->command == NULL ? "" : ask->command;
-    while (*(p += strspn(p, " \t")) != '\0') {
-        const char *end = *p == '"' ? strchr(p + 1, '"') : NULL;
-        size_t length = end != NULL ? (size_t)(end - p - 1) : strcspn(p, " \t");
-        const char *start = end != NULL ? p + 1 : p;
-        char *part = copy_bytes(start, length);
-        launch_add(launch, part);
-        free(part);
-        p = end != NULL ? end + 1 : p + length;
-    }
+    split_command(launch, ask->command);
     buffer_text(&launch->input, ask->prompt);
 }
 

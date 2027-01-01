@@ -10,8 +10,20 @@ enum {
     MAX_LINE = 32 * 1024 * 1024,
     MAX_PROBLEMS = 4096,
     QUIET_MS = 500,         /* wait for late output after the program exited */
-    FINISH_MS = 10000       /* the longest wait for the exit or for the end of the output */
+    FINISH_MS = 10000,      /* the longest wait for the exit or for the end of the output */
+    ACP_EXIT_MS = 1000,     /* stop an ACP program if it stays alive after finishing */
+    ACP_CANCEL_MS = 2000    /* wait for graceful session/cancel before killing */
 };
+
+static bool is_acp(const Turn *turn)
+{
+    return turn->ai->acp != NULL;
+}
+
+static bool is_plain(const Turn *turn)
+{
+    return turn->ai->acp == NULL && turn->ai->event == NULL;
+}
 
 static bool write_input_file(Turn *turn, Launch *launch, const char *folder)
 {
@@ -61,6 +73,33 @@ static void find_in_project(Launch *launch, const char *folder)
     }
 }
 
+/* Sends as many queued ACP bytes as the pipe accepts right now, without waiting. */
+static void flush_acp(Turn *turn)
+{
+    while (turn->acp.out.size != 0 && !turn->input_closed) {
+        int count = process_write(&turn->process, turn->acp.out.data, turn->acp.out.size);
+        if (count == 0) {
+            break;
+        }
+        if (count < 0) {
+            process_end_input(&turn->process);
+            turn->input_closed = true;
+            break;
+        }
+        size_t n = (size_t)count;
+        memmove(turn->acp.out.data, turn->acp.out.data + n, turn->acp.out.size - n + 1);
+        turn->acp.out.size -= n;
+    }
+}
+
+static void close_acp_input(Turn *turn)
+{
+    if (!turn->input_closed) {
+        process_end_input(&turn->process);
+        turn->input_closed = true;
+    }
+}
+
 void turn_start(Turn *turn, const Ai *ai, const Ask *ask, const char *folder, uint64_t limit_ms)
 {
     *turn = (Turn){.ai = ai, .limit = limit_ms, .started = process_now_ms()};
@@ -77,6 +116,19 @@ void turn_start(Turn *turn, const Ai *ai, const Ask *ask, const char *folder, ui
         return;
     }
     free(path);
+    if (ai->acp != NULL) {
+        turn->working = process_talk(&turn->process, folder, launch.args);
+        launch_free(&launch);
+        if (!turn->working) {
+            turn->reply.failure = FAIL_OTHER;
+            buffer_text(&turn->reply.error,
+                        T("程式無法啟動", "The program could not be started"));
+            return;
+        }
+        acp_start(&turn->acp, ask, folder);
+        flush_acp(turn);
+        return;
+    }
     if (launch.input_file && !write_input_file(turn, &launch, folder)) {
         turn->input_failed = true;
         turn->reply.failure = FAIL_OTHER;
@@ -105,10 +157,28 @@ void turn_start(Turn *turn, const Ai *ai, const Ask *ask, const char *folder, ui
 
 static void handle_line(Turn *turn)
 {
-    if (turn->line.size != 0 && !turn->too_long) {
-        Json event = json_parse(turn->line.data);
-        if (event.begin != NULL && *event.begin == '{') {
-            turn->ai->event(&turn->reply, event);
+    if (turn->too_long) {
+        if (is_acp(turn)) {
+            turn->had_garbage = true;
+        }
+    } else if (turn->line.size != 0) {
+        size_t len = turn->line.size;
+        (void)text_trim(turn->line.data, &len);
+        if (len != 0) {
+            Json event = json_parse(turn->line.data);
+            if (event.begin != NULL && *event.begin == '{') {
+                if (is_acp(turn)) {
+                    turn->had_json = true;
+                    acp_event(&turn->acp, &turn->reply, event);
+                    if (turn->working) {
+                        flush_acp(turn);
+                    }
+                } else {
+                    turn->ai->event(&turn->reply, event);
+                }
+            } else if (is_acp(turn)) {
+                turn->had_garbage = true;
+            }
         }
     }
     turn->too_long = false;
@@ -117,7 +187,7 @@ static void handle_line(Turn *turn)
 
 static void handle_output(Turn *turn, const char *bytes, size_t length)
 {
-    if (turn->ai->event == NULL) {
+    if (is_plain(turn)) {
         if (turn->line.size < MAX_LINE) {
             buffer_add(&turn->line, bytes, length);
         }
@@ -189,6 +259,31 @@ static void explain(Turn *turn)
     buffer_free(&clean);
 }
 
+static void explain_acp(Turn *turn)
+{
+    Reply *reply = &turn->reply;
+    if (reply->error.size != 0) {
+        return;
+    }
+    if (turn->had_garbage && !turn->had_json) {
+        reply_error(reply, T("程式只回傳無法解析的輸出，不是有效的 ACP 訊息",
+                             "The program only printed invalid JSON instead of ACP messages"));
+    } else if (turn->stopped == FAIL_TIMEOUT && turn->acp.phase == ACP_INIT) {
+        reply_error(reply,
+                    T("程式啟動了，但一直沒有回應 ACP 初始化（initialize）",
+                      "The program started, but never answered ACP initialize"));
+    } else if (turn->acp.phase == ACP_INIT) {
+        reply_error(reply, T("程式在回應 ACP 初始化前就結束了",
+                             "The program exited before answering ACP initialize"));
+    } else if (turn->acp.phase == ACP_PROMPT) {
+        reply_error(reply, T("程式在回答到一半時就結束了",
+                             "The program exited in the middle of the answer"));
+    } else {
+        reply_error(reply, T("程式在建立 ACP 對話時就結束了",
+                             "The program exited while setting up the ACP session"));
+    }
+}
+
 /* Decides between an answer and a failure once the program is gone. */
 static void finish(Turn *turn, int exit_code)
 {
@@ -196,7 +291,7 @@ static void finish(Turn *turn, int exit_code)
     process_close(&turn->process);
     remove_input_file(turn);
     turn->working = false;
-    if (turn->ai->event == NULL) {
+    if (is_plain(turn)) {
         Buffer clean = {0};
         text_clean(&clean, buffer_string(&turn->line), turn->line.size);
         size_t length = clean.size;
@@ -212,15 +307,40 @@ static void finish(Turn *turn, int exit_code)
         }
     }
     if (turn->stopped != FAIL_NONE) {
+        if (is_acp(turn) && turn->stopped == FAIL_TIMEOUT) {
+            explain(turn);
+            explain_acp(turn);
+        }
         reply->failure = turn->stopped;
-    } else if (reply->finished || (exit_code == 0 && reply->text.size != 0)) {
+    } else if (reply->finished || (!is_acp(turn) && exit_code == 0 && reply->text.size != 0)) {
         /* Problems on the way do not matter when there is an answer in the end. */
         reply->failure = FAIL_NONE;
     } else {
         explain(turn);
+        if (is_acp(turn)) {
+            explain_acp(turn);
+        }
         if (reply->failure == FAIL_NONE) {
             reply->failure = FAIL_OTHER;
         }
+    }
+}
+
+static void begin_stop(Turn *turn, Failure reason, uint64_t now)
+{
+    turn->stopped = reason;
+    if (!is_acp(turn)) {
+        process_cancel(&turn->process);
+        return;
+    }
+    acp_cancel(&turn->acp);
+    flush_acp(turn);
+    if (turn->acp.cancel_sent && !turn->input_closed) {
+        turn->cancel_sent = true;
+        turn->cancel_at = now;
+    } else {
+        close_acp_input(turn);
+        process_cancel(&turn->process);
     }
 }
 
@@ -231,6 +351,9 @@ bool turn_poll(Turn *turn)
     }
     uint64_t now = process_now_ms();
     bool received = false;
+    if (is_acp(turn)) {
+        flush_acp(turn);
+    }
     char bytes[16384];
     for (int stream = 0; stream < 2; stream++) {
         /* A limit per call keeps the screen alive when an AI prints very much. */
@@ -252,6 +375,17 @@ bool turn_poll(Turn *turn)
     if (received || turn->quiet_since == 0) {
         turn->quiet_since = now;
     }
+    if (is_acp(turn)) {
+        flush_acp(turn);
+        if (turn->acp.phase == ACP_DONE) {
+            if (turn->acp.out.size == 0) {
+                close_acp_input(turn);
+            }
+            if (turn->done_at == 0) {
+                turn->done_at = now;
+            }
+        }
+    }
     int exit_code = 0;
     int status = process_status(&turn->process, &exit_code);
     if (status != 0 && turn->exited == 0) {
@@ -265,13 +399,22 @@ bool turn_poll(Turn *turn)
         finish(turn, exit_code);
         return true;
     }
-    if (turn->reply.finished && now - turn->quiet_since >= FINISH_MS) {
+    if (is_acp(turn)) {
+        if (turn->done_at != 0 && now - turn->done_at >= ACP_EXIT_MS) {
+            finish(turn, 0);
+            return true;
+        }
+        if (turn->cancel_sent && now - turn->cancel_at >= ACP_CANCEL_MS) {
+            finish(turn, 130);
+            return true;
+        }
+    } else if (turn->reply.finished && now - turn->quiet_since >= FINISH_MS) {
         finish(turn, 0);
         return true;
     }
-    if (turn->stopped == FAIL_NONE && now - turn->started >= turn->limit) {
-        turn->stopped = FAIL_TIMEOUT;
-        process_cancel(&turn->process);
+    if (turn->stopped == FAIL_NONE && turn->done_at == 0 && !turn->reply.finished
+        && now - turn->started >= turn->limit) {
+        begin_stop(turn, FAIL_TIMEOUT, now);
     }
     return received;
 }
@@ -279,8 +422,7 @@ bool turn_poll(Turn *turn)
 void turn_stop(Turn *turn)
 {
     if (turn->working && turn->stopped == FAIL_NONE) {
-        turn->stopped = FAIL_STOPPED;
-        process_cancel(&turn->process);
+        begin_stop(turn, FAIL_STOPPED, process_now_ms());
     }
 }
 
@@ -289,6 +431,7 @@ void turn_free(Turn *turn)
     if (turn->working) {
         process_close(&turn->process);
     }
+    acp_free(&turn->acp);
     remove_input_file(turn);
     reply_free(&turn->reply);
     buffer_free(&turn->line);
