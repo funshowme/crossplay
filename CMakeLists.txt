@@ -76,6 +76,9 @@ if(BUILD_TESTING)
     # This one starts the whole program, which would use the language of the computer.
     set_tests_properties(tui PROPERTIES ENVIRONMENT "CROSSPLAY_LANG=zh")
 
+    add_test(NAME readme COMMAND "${CMAKE_COMMAND}" "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/readme.cmake")
+
     set(cases usage language talk untrusted exit_codes check home)
     if(NOT WIN32)
         list(APPEND cases interrupt)
