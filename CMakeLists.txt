@@ -21,7 +21,7 @@ add_library(crossplay_core STATIC
     # Helpers
     src/buffer.c src/text.c src/json.c src/lang.c
     # The AIs
-    src/ai.c src/ai_claude.c src/ai_codex.c src/ai_agy.c src/ai_opencode.c src/turn.c
+    src/ai.c src/ai_claude.c src/ai_codex.c src/ai_agy.c src/ai_opencode.c src/acp.c src/turn.c
     # The chat room
     src/team.c src/chat.c src/prompt.c src/room.c src/home.c src/lineup.c
     # The terminal
@@ -55,7 +55,7 @@ if(BUILD_TESTING)
     set_tests_properties(clean PROPERTIES FIXTURES_SETUP empty)
     set_tests_properties(create PROPERTIES FIXTURES_REQUIRED empty FIXTURES_SETUP files)
 
-    foreach(name text keys terminal screen draw start form allow files lang team lineup ai
+    foreach(name text keys terminal screen draw start form allow files lang team lineup ai acp
             process room tui)
         add_executable(test_${name} tests/test_${name}.c)
         target_link_libraries(test_${name} PRIVATE crossplay_core)
@@ -83,6 +83,7 @@ if(BUILD_TESTING)
     add_test(NAME team COMMAND test_team)
     add_test(NAME lineup COMMAND test_lineup "$<TARGET_FILE:mock_ai>" "${work}/lineup")
     add_test(NAME ai COMMAND test_ai "${CMAKE_CURRENT_SOURCE_DIR}/tests/events")
+    add_test(NAME acp COMMAND test_acp)
     add_test(NAME process COMMAND test_process "$<TARGET_FILE:test_process>" "${work}/process")
     add_test(NAME room COMMAND test_room "$<TARGET_FILE:mock_ai>" "${work}/room")
     add_test(NAME tui COMMAND test_tui "$<TARGET_FILE:mock_ai>" "${work}/tui")
