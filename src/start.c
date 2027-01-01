@@ -2,6 +2,7 @@
 #include "draw.h"
 #include "lang.h"
 #include "lineup.h"
+#include "process.h"
 #include "text.h"
 
 #include <stdlib.h>
@@ -323,8 +324,29 @@ static int draw_narrow_member(Screen *screen, int x, int y, int width, const Mem
     return rows;
 }
 
-static int draw_start_body(Start *start, Screen *screen, int x0, int y0, int block_w,
-                           const Team *team, const char *folder, bool wide, bool compact)
+static void add_main_ais(Buffer *out)
+{
+    size_t count = 0;
+    for (size_t i = 0; i < AI_COUNT; i++) {
+        if (ais[i].acp == NULL && ais[i].program != NULL) {
+            count++;
+        }
+    }
+    size_t seen = 0;
+    for (size_t i = 0; i < AI_COUNT; i++) {
+        if (ais[i].acp != NULL || ais[i].program == NULL) {
+            continue;
+        }
+        if (seen != 0) {
+            buffer_text(out, seen + 1 == count ? T(" 或 ", " or ") : T("、", ", "));
+        }
+        buffer_text(out, ai_name(&ais[i]));
+        seen++;
+    }
+}
+
+static int draw_start_header(Screen *screen, int x0, int y0, int block_w, const char *title,
+                             bool compact)
 {
     int y = y0;
     if (screen != NULL) {
@@ -332,22 +354,85 @@ static int draw_start_body(Start *start, Screen *screen, int x0, int y0, int blo
     }
     if (compact) {
         int after = x0 + width_of("Crossplay") + 3;
-        const char *title = T("先用這一隊，馬上開始聊？", "Start with this team?");
         if (after + width_of(title) <= x0 + block_w) {
             if (screen != NULL) {
                 screen_text(screen, after, y, title, COLOR_TEXT | LOOK_BOLD);
             }
-            y++;
-        } else {
-            y++;
-            y += draw_wrapped(screen, x0, y, block_w, title, COLOR_TEXT | LOOK_BOLD, false);
+            return 1;
         }
-    } else {
-        y += 2;
-        y += draw_wrapped(screen, x0, y, block_w,
-                          T("先用這一隊，馬上開始聊？", "Start with this team?"),
-                          COLOR_TEXT | LOOK_BOLD, false);
+        y++;
+        y += draw_wrapped(screen, x0, y, block_w, title, COLOR_TEXT | LOOK_BOLD, false);
+        return y - y0;
     }
+    y += 2;
+    y += draw_wrapped(screen, x0, y, block_w, title, COLOR_TEXT | LOOK_BOLD, false);
+    return y - y0;
+}
+
+static int draw_me_hint(Screen *screen, int x0, int y, int block_w, const Team *team)
+{
+    const char *me = team->me != NULL && *team->me != '\0' ? team->me : T("使用者", "User");
+    Buffer call = {0};
+    buffer_format(&call, block_w >= 86
+                  ? T("大家會叫你 %s，進去之後點左下角就能改。",
+                      "Everybody will call you %s. Click on the name at the bottom left to "
+                      "change it later.")
+                  : T("大家會叫你 %s，進去之後打 /name 就能改。",
+                      "Everybody will call you %s. Type /name later to change it."), me);
+    int rows = draw_wrapped(screen, x0, y, block_w, call.data, COLOR_DIM, false);
+    buffer_free(&call);
+    return rows;
+}
+
+static int draw_empty_body(Screen *screen, int x0, int y0, int block_w, const Team *team,
+                           const char *folder, bool compact)
+{
+    int y = y0;
+    y += draw_start_header(screen, x0, y, block_w,
+                           T("先創一個角色", "Make a character first"), compact);
+    y += compact ? 0 : 1;
+
+    Buffer names = {0};
+    add_main_ais(&names);
+    Buffer intro = {0};
+    buffer_format(&intro,
+                  T("這台電腦找不到 %s，所以沒有自動配一隊。",
+                    "Could not find %s on this computer, so no team was made for you."),
+                  buffer_string(&names));
+    y += draw_wrapped(screen, x0, y, block_w, intro.data, COLOR_TEXT, false);
+    y += draw_wrapped(screen, x0, y, block_w,
+                      T("想用它們的話，先安裝並登入其中一家，再重新打開；"
+                        "也可以直接創一個角色，用別的 AI 或自己的程式。",
+                        "To use one of them, install it, sign in and open Crossplay again. "
+                        "Or make a character now with another AI or your own program."),
+                      COLOR_SOFT, false);
+    y += compact ? 0 : 1;
+
+    Buffer path = {0};
+    int path_room = block_w > 26 ? block_w - 16 : block_w / 2;
+    draw_path(&path, folder != NULL ? folder : "", path_room < 8 ? 8 : path_room);
+    Buffer where = {0};
+    buffer_format(&where, T("專案資料夾：%s", "Project folder: %s"), buffer_string(&path));
+    y += draw_wrapped(screen, x0, y, block_w, where.data, COLOR_SOFT, false);
+    y += draw_me_hint(screen, x0, y, block_w, team);
+
+    buffer_free(&names);
+    buffer_free(&intro);
+    buffer_free(&path);
+    buffer_free(&where);
+    return y - y0;
+}
+
+static int draw_start_body(Start *start, Screen *screen, int x0, int y0, int block_w,
+                           const Team *team, const char *folder, bool wide, bool compact)
+{
+    if (team->count == 0) {
+        return draw_empty_body(screen, x0, y0, block_w, team, folder, compact);
+    }
+    int y = y0;
+    y += draw_start_header(screen, x0, y, block_w,
+                           T("先用這一隊，馬上開始聊？", "Start with this team?"),
+                           compact);
     Buffer summary = {0};
     add_ai_summary(&summary, team);
     y += draw_wrapped(screen, x0, y, block_w, buffer_string(&summary), COLOR_DIM, false);
@@ -434,19 +519,10 @@ static int draw_start_body(Start *start, Screen *screen, int x0, int y0, int blo
                             "If you do not want that, choose \"Change it\", or type /permission "
                             "later."), COLOR_DIM, false);
     }
-    const char *me = team->me != NULL && *team->me != '\0' ? team->me : T("使用者", "User");
-    Buffer call = {0};
-    buffer_format(&call, block_w >= 86
-                  ? T("大家會叫你 %s，進去之後點左下角就能改。",
-                      "Everybody will call you %s. Click on the name at the bottom left to "
-                      "change it later.")
-                  : T("大家會叫你 %s，進去之後打 /name 就能改。",
-                      "Everybody will call you %s. Type /name later to change it."), me);
-    y += draw_wrapped(screen, x0, y, block_w, call.data, COLOR_DIM, false);
+    y += draw_me_hint(screen, x0, y, block_w, team);
 
     buffer_free(&path);
     buffer_free(&note);
-    buffer_free(&call);
     return y - y0;
 }
 
@@ -476,6 +552,7 @@ void start_draw(Start *start, Screen *screen, const Team *team, const char *fold
     start->count = team->count;
     if (start->count == 0) {
         start->on_cards = false;
+        start->button = 0;
         start->member = 0;
     } else if (start->member >= start->count) {
         start->member = start->count - 1;
@@ -549,6 +626,18 @@ void start_draw(Start *start, Screen *screen, const Team *team, const char *fold
         y++;
     }
     bool roomy = block_w >= 50;
+    if (team->count == 0) {
+        draw_button(screen, x0, y, T("創一個角色", "Make a character"),
+                    COLOR_SOFT, true, DO_ITEM + 2);
+        y += 1 + hint_gap;
+        const KeyHint hints[] = {
+            {"Enter", T("選這個", "choose"), -1},
+            {"Esc", roomy ? T("離開，什麼都不會存", "leave without saving")
+                          : T("離開", "leave"), DO_ITEM + 3}
+        };
+        draw_keys(screen, x0, y, x0 + block_w, hints, sizeof(hints) / sizeof(*hints));
+        return;
+    }
     int bx = x0;
     bx = draw_button(screen, bx, y, roomy ? T("用這一隊開始", "Use this team") : T("開始", "Start"),
                      COLOR_SOFT, !start->on_cards && start->button == 0, DO_ITEM + 0);
@@ -604,6 +693,23 @@ StartChoice start_key(Start *start, const Key *key)
         return START_NOTHING;
     default:
         break;
+    }
+
+    if (start->count == 0) {
+        switch (key->kind) {
+        case KEY_UP:
+            start_scroll(start, -1);
+            return START_NOTHING;
+        case KEY_DOWN:
+            start_scroll(start, 1);
+            return START_NOTHING;
+        case KEY_ENTER:
+            return START_OWN;
+        case KEY_ESCAPE:
+            return START_LEAVE;
+        default:
+            return START_NOTHING;
+        }
     }
 
     if (!start->on_cards) {
@@ -685,6 +791,15 @@ StartChoice start_key(Start *start, const Key *key)
 
 StartChoice start_click(Start *start, int what)
 {
+    if (start->count == 0) {
+        if (what == DO_ITEM + 2) {
+            return START_OWN;
+        }
+        if (what == DO_ITEM + 3) {
+            return START_LEAVE;
+        }
+        return START_NOTHING;
+    }
     if (what == DO_ITEM + 0) {
         start->on_cards = false;
         start->button = 0;
@@ -723,6 +838,38 @@ StartChoice start_click(Start *start, int what)
    Consent screen for an unapproved team.ini (Agree)
    ------------------------------------------------------------------------- */
 
+/* One of the listed ACP AIs whose executable is looked up on PATH. */
+static bool is_listed_acp(const Ai *ai)
+{
+    return ai != NULL && ai->acp != NULL && !ai_own_command(ai);
+}
+
+static void format_acp_program(Buffer *out, const Ai *ai)
+{
+    char *path = process_find(ai->program);
+    buffer_text(out, path != NULL ? path : ai->program);
+    if (*ai->acp != '\0') {
+        buffer_format(out, " %s", ai->acp);
+    }
+    if (path == NULL) {
+        buffer_text(out, T("（這台電腦找不到）", " (not on this computer)"));
+    }
+    free(path);
+}
+
+static void add_common_ai(const Ai **list, size_t *count, const Ai *ai)
+{
+    if (!is_listed_acp(ai) || !ai->common) {
+        return;
+    }
+    for (size_t i = 0; i < *count; i++) {
+        if (list[i] == ai) {
+            return;
+        }
+    }
+    list[(*count)++] = ai;
+}
+
 static int draw_agree_body(Screen *screen, int x, int y0, int width, const Team *team)
 {
     int y = y0;
@@ -756,16 +903,38 @@ static int draw_agree_body(Screen *screen, int x, int y0, int width, const Team 
                               ai_text.data, COLOR_TEXT, false);
         buffer_free(&ai_text);
 
+        if (is_listed_acp(member->ai)) {
+            Buffer prog = {0};
+            format_acp_program(&prog, member->ai);
+            y += draw_agree_field(screen, x + 2, y, width - 2, T("程式", "Program"), COLOR_DIM,
+                                  prog.data, COLOR_CODE, true);
+            buffer_free(&prog);
+        }
+
         bool custom = ai_own_command(member->ai);
-        int can_look = custom ? COLOR_WARN | LOOK_BOLD
+        bool custom_acp = custom && member->ai->acp != NULL;
+        int can_look = custom_acp
+            ? (member->can == CAN_RUN ? COLOR_BAD | LOOK_BOLD : COLOR_WARN | LOOK_BOLD)
+            : custom ? COLOR_WARN | LOOK_BOLD
             : member->can == CAN_RUN ? COLOR_BAD | LOOK_BOLD
             : member->can == CAN_EDIT ? COLOR_WARN : COLOR_SOFT;
         /* Nobody checks what this program does, so do not make it sound harmless. */
-        const char *can = custom ? T("會直接執行下面的指令，Crossplay 管不到它做什麼",
-                                     "runs the command below, and Crossplay cannot limit what it "
-                                     "does") : team_can(member);
-        y += draw_agree_field(screen, x + 2, y, width - 2, T("權限", "Rights"), COLOR_DIM, can,
-                              can_look, false);
+        Buffer can_text = {0};
+        if (custom_acp) {
+            buffer_format(&can_text,
+                          T("%s。會直接執行下面的指令，Crossplay 管不到它做什麼",
+                            "%s. Runs the command below, and Crossplay cannot limit what it does"),
+                          team_can(member));
+        } else if (custom) {
+            buffer_text(&can_text,
+                        T("會直接執行下面的指令，Crossplay 管不到它做什麼",
+                          "runs the command below, and Crossplay cannot limit what it does"));
+        } else {
+            buffer_text(&can_text, team_can(member));
+        }
+        y += draw_agree_field(screen, x + 2, y, width - 2, T("權限", "Rights"), COLOR_DIM,
+                              can_text.data, can_look, false);
+        buffer_free(&can_text);
 
         if (member->backup != NULL) {
             Buffer backup = {0};
@@ -777,6 +946,13 @@ static int draw_agree_body(Screen *screen, int x, int y0, int width, const Team 
             y += draw_agree_field(screen, x + 2, y, width - 2, T("代打", "Backup"), COLOR_DIM,
                                   backup.data, COLOR_TEXT, false);
             buffer_free(&backup);
+            if (is_listed_acp(member->backup)) {
+                Buffer prog = {0};
+                format_acp_program(&prog, member->backup);
+                y += draw_agree_field(screen, x + 2, y, width - 2, "", COLOR_DIM,
+                                      prog.data, COLOR_CODE, true);
+                buffer_free(&prog);
+            }
         }
         if (member->command != NULL && *member->command != '\0') {
             y += draw_agree_field(screen, x + 2, y, width - 2, T("指令", "Command"),
@@ -796,7 +972,11 @@ static int draw_agree_body(Screen *screen, int x, int y0, int width, const Team 
                         "If you agree, they can read and write this folder or run commands, as "
                         "far as it says above."),
                       COLOR_SOFT, false);
+    const Ai *common_ais[MAX_MEMBERS * 2];
+    size_t common_count = 0;
     for (size_t i = 0; i < team->count; i++) {
+        add_common_ai(common_ais, &common_count, team->members[i].ai);
+        add_common_ai(common_ais, &common_count, team->members[i].backup);
         Buffer safe_name = {0};
         escape_visible(&safe_name, team->members[i].name);
         Member safe = team->members[i];
@@ -808,6 +988,17 @@ static int draw_agree_body(Screen *screen, int x, int y0, int width, const Team 
         }
         buffer_free(&warn);
         buffer_free(&safe_name);
+    }
+    for (size_t i = 0; i < common_count; i++) {
+        Buffer warn = {0};
+        buffer_format(&warn,
+                      T("提醒：別的工具也可能叫 %s，"
+                        "請確認上面的路徑是你要的 %s。",
+                        "Careful: other tools are also called %s. Check that the path above is "
+                        "the %s you want."),
+                      common_ais[i]->program, ai_name(common_ais[i]));
+        y += draw_wrapped(screen, x, y, width, warn.data, COLOR_WARN, false);
+        buffer_free(&warn);
     }
     return y - y0;
 }
