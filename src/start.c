@@ -29,8 +29,11 @@ static bool is_hidden(uint32_t code)
         || (code >= 0x2060 && code <= 0x206f)
         || (code >= 0xfe00 && code <= 0xfe0f)
         || code == 0xfeff
+        || code == 0x115f || code == 0x1160 || code == 0x3164 || code == 0xffa0
+        || (code >= 0xfff9 && code <= 0xfffb)
         || (code >= 0x1f3fb && code <= 0x1f3ff)
-        || (code >= 0xe0100 && code <= 0xe01ef);
+        /* Some of these look like nothing, but an AI can read them as letters. */
+        || (code >= 0xe0000 && code <= 0xe0fff);
 }
 
 /* Makes control codes, invisible marks and broken UTF-8 visible as \xNN or \uXXXX. */
@@ -442,9 +445,12 @@ static int draw_start_body(Start *start, Screen *screen, int x0, int y0, int blo
     }
     const char *me = team->me != NULL && *team->me != '\0' ? team->me : T("使用者", "User");
     Buffer call = {0};
-    buffer_format(&call, T("大家會叫你 %s，進去之後點左下角就能改。",
-                           "Everybody will call you %s. Click the bottom left once inside to "
-                           "change it."), me);
+    buffer_format(&call, block_w >= 86
+                  ? T("大家會叫你 %s，進去之後點左下角就能改。",
+                      "Everybody will call you %s. Click on the name at the bottom left to "
+                      "change it later.")
+                  : T("大家會叫你 %s，進去之後打 /name 就能改。",
+                      "Everybody will call you %s. Type /name later to change it."), me);
     y += draw_wrapped(screen, x0, y, block_w, call.data, COLOR_DIM, false);
 
     buffer_free(&path);

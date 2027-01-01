@@ -172,7 +172,9 @@ static void draw_member(Screen *screen, Area area, const Room *room, size_t inde
     if (busy) {
         draw_duration(&right, process_now_ms() - room->turn.started);
     } else {
-        text_fit(&right, area.height > 1 ? member->role : note.data, 14);
+        /* The name comes first. The job gets what is left, but always enough to recognize it. */
+        int left = end - area.x - 6 - text_width(member->name, strlen(member->name));
+        text_fit(&right, area.height > 1 ? member->role : note.data, left < 10 ? 10 : left);
     }
     screen_text(screen, area.x + 2, area.y, sign_of(room, index, step), look | LOOK_BOLD);
     screen_right(screen, end, area.y, right.data,
@@ -323,6 +325,10 @@ void side_draw_line(Screen *screen, Area area, const Room *room,
         int look = COLOR_MEMBER + (int)i;
         int width = widths[i] - 1 < end - x ? widths[i] - 1 : end - x;
         Area place = {x, area.y, width, 1};
+        if (i > last && width < widths[i] - 1) {
+            screen_text(screen, x, area.y, "…", COLOR_DIM);     /* there are more */
+            break;
+        }
         Area before = screen_clip(screen, place);
         if (chosen[i]) {
             screen_fill(screen, place, COLOR_PICKED);

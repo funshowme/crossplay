@@ -84,6 +84,9 @@ static int draw_message(Screen *screen, Area area, int y, const Room *room, cons
         int look = index >= 0 ? COLOR_MEMBER + index : COLOR_SOFT;
         if (human) {
             int rows = 1 + view_draw_words(NULL, 0, 0, inside.width, team, message->text);
+            if (screen->colors == COLORS_NONE) {
+                screen_text(screen, area.x, y, "›", COLOR_SOFT);
+            }
             screen_fill(screen, (Area){area.x - 1, y, area.width + 2, rows}, COLOR_RAISED);
         } else {
             screen_text(screen, area.x, y, "●", look | LOOK_BOLD);
