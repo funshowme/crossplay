@@ -383,17 +383,32 @@ static void test_npm_program(const char *folder)
     buffer_format(&path, "%s/bin/real.exe", folder);
     CHECK(file_read(self, &text) == FILE_OK && file_write(path.data, text.data, text.size));
     buffer_clear(&path);
-    buffer_format(&path, "%s/bin/npm-tool.cmd", folder);
+    buffer_format(&path, "%s\\bin\\npm-tool.cmd", folder);
     buffer_text(&script, "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n"
                 ":start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\"%dp0%\\real.exe\"   %*\r\n");
     CHECK(file_write(path.data, script.data, script.size));
 
+    /* A .cmd that does not tell us what to start is not an installed program. */
+    Buffer other = {0};
+    buffer_format(&other, "%s\\npm-tool.cmd", folder);
+    const char bad[] = "@echo off\r\nif exist \"%~dp0\\bin\\real.exe\" echo wrong\r\n";
+    CHECK(file_write(other.data, bad, sizeof(bad) - 1));
     char *old = process_getenv("PATH");
-    Buffer list = {0};
-    buffer_format(&list, "%s\\bin;%s", folder, old);
-    process_setenv("PATH", list.data);
+    process_setenv("PATH", folder);
     char *args[] = {"npm-tool", "child", "echo", "100% \"sure\" & ok", NULL};
     Process process;
+    CHECK(process_find("npm-tool") == NULL);
+    CHECK(!process_start(&process, folder, args, "", 0));
+    CHECK(!process_talk(&process, folder, args));
+
+    /* Both the path we show and the program we run must come from the second folder. */
+    Buffer list = {0};
+    buffer_format(&list, "%s;%s\\bin", folder, folder);
+    process_setenv("PATH", list.data);
+    char *found = process_find("npm-tool");
+    CHECK_TEXT(found, path.data);
+    free(found);
+    CHECK(process_find(other.data) == NULL);
     Buffer output = {0};
     CHECK(process_start(&process, folder, args, "", 0));
     Buffer problems = {0};
@@ -401,15 +416,23 @@ static void test_npm_program(const char *folder)
     CHECK_TEXT(buffer_string(&output), "[100% \"sure\" & ok]here:");
     process_close(&process);
 
+    /* An old launcher can outlive the program it used to start. */
+    const char missing[] = "\"%~dp0\\gone.exe\" %*\r\n";
+    CHECK(file_write(other.data, missing, sizeof(missing) - 1));
+    found = process_find("npm-tool.cmd");
+    CHECK_TEXT(found, path.data);
+    free(found);
+
     /* Some installers put quotes around a folder with spaces. */
     buffer_clear(&list);
-    buffer_format(&list, "\"%s\\bin\\\";%s", folder, old);
+    buffer_format(&list, "\"%s\\bin\\\"", folder);
     process_setenv("PATH", list.data);
-    char *found = process_find("npm-tool");
-    CHECK(found != NULL && strstr(found, "npm-tool.cmd") != NULL);
+    found = process_find("npm-tool");
+    CHECK_TEXT(found, path.data);
     free(found);
     process_setenv("PATH", old);
     free(old);
+    buffer_free(&other);
     buffer_free(&list);
     buffer_free(&output);
     buffer_free(&problems);
