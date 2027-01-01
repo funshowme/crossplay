@@ -18,10 +18,12 @@ typedef struct {
     bool cancel_sent;       /* session/cancel was queued; waiting briefly before killing */
     bool had_json;          /* saw at least one JSON object from an ACP program */
     bool had_garbage;       /* saw non-empty stdout lines that were not JSON objects */
+    bool init_timed_out;    /* ACP initialize did not answer before init_limit */
     Buffer line;            /* output that is not a whole line yet */
     Buffer problems;        /* the end of what it wrote to stderr */
     uint64_t started;
     uint64_t limit;
+    uint64_t init_limit;    /* how long to wait for ACP initialize before failing */
     uint64_t quiet_since;
     uint64_t exited;        /* when we saw that the program is gone, or 0 */
     uint64_t done_at;       /* when an ACP reply or failure completed, or 0 */

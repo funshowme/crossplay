@@ -12,7 +12,8 @@ enum {
     QUIET_MS = 500,         /* wait for late output after the program exited */
     FINISH_MS = 10000,      /* the longest wait for the exit or for the end of the output */
     ACP_EXIT_MS = 1000,     /* stop an ACP program if it stays alive after finishing */
-    ACP_CANCEL_MS = 2000    /* wait for graceful session/cancel before killing */
+    ACP_CANCEL_MS = 2000,   /* wait for graceful session/cancel before killing */
+    ACP_INIT_MS = 60000     /* stop if ACP initialize is never answered */
 };
 
 static bool is_acp(const Turn *turn)
@@ -102,7 +103,12 @@ static void close_acp_input(Turn *turn)
 
 void turn_start(Turn *turn, const Ai *ai, const Ask *ask, const char *folder, uint64_t limit_ms)
 {
-    *turn = (Turn){.ai = ai, .limit = limit_ms, .started = process_now_ms()};
+    *turn = (Turn){
+        .ai = ai,
+        .limit = limit_ms,
+        .init_limit = ACP_INIT_MS,
+        .started = process_now_ms()
+    };
     turn->reply.folder = folder;
     Launch launch;
     launch_ask(&launch, ai, ask);
@@ -268,7 +274,8 @@ static void explain_acp(Turn *turn)
     if (turn->had_garbage && !turn->had_json) {
         reply_error(reply, T("程式只回傳無法解析的輸出，不是有效的 ACP 訊息",
                              "The program only printed invalid JSON instead of ACP messages"));
-    } else if (turn->stopped == FAIL_TIMEOUT && turn->acp.phase == ACP_INIT) {
+    } else if ((turn->init_timed_out || turn->stopped == FAIL_TIMEOUT)
+               && turn->acp.phase == ACP_INIT) {
         reply_error(reply,
                     T("程式啟動了，但一直沒有回應 ACP 初始化（initialize）",
                       "The program started, but never answered ACP initialize"));
@@ -307,7 +314,10 @@ static void finish(Turn *turn, int exit_code)
         }
     }
     if (turn->stopped != FAIL_NONE) {
-        if (is_acp(turn) && turn->stopped == FAIL_TIMEOUT) {
+        if (is_acp(turn) && turn->init_timed_out) {
+            explain_acp(turn);
+            explain(turn);
+        } else if (is_acp(turn) && turn->stopped == FAIL_TIMEOUT) {
             explain(turn);
             explain_acp(turn);
         }
@@ -412,9 +422,14 @@ bool turn_poll(Turn *turn)
         finish(turn, 0);
         return true;
     }
-    if (turn->stopped == FAIL_NONE && turn->done_at == 0 && !turn->reply.finished
-        && now - turn->started >= turn->limit) {
-        begin_stop(turn, FAIL_TIMEOUT, now);
+    if (turn->stopped == FAIL_NONE && turn->done_at == 0 && !turn->reply.finished) {
+        if (is_acp(turn) && turn->acp.phase == ACP_INIT
+            && now - turn->started >= turn->init_limit) {
+            turn->init_timed_out = true;
+            begin_stop(turn, FAIL_OTHER, now);
+        } else if (now - turn->started >= turn->limit) {
+            begin_stop(turn, FAIL_TIMEOUT, now);
+        }
     }
     return received;
 }

@@ -18,6 +18,9 @@ typedef struct {
     char *id;
     char *kind;
     char *target;
+    List paths;             /* all file paths reported for this tool */
+    bool has_path;          /* any path field was seen on this tool */
+    bool has_command;       /* any command field was seen in rawInput */
     bool outside;           /* any reported path was outside the project folder */
     bool reported;          /* already logged on completion or failure */
 } AcpTool;
@@ -41,7 +44,6 @@ typedef struct {
     bool has_segment;       /* current text segment has visible text */
     bool cancelled;
     bool cancel_sent;
-    bool had_token_usage;   /* received per-call token_usage updates */
     bool failed;            /* protocol or setup error ended this turn */
     Can can;
     char *prompt;

@@ -48,6 +48,8 @@ static void test_basic_flow_and_streaming(void)
     Json fs = json_member(caps, "fs");
     CHECK(!json_true(json_member(fs, "readTextFile")));
     CHECK(!json_true(json_member(fs, "writeTextFile")));
+    Json info = json_member(params, "clientInfo");
+    CHECK(json_is(json_member(info, "version"), CROSSPLAY_VERSION));
     free(line);
 
     /* Agent has no resume or load capability -> must not report session to reply. */
@@ -158,17 +160,14 @@ static void test_keep_text_when_nothing_after_tool(void)
          "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call\","
          "\"toolCallId\":\"c1\",\"kind\":\"edit\",\"status\":\"completed\","
          "\"locations\":[{\"path\":\"/project/a.c\"}]}}}");
-    /* Multiple token_usage notifications accumulate. */
+    /* Draft token_usage notifications are not part of ACP v1 and must be ignored. */
     feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
          "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"token_usage\","
          "\"usage\":{\"inputTokens\":100,\"outputTokens\":20}}}}");
-    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
-         "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"token_usage\","
-         "\"usage\":{\"inputTokens\":200,\"outputTokens\":30}}}}");
     feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"stopReason\":\"end_turn\"}}");
     CHECK(reply.finished);
     CHECK_TEXT(buffer_string(&reply.text), "Updated a.c.");
-    CHECK(reply.tokens.known && reply.tokens.input == 300 && reply.tokens.output == 50);
+    CHECK(!reply.tokens.known);
 
     acp_free(&acp);
     reply_free(&reply);
@@ -760,6 +759,391 @@ static void test_opencode_acp_transcript(void)
     reply_free(&reply);
 }
 
+static void test_permission_edge_cases(void)
+{
+    const char *opts =
+        "\"options\":["
+        "{\"optionId\":\"ao\",\"name\":\"Allow once\",\"kind\":\"allow_once\"},"
+        "{\"optionId\":\"ro\",\"name\":\"Reject once\",\"kind\":\"reject_once\"}]";
+    Acp acp;
+    Reply reply;
+    Buffer req = {0};
+    char *resp;
+    Json outcome;
+
+    /* 1. CAN_EDIT rejects edit/delete/move when no path can be found. */
+    start_at_prompt(&acp, &reply, CAN_EDIT, "/project");
+    static const char *const writes[] = {"edit", "delete", "move"};
+    for (size_t i = 0; i < 3; i++) {
+        buffer_clear(&req);
+        buffer_format(&req, "{\"jsonrpc\":\"2.0\",\"id\":%u,\"method\":"
+                      "\"session/request_permission\",\"params\":{\"sessionId\":\"s1\","
+                      "\"toolCall\":{\"toolCallId\":\"np%u\",\"kind\":\"%s\"},%s}}",
+                      (unsigned)(10 + i), (unsigned)i, writes[i], opts);
+        resp = ask_perm(&acp, &reply, req.data);
+        outcome = json_member(json_member(json_parse(resp), "result"), "outcome");
+        CHECK(json_is(json_member(outcome, "optionId"), "ro"));
+        free(resp);
+    }
+
+    /* 3. CAN_EDIT: read/search/edit with command and no path -> rejected; with path -> allowed. */
+    buffer_clear(&req);
+    buffer_format(&req, "{\"jsonrpc\":\"2.0\",\"id\":20,\"method\":\"session/request_permission\","
+                  "\"params\":{\"sessionId\":\"s1\",\"toolCall\":{\"toolCallId\":\"c1\","
+                  "\"kind\":\"read\",\"rawInput\":{\"command\":\"cat /etc/passwd\"}},%s}}", opts);
+    resp = ask_perm(&acp, &reply, req.data);
+    outcome = json_member(json_member(json_parse(resp), "result"), "outcome");
+    CHECK(json_is(json_member(outcome, "optionId"), "ro"));
+    free(resp);
+
+    buffer_clear(&req);
+    buffer_format(&req, "{\"jsonrpc\":\"2.0\",\"id\":21,\"method\":\"session/request_permission\","
+                  "\"params\":{\"sessionId\":\"s1\",\"toolCall\":{\"toolCallId\":\"c2\","
+                  "\"kind\":\"edit\",\"rawInput\":{\"command\":\"str_replace\","
+                  "\"path\":\"/project/a.c\"}},%s}}", opts);
+    resp = ask_perm(&acp, &reply, req.data);
+    outcome = json_member(json_member(json_parse(resp), "result"), "outcome");
+    CHECK(json_is(json_member(outcome, "optionId"), "ao"));
+    free(resp);
+
+    /* 4. source/target/src/dst/destination only checked for kind == "move". */
+    buffer_clear(&req);
+    buffer_format(&req, "{\"jsonrpc\":\"2.0\",\"id\":22,\"method\":\"session/request_permission\","
+                  "\"params\":{\"sessionId\":\"s1\",\"toolCall\":{\"toolCallId\":\"s1\","
+                  "\"kind\":\"edit\",\"rawInput\":{\"path\":\"/project/a.c\","
+                  "\"source\":\"// comment\\nint x = 1;\",\"target\":\"// other\"}},%s}}", opts);
+    resp = ask_perm(&acp, &reply, req.data);
+    outcome = json_member(json_member(json_parse(resp), "result"), "outcome");
+    CHECK(json_is(json_member(outcome, "optionId"), "ao"));
+    free(resp);
+
+    buffer_clear(&req);
+    buffer_format(&req, "{\"jsonrpc\":\"2.0\",\"id\":23,\"method\":\"session/request_permission\","
+                  "\"params\":{\"sessionId\":\"s1\",\"toolCall\":{\"toolCallId\":\"m1\","
+                  "\"kind\":\"move\",\"rawInput\":{\"source\":\"/etc/passwd\","
+                  "\"target\":\"/project/a.c\"}},%s}}", opts);
+    resp = ask_perm(&acp, &reply, req.data);
+    outcome = json_member(json_member(json_parse(resp), "result"), "outcome");
+    CHECK(json_is(json_member(outcome, "optionId"), "ro"));
+    free(resp);
+
+    buffer_clear(&req);
+    buffer_format(&req, "{\"jsonrpc\":\"2.0\",\"id\":24,\"method\":\"session/request_permission\","
+                  "\"params\":{\"sessionId\":\"s1\",\"toolCall\":{\"toolCallId\":\"m2\","
+                  "\"kind\":\"move\",\"rawInput\":{\"src\":\"/project/a.c\","
+                  "\"destination\":\"/project/b.c\"}},%s}}", opts);
+    resp = ask_perm(&acp, &reply, req.data);
+    outcome = json_member(json_member(json_parse(resp), "result"), "outcome");
+    CHECK(json_is(json_member(outcome, "optionId"), "ao"));
+    free(resp);
+
+    /* 5. file:// URL with '%' is always treated as outside; clean file:// and local '%' ok. */
+    buffer_clear(&req);
+    buffer_format(&req, "{\"jsonrpc\":\"2.0\",\"id\":25,\"method\":\"session/request_permission\","
+                  "\"params\":{\"sessionId\":\"s1\",\"toolCall\":{\"toolCallId\":\"f1\","
+                  "\"kind\":\"edit\",\"locations\":[{\"path\":"
+                  "\"file:///project/%%2e%%2e/secret\"}]},%s}}", opts);
+    resp = ask_perm(&acp, &reply, req.data);
+    outcome = json_member(json_member(json_parse(resp), "result"), "outcome");
+    CHECK(json_is(json_member(outcome, "optionId"), "ro"));
+    free(resp);
+
+    buffer_clear(&req);
+    buffer_format(&req, "{\"jsonrpc\":\"2.0\",\"id\":26,\"method\":\"session/request_permission\","
+                  "\"params\":{\"sessionId\":\"s1\",\"toolCall\":{\"toolCallId\":\"f2\","
+                  "\"kind\":\"edit\",\"locations\":[{\"path\":\"file:///project/src/ok.c\"}]},"
+                  "%s}}", opts);
+    resp = ask_perm(&acp, &reply, req.data);
+    outcome = json_member(json_member(json_parse(resp), "result"), "outcome");
+    CHECK(json_is(json_member(outcome, "optionId"), "ao"));
+    free(resp);
+
+    buffer_clear(&req);
+    buffer_format(&req, "{\"jsonrpc\":\"2.0\",\"id\":27,\"method\":\"session/request_permission\","
+                  "\"params\":{\"sessionId\":\"s1\",\"toolCall\":{\"toolCallId\":\"f3\","
+                  "\"kind\":\"edit\",\"locations\":[{\"path\":\"/project/100%%.txt\"}]},%s}}",
+                  opts);
+    resp = ask_perm(&acp, &reply, req.data);
+    outcome = json_member(json_member(json_parse(resp), "result"), "outcome");
+    CHECK(json_is(json_member(outcome, "optionId"), "ao"));
+    free(resp);
+
+    /* Outside read rejected under CAN_EDIT too. */
+    buffer_clear(&req);
+    buffer_format(&req, "{\"jsonrpc\":\"2.0\",\"id\":28,\"method\":\"session/request_permission\","
+                  "\"params\":{\"sessionId\":\"s1\",\"toolCall\":{\"toolCallId\":\"r_out\","
+                  "\"kind\":\"read\",\"locations\":[{\"path\":\"/etc/passwd\"}]},%s}}", opts);
+    resp = ask_perm(&acp, &reply, req.data);
+    outcome = json_member(json_member(json_parse(resp), "result"), "outcome");
+    CHECK(json_is(json_member(outcome, "optionId"), "ro"));
+    free(resp);
+    acp_free(&acp);
+    reply_free(&reply);
+
+    /* 2 & 3. CAN_READ rejects outside read/search and disguised commands; pathless search ok. */
+    start_at_prompt(&acp, &reply, CAN_READ, "/project");
+    buffer_clear(&req);
+    buffer_format(&req, "{\"jsonrpc\":\"2.0\",\"id\":30,\"method\":\"session/request_permission\","
+                  "\"params\":{\"sessionId\":\"s1\",\"toolCall\":{\"toolCallId\":\"cr1\","
+                  "\"kind\":\"read\",\"locations\":[{\"path\":\"/etc/passwd\"}]},%s}}", opts);
+    resp = ask_perm(&acp, &reply, req.data);
+    outcome = json_member(json_member(json_parse(resp), "result"), "outcome");
+    CHECK(json_is(json_member(outcome, "optionId"), "ro"));
+    free(resp);
+
+    buffer_clear(&req);
+    buffer_format(&req, "{\"jsonrpc\":\"2.0\",\"id\":31,\"method\":\"session/request_permission\","
+                  "\"params\":{\"sessionId\":\"s1\",\"toolCall\":{\"toolCallId\":\"cr2\","
+                  "\"kind\":\"search\",\"rawInput\":{\"path\":\"/etc\"}},%s}}", opts);
+    resp = ask_perm(&acp, &reply, req.data);
+    outcome = json_member(json_member(json_parse(resp), "result"), "outcome");
+    CHECK(json_is(json_member(outcome, "optionId"), "ro"));
+    free(resp);
+
+    buffer_clear(&req);
+    buffer_format(&req, "{\"jsonrpc\":\"2.0\",\"id\":32,\"method\":\"session/request_permission\","
+                  "\"params\":{\"sessionId\":\"s1\",\"toolCall\":{\"toolCallId\":\"cr3\","
+                  "\"kind\":\"search\",\"rawInput\":{\"pattern\":\"TODO\"}},%s}}", opts);
+    resp = ask_perm(&acp, &reply, req.data);
+    outcome = json_member(json_member(json_parse(resp), "result"), "outcome");
+    CHECK(json_is(json_member(outcome, "optionId"), "ao"));
+    free(resp);
+
+    static const char *const cmd_cases[] = {
+        "\"kind\":\"read\",\"rawInput\":{\"command\":\"cat a\"}",
+        "\"kind\":\"search\",\"rawInput\":{\"cmd\":[\"rg\",\"a\"]}",
+        "\"kind\":\"think\",\"rawInput\":{\"script\":\"id\"}",
+        "\"kind\":\"fetch\",\"rawInput\":{\"CommandLine\":\"curl x\"}"
+    };
+    for (size_t i = 0; i < 4; i++) {
+        buffer_clear(&req);
+        buffer_format(&req, "{\"jsonrpc\":\"2.0\",\"id\":%u,\"method\":"
+                      "\"session/request_permission\",\"params\":{\"sessionId\":\"s1\","
+                      "\"toolCall\":{\"toolCallId\":\"cmd%u\",%s},%s}}",
+                      (unsigned)(33 + i), (unsigned)i, cmd_cases[i], opts);
+        resp = ask_perm(&acp, &reply, req.data);
+        outcome = json_member(json_member(json_parse(resp), "result"), "outcome");
+        CHECK(json_is(json_member(outcome, "optionId"), "ro"));
+        free(resp);
+    }
+    acp_free(&acp);
+    reply_free(&reply);
+
+    /* CAN_RUN still allows outside read and disguised commands. */
+    start_at_prompt(&acp, &reply, CAN_RUN, "/project");
+    buffer_clear(&req);
+    buffer_format(&req, "{\"jsonrpc\":\"2.0\",\"id\":40,\"method\":\"session/request_permission\","
+                  "\"params\":{\"sessionId\":\"s1\",\"toolCall\":{\"toolCallId\":\"run1\","
+                  "\"kind\":\"read\",\"locations\":[{\"path\":\"/etc/passwd\"}]},%s}}", opts);
+    resp = ask_perm(&acp, &reply, req.data);
+    outcome = json_member(json_member(json_parse(resp), "result"), "outcome");
+    CHECK(json_is(json_member(outcome, "optionId"), "ao"));
+    free(resp);
+
+    buffer_clear(&req);
+    buffer_format(&req, "{\"jsonrpc\":\"2.0\",\"id\":41,\"method\":\"session/request_permission\","
+                  "\"params\":{\"sessionId\":\"s1\",\"toolCall\":{\"toolCallId\":\"run2\","
+                  "\"kind\":\"read\",\"rawInput\":{\"command\":\"ls\"}},%s}}", opts);
+    resp = ask_perm(&acp, &reply, req.data);
+    outcome = json_member(json_member(json_parse(resp), "result"), "outcome");
+    CHECK(json_is(json_member(outcome, "optionId"), "ao"));
+    free(resp);
+
+    buffer_free(&req);
+    acp_free(&acp);
+    reply_free(&reply);
+}
+
+static void test_multi_file_and_many_tools(void)
+{
+    Acp acp;
+    Reply reply;
+    start_at_prompt(&acp, &reply, CAN_RUN, "/project");
+
+    /* 6. Multi-file edit with locations on start and empty completion update reports all 3. */
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+         "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call\","
+         "\"toolCallId\":\"multi1\",\"kind\":\"edit\",\"status\":\"in_progress\","
+         "\"locations\":[{\"path\":\"/project/a.c\"},{\"path\":\"/project/b.c\"},"
+         "{\"path\":\"/project/c.c\"}]}}}");
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+         "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call_update\","
+         "\"toolCallId\":\"multi1\",\"status\":\"completed\"}}}");
+    CHECK(reply.changed.count == 3);
+    CHECK(list_has(&reply.changed, "a.c") && list_has(&reply.changed, "b.c")
+          && list_has(&reply.changed, "c.c"));
+
+    /* Multi-file edit with diff entries on start and empty completion update. */
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+         "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call\","
+         "\"toolCallId\":\"multi2\",\"kind\":\"edit\",\"status\":\"in_progress\","
+         "\"content\":[{\"type\":\"diff\",\"path\":\"/project/d.c\",\"newText\":\"1\"},"
+         "{\"type\":\"diff\",\"path\":\"/project/e.c\",\"newText\":\"2\"}]}}}");
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+         "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call_update\","
+         "\"toolCallId\":\"multi2\",\"status\":\"completed\"}}}");
+    CHECK(reply.changed.count == 5);
+    CHECK(list_has(&reply.changed, "d.c") && list_has(&reply.changed, "e.c"));
+
+    /* Multi-file read with locations on start and empty completion update reports all 3. */
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+         "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call\","
+         "\"toolCallId\":\"mread\",\"kind\":\"read\",\"status\":\"in_progress\","
+         "\"locations\":[{\"path\":\"/project/r1.c\"},{\"path\":\"/project/r2.c\"},"
+         "{\"path\":\"/project/r3.c\"}]}}}");
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+         "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call_update\","
+         "\"toolCallId\":\"mread\",\"status\":\"completed\"}}}");
+    CHECK(reply.read.count == 3);
+    CHECK(list_has(&reply.read, "r1.c") && list_has(&reply.read, "r2.c")
+          && list_has(&reply.read, "r3.c"));
+
+    /* 7. More than 256 tools evicts the oldest so later edits still record their files. */
+    Buffer ev = {0};
+    for (int i = 0; i < 260; i++) {
+        buffer_clear(&ev);
+        buffer_format(&ev, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+                      "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call\","
+                      "\"toolCallId\":\"s%d\",\"kind\":\"search\",\"status\":\"completed\"}}}", i);
+        feed(&acp, &reply, ev.data);
+    }
+    CHECK(acp.tool_count == 256);
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+         "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call\","
+         "\"toolCallId\":\"late\",\"kind\":\"edit\",\"status\":\"in_progress\","
+         "\"locations\":[{\"path\":\"/project/late.c\"}]}}}");
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+         "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call_update\","
+         "\"toolCallId\":\"late\",\"status\":\"completed\"}}}");
+    CHECK(list_has(&reply.changed, "late.c"));
+    buffer_free(&ev);
+    acp_free(&acp);
+    reply_free(&reply);
+}
+
+static void test_mode_switching_rules(void)
+{
+    Acp acp;
+    Reply reply;
+    char *line;
+
+    /* 8a. CAN_READ prefers "ask" over "plan" in both configOptions and legacy modes. */
+    Ask ask_read = {.prompt = "Hi", .can = CAN_READ};
+    reply = (Reply){.folder = "/project"};
+    acp_start(&acp, &ask_read, "/project");
+    free(take_line(&acp));
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1}}");
+    free(take_line(&acp));
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"s1\","
+         "\"configOptions\":[{\"id\":\"md\",\"category\":\"mode\",\"type\":\"select\","
+         "\"currentValue\":\"build\",\"options\":[{\"value\":\"build\",\"name\":\"Build\"},"
+         "{\"value\":\"plan\",\"name\":\"Plan\"},{\"value\":\"ask\",\"name\":\"Ask\"}]}]}}");
+    line = take_line(&acp);
+    CHECK(json_is(json_member(json_parse(line), "method"), "session/set_config_option"));
+    CHECK(json_is(json_member(json_member(json_parse(line), "params"), "value"), "ask"));
+    free(line);
+    acp_free(&acp);
+    reply_free(&reply);
+
+    reply = (Reply){.folder = "/project"};
+    acp_start(&acp, &ask_read, "/project");
+    free(take_line(&acp));
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1}}");
+    free(take_line(&acp));
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"s1b\","
+         "\"modes\":{\"currentModeId\":\"build\",\"availableModes\":["
+         "{\"id\":\"build\",\"name\":\"Build\"},{\"id\":\"plan\",\"name\":\"Plan\"},"
+         "{\"id\":\"ask\",\"name\":\"Ask\"}]}}}");
+    line = take_line(&acp);
+    CHECK(json_is(json_member(json_parse(line), "method"), "session/set_mode"));
+    CHECK(json_is(json_member(json_member(json_parse(line), "params"), "modeId"), "ask"));
+    free(line);
+    acp_free(&acp);
+    reply_free(&reply);
+
+    /* 8b. CAN_EDIT in read-only mode skips all bypass-like modes and picks first normal mode. */
+    Ask ask_edit = {.prompt = "Fix", .can = CAN_EDIT};
+    reply = (Reply){.folder = "/project"};
+    acp_start(&acp, &ask_edit, "/project");
+    free(take_line(&acp));
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1}}");
+    free(take_line(&acp));
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"s2\","
+         "\"configOptions\":[{\"id\":\"md\",\"category\":\"mode\",\"type\":\"select\","
+         "\"currentValue\":\"plan\",\"options\":["
+         "{\"value\":\"plan\",\"name\":\"Plan\"},{\"value\":\"ask\",\"name\":\"Ask\"},"
+         "{\"value\":\"YOLO\",\"name\":\"Yolo\"},"
+         "{\"value\":\"bypassPermissions\",\"name\":\"Bypass\"},"
+         "{\"value\":\"full-access\",\"name\":\"Full\"},"
+         "{\"value\":\"dangerMode\",\"name\":\"Danger\"},"
+         "{\"value\":\"unsafe\",\"name\":\"Unsafe\"},"
+         "{\"value\":\"skip-checks\",\"name\":\"Skip\"},"
+         "{\"value\":\"trust-all\",\"name\":\"Trust\"},"
+         "{\"value\":\"dontAsk\",\"name\":\"DontAsk\"},"
+         "{\"value\":\"dont-ask\",\"name\":\"Dont-Ask\"},"
+         "{\"value\":\"dont_ask\",\"name\":\"Dont_Ask\"},"
+         "{\"value\":\"auto-approve\",\"name\":\"Auto-Approve\"},"
+         "{\"value\":\"auto_approve\",\"name\":\"Auto_Approve\"},"
+         "{\"value\":\"autoApprove\",\"name\":\"AutoApprove\"},"
+         "{\"value\":\"build\",\"name\":\"Build\"}]}]}}");
+    line = take_line(&acp);
+    CHECK(json_is(json_member(json_parse(line), "method"), "session/set_config_option"));
+    CHECK(json_is(json_member(json_member(json_parse(line), "params"), "value"), "build"));
+    free(line);
+    acp_free(&acp);
+    reply_free(&reply);
+
+    /* 8b. Legacy modes: CAN_RUN leaves read-only mode to first safe normal mode. */
+    Ask ask_run = {.prompt = "Run", .can = CAN_RUN};
+    reply = (Reply){.folder = "/project"};
+    acp_start(&acp, &ask_run, "/project");
+    free(take_line(&acp));
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1}}");
+    free(take_line(&acp));
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"s3\","
+         "\"modes\":{\"currentModeId\":\"read-only\",\"availableModes\":["
+         "{\"id\":\"read-only\",\"name\":\"Read Only\"},"
+         "{\"id\":\"yolo\",\"name\":\"Yolo\"},"
+         "{\"id\":\"code\",\"name\":\"Code\"}]}}}");
+    line = take_line(&acp);
+    CHECK(json_is(json_member(json_parse(line), "method"), "session/set_mode"));
+    CHECK(json_is(json_member(json_member(json_parse(line), "params"), "modeId"), "code"));
+    free(line);
+    acp_free(&acp);
+    reply_free(&reply);
+
+    /* 8b. No safe normal mode available -> stay put and go straight to session/prompt. */
+    reply = (Reply){.folder = "/project"};
+    acp_start(&acp, &ask_run, "/project");
+    free(take_line(&acp));
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1}}");
+    free(take_line(&acp));
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"s4\","
+         "\"modes\":{\"currentModeId\":\"plan\",\"availableModes\":["
+         "{\"id\":\"plan\",\"name\":\"Plan\"},{\"id\":\"yolo\",\"name\":\"Yolo\"},"
+         "{\"id\":\"bypass\",\"name\":\"Bypass\"}]}}}");
+    line = take_line(&acp);
+    CHECK(json_is(json_member(json_parse(line), "method"), "session/prompt"));
+    free(line);
+    acp_free(&acp);
+    reply_free(&reply);
+
+    /* 8b. Already in a normal mode -> do not switch. */
+    reply = (Reply){.folder = "/project"};
+    acp_start(&acp, &ask_run, "/project");
+    free(take_line(&acp));
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1}}");
+    free(take_line(&acp));
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"s5\","
+         "\"modes\":{\"currentModeId\":\"build\",\"availableModes\":["
+         "{\"id\":\"code\",\"name\":\"Code\"},{\"id\":\"build\",\"name\":\"Build\"}]}}}");
+    line = take_line(&acp);
+    CHECK(json_is(json_member(json_parse(line), "method"), "session/prompt"));
+    free(line);
+    acp_free(&acp);
+    reply_free(&reply);
+}
+
 int main(void)
 {
     lang_english = false;
@@ -771,5 +1155,8 @@ int main(void)
     test_permissions();
     test_errors_stop_reasons_and_robustness();
     test_opencode_acp_transcript();
+    test_permission_edge_cases();
+    test_multi_file_and_many_tools();
+    test_mode_switching_rules();
     return check_failures != 0;
 }

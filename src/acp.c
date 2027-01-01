@@ -105,8 +105,9 @@ void acp_start(Acp *acp, const Ask *ask, const char *folder)
     buffer_text(&acp->out, "\"protocolVersion\":1,"
                 "\"clientCapabilities\":{\"fs\":{\"readTextFile\":false,"
                 "\"writeTextFile\":false},\"terminal\":false},"
-                "\"clientInfo\":{\"name\":\"crossplay\",\"title\":\"Crossplay\","
-                "\"version\":\"0.2.0\"}");
+                "\"clientInfo\":{\"name\":\"crossplay\",\"title\":\"Crossplay\",\"version\":");
+    json_add_string(&acp->out, CROSSPLAY_VERSION);
+    buffer_text(&acp->out, "}");
     end_message(acp);
 }
 
@@ -127,6 +128,15 @@ void acp_cancel(Acp *acp)
     send_cancel(acp);
 }
 
+static void free_tool(AcpTool *tool)
+{
+    free(tool->id);
+    free(tool->kind);
+    free(tool->target);
+    list_free(&tool->paths);
+    *tool = (AcpTool){0};
+}
+
 void acp_free(Acp *acp)
 {
     buffer_free(&acp->out);
@@ -143,18 +153,24 @@ void acp_free(Acp *acp)
         free(acp->steps[i].value);
     }
     for (size_t i = 0; i < acp->tool_count; i++) {
-        free(acp->tools[i].id);
-        free(acp->tools[i].kind);
-        free(acp->tools[i].target);
+        free_tool(&acp->tools[i]);
     }
     free(acp->tools);
     *acp = (Acp){0};
 }
 
+static bool is_file_url(const char *path)
+{
+    return strlen(path) >= 7 && text_same(path, "file://", 7);
+}
+
 /* Normalizes a path by collapsing "." and ".." without touching the disk. */
 static bool normalize_path(Buffer *out, const char *path, bool windows)
 {
-    if (strncmp(path, "file://", 7) == 0) {
+    if (is_file_url(path)) {
+        if (strchr(path, '%') != NULL) {
+            return false;
+        }
         path += 7;
         if (windows && path[0] == '/' && path[1] != '\0' && path[2] == ':') {
             path++;
@@ -232,7 +248,7 @@ static bool path_is_windows(const char *path)
 
 static bool path_is_absolute(const char *path, bool windows)
 {
-    if (strncmp(path, "file://", 7) == 0) {
+    if (is_file_url(path)) {
         return true;
     }
     if (path[0] == '/' || (windows && path[0] == '\\')) {
@@ -280,62 +296,103 @@ static bool path_inside_folder(const char *folder, const char *path)
     return inside;
 }
 
-/* Scans locations, diff content and rawInput for any path outside folder. */
-static bool has_outside_path(const char *folder, Json tool_call)
+static void add_unique_path(List *paths, const char *path)
 {
-    static const char *const path_keys[] = {
-        "path", "file_path", "filePath", "Path", "AbsolutePath", "TargetFile", "target_file",
-        "destination", "new_path", "old_path", "src", "dst", "source", "target", "file",
-        "directory", "dir", "cwd", "paths", "files"
+    if (paths != NULL && path != NULL && *path != '\0' && !list_has(paths, path)) {
+        list_add(paths, path);
+    }
+}
+
+static void note_path(const char *folder, const char *path, bool *found, bool *outside,
+                      List *paths)
+{
+    if (path == NULL || *path == '\0') {
+        return;
+    }
+    if (found != NULL) {
+        *found = true;
+    }
+    if (outside != NULL && !path_inside_folder(folder, path)) {
+        *outside = true;
+    }
+    add_unique_path(paths, path);
+}
+
+static void scan_raw_keys(const char *folder, Json raw, const char *const keys[], size_t count,
+                          bool *found, bool *outside, List *paths)
+{
+    for (size_t i = 0; i < count; i++) {
+        Json value = json_member(raw, keys[i]);
+        if (value.begin == NULL) {
+            continue;
+        }
+        if (*value.begin == '"') {
+            char *path = json_string(value);
+            note_path(folder, path, found, outside, paths);
+            free(path);
+        } else if (*value.begin == '[') {
+            Json arr = json_items(value);
+            for (Json elem; (elem = json_next(&arr)).begin != NULL;) {
+                char *path = json_string(elem);
+                note_path(folder, path, found, outside, paths);
+                free(path);
+            }
+        }
+    }
+}
+
+/* Scans locations, diff content and rawInput for paths and checks whether any escape folder.
+   When paths is non-NULL, also records the tool's file paths for completion reporting. */
+static void scan_tool_paths(const char *folder, Json tool_call, const char *kind,
+                            bool *found, bool *outside, List *paths)
+{
+    static const char *const file_keys[] = {
+        "file_path", "path", "Path", "AbsolutePath", "TargetFile", "filePath", "target_file",
+        "new_path", "old_path", "file", "paths", "files"
     };
+    static const char *const dir_keys[] = {"directory", "dir", "cwd"};
+    static const char *const move_keys[] = {"destination", "src", "dst", "source", "target"};
+
+    bool is_read = kind != NULL && strcmp(kind, "read") == 0;
+    bool is_move = kind != NULL && strcmp(kind, "move") == 0;
+    bool is_file_kind = is_read || is_move
+        || (kind != NULL && (strcmp(kind, "edit") == 0 || strcmp(kind, "delete") == 0));
+    bool got_explicit = false;
+
     Json locs = json_items(json_member(tool_call, "locations"));
     for (Json item; (item = json_next(&locs)).begin != NULL;) {
         char *path = json_string(json_member(item, "path"));
-        bool out = path != NULL && *path != '\0' && !path_inside_folder(folder, path);
-        free(path);
-        if (out) {
-            return true;
+        if (path != NULL && *path != '\0') {
+            got_explicit = true;
+            note_path(folder, path, found, outside, paths);
         }
+        free(path);
     }
     Json content = json_items(json_member(tool_call, "content"));
     for (Json item; (item = json_next(&content)).begin != NULL;) {
         if (json_is(json_member(item, "type"), "diff")) {
             char *path = json_string(json_member(item, "path"));
-            bool out = path != NULL && *path != '\0' && !path_inside_folder(folder, path);
-            free(path);
-            if (out) {
-                return true;
+            if (path != NULL && *path != '\0') {
+                if (!is_read) {
+                    got_explicit = true;
+                }
+                note_path(folder, path, found, outside, is_read ? NULL : paths);
             }
+            free(path);
         }
     }
     Json raw = json_member(tool_call, "rawInput");
     if (raw.begin != NULL && *raw.begin == '{') {
-        for (size_t i = 0; i < sizeof(path_keys) / sizeof(*path_keys); i++) {
-            Json value = json_member(raw, path_keys[i]);
-            if (value.begin == NULL) {
-                continue;
-            }
-            if (*value.begin == '"') {
-                char *path = json_string(value);
-                bool out = path != NULL && *path != '\0' && !path_inside_folder(folder, path);
-                free(path);
-                if (out) {
-                    return true;
-                }
-            } else if (*value.begin == '[') {
-                Json arr = json_items(value);
-                for (Json elem; (elem = json_next(&arr)).begin != NULL;) {
-                    char *path = json_string(elem);
-                    bool out = path != NULL && *path != '\0' && !path_inside_folder(folder, path);
-                    free(path);
-                    if (out) {
-                        return true;
-                    }
-                }
-            }
+        List *raw_paths = (paths != NULL && is_file_kind && !got_explicit) ? paths : NULL;
+        scan_raw_keys(folder, raw, file_keys, sizeof(file_keys) / sizeof(*file_keys),
+                      found, outside, raw_paths);
+        scan_raw_keys(folder, raw, dir_keys, sizeof(dir_keys) / sizeof(*dir_keys),
+                      found, outside, NULL);
+        if (is_move) {
+            scan_raw_keys(folder, raw, move_keys, sizeof(move_keys) / sizeof(*move_keys),
+                          found, outside, raw_paths);
         }
     }
-    return false;
 }
 
 static AcpTool *find_tool(Acp *acp, const char *id, bool create)
@@ -348,13 +405,53 @@ static AcpTool *find_tool(Acp *acp, const char *id, bool create)
             return &acp->tools[i];
         }
     }
-    if (!create || acp->tool_count >= MAX_TOOLS) {
+    if (!create) {
         return NULL;
     }
-    acp->tools = must_realloc(acp->tools, (acp->tool_count + 1) * sizeof(*acp->tools));
+    if (acp->tool_count >= MAX_TOOLS) {
+        /* Forget the oldest entry so later tools keep recording their files. */
+        free_tool(&acp->tools[0]);
+        memmove(&acp->tools[0], &acp->tools[1], (acp->tool_count - 1) * sizeof(*acp->tools));
+        acp->tool_count--;
+    } else {
+        acp->tools = must_realloc(acp->tools, (acp->tool_count + 1) * sizeof(*acp->tools));
+    }
     AcpTool *tool = &acp->tools[acp->tool_count++];
     *tool = (AcpTool){.id = copy_text(id)};
     return tool;
+}
+
+static bool has_raw_command(Json raw)
+{
+    if (raw.begin == NULL || *raw.begin != '{') {
+        return false;
+    }
+    static const char *const keys[] = {"command", "CommandLine", "cmd", "script"};
+    for (size_t i = 0; i < sizeof(keys) / sizeof(*keys); i++) {
+        Json val = json_member(raw, keys[i]);
+        if (val.begin == NULL) {
+            continue;
+        }
+        if (*val.begin == '"') {
+            char *text = json_string(val);
+            bool nonempty = text != NULL && *text != '\0';
+            free(text);
+            if (nonempty) {
+                return true;
+            }
+        } else if (*val.begin == '[') {
+            Json arr = json_items(val);
+            for (Json part; (part = json_next(&arr)).begin != NULL;) {
+                char *word = json_string(part);
+                bool nonempty = word != NULL && *word != '\0';
+                free(word);
+                if (nonempty) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
 }
 
 static char *extract_command(Json raw)
@@ -396,41 +493,6 @@ static char *extract_command(Json raw)
     return NULL;
 }
 
-static char *extract_path(Json tool_call)
-{
-    Json locs = json_items(json_member(tool_call, "locations"));
-    for (Json item; (item = json_next(&locs)).begin != NULL;) {
-        char *path = json_string(json_member(item, "path"));
-        if (path != NULL && *path != '\0') {
-            return path;
-        }
-        free(path);
-    }
-    Json content = json_items(json_member(tool_call, "content"));
-    for (Json item; (item = json_next(&content)).begin != NULL;) {
-        if (json_is(json_member(item, "type"), "diff")) {
-            char *path = json_string(json_member(item, "path"));
-            if (path != NULL && *path != '\0') {
-                return path;
-            }
-            free(path);
-        }
-    }
-    Json raw = json_member(tool_call, "rawInput");
-    static const char *const keys[] = {
-        "file_path", "path", "Path", "AbsolutePath", "TargetFile", "filePath", "target_file",
-        "destination", "new_path"
-    };
-    for (size_t i = 0; i < sizeof(keys) / sizeof(*keys); i++) {
-        char *path = json_string(json_member(raw, keys[i]));
-        if (path != NULL && *path != '\0') {
-            return path;
-        }
-        free(path);
-    }
-    return NULL;
-}
-
 static char *extract_search(Json raw)
 {
     static const char *const keys[] = {"pattern", "query", "Query", "Pattern", "url", "path"};
@@ -459,16 +521,19 @@ static AcpTool *record_tool(Acp *acp, Json tool_call)
     } else {
         free(kind);
     }
-    if (has_outside_path(acp->folder, tool_call)) {
-        tool->outside = true;
-    }
     const char *k = tool->kind == NULL ? "" : tool->kind;
+    scan_tool_paths(acp->folder, tool_call, k, &tool->has_path, &tool->outside, &tool->paths);
+    if (has_raw_command(json_member(tool_call, "rawInput"))) {
+        tool->has_command = true;
+    }
     char *target = NULL;
     if (strcmp(k, "execute") == 0) {
         target = extract_command(json_member(tool_call, "rawInput"));
     } else if (strcmp(k, "read") == 0 || strcmp(k, "edit") == 0
                || strcmp(k, "delete") == 0 || strcmp(k, "move") == 0) {
-        target = extract_path(tool_call);
+        if (tool->paths.count != 0) {
+            target = copy_text(tool->paths.items[tool->paths.count - 1]);
+        }
     } else if (strcmp(k, "search") == 0 || strcmp(k, "fetch") == 0) {
         target = extract_search(json_member(tool_call, "rawInput"));
     }
@@ -577,43 +642,37 @@ static void handle_text_chunk(Acp *acp, Reply *reply, Json update)
     buffer_free(&clean);
 }
 
-static void report_tool_paths(Reply *reply, Json tool_call, bool is_read, ToolState state,
-                              const char *fallback)
+static void report_tool_paths(Reply *reply, const AcpTool *tool, Json tool_call, bool is_read,
+                              ToolState state)
 {
-    bool any = false;
-    Json locs = json_items(json_member(tool_call, "locations"));
-    for (Json item; (item = json_next(&locs)).begin != NULL;) {
-        char *path = json_string(json_member(item, "path"));
-        if (path != NULL && *path != '\0') {
+    if (tool != NULL && tool->paths.count != 0) {
+        for (size_t i = 0; i < tool->paths.count; i++) {
             if (is_read) {
-                reply_read(reply, path, state);
+                reply_read(reply, tool->paths.items[i], state);
             } else {
-                reply_changed(reply, path, state);
-            }
-            any = true;
-        }
-        free(path);
-    }
-    if (!is_read) {
-        Json content = json_items(json_member(tool_call, "content"));
-        for (Json item; (item = json_next(&content)).begin != NULL;) {
-            if (json_is(json_member(item, "type"), "diff")) {
-                char *path = json_string(json_member(item, "path"));
-                if (path != NULL && *path != '\0') {
-                    reply_changed(reply, path, state);
-                    any = true;
-                }
-                free(path);
+                reply_changed(reply, tool->paths.items[i], state);
             }
         }
+        return;
     }
-    if (!any && fallback != NULL && *fallback != '\0') {
+    List paths = {0};
+    scan_tool_paths(reply->folder, tool_call, is_read ? "read" : "edit", NULL, NULL, &paths);
+    for (size_t i = 0; i < paths.count; i++) {
+        if (is_read) {
+            reply_read(reply, paths.items[i], state);
+        } else {
+            reply_changed(reply, paths.items[i], state);
+        }
+    }
+    const char *fallback = tool != NULL && tool->target != NULL ? tool->target : "";
+    if (paths.count == 0 && *fallback != '\0') {
         if (is_read) {
             reply_read(reply, fallback, state);
         } else {
             reply_changed(reply, fallback, state);
         }
     }
+    list_free(&paths);
 }
 
 static void handle_tool_update(Acp *acp, Reply *reply, Json update, bool is_new)
@@ -643,10 +702,10 @@ static void handle_tool_update(Acp *acp, Reply *reply, Json update, bool is_new)
     const char *kind = tool != NULL && tool->kind != NULL ? tool->kind : "";
     const char *target = tool != NULL && tool->target != NULL ? tool->target : "";
     if (strcmp(kind, "read") == 0) {
-        report_tool_paths(reply, update, true, state, target);
+        report_tool_paths(reply, tool, update, true, state);
     } else if (strcmp(kind, "edit") == 0 || strcmp(kind, "delete") == 0
                || strcmp(kind, "move") == 0) {
-        report_tool_paths(reply, update, false, state, target);
+        report_tool_paths(reply, tool, update, false, state);
     } else if (strcmp(kind, "execute") == 0) {
         reply_ran(reply, target, state);
     } else if (state == TOOL_STARTED && strcmp(kind, "think") != 0) {
@@ -721,12 +780,6 @@ static void handle_update(Acp *acp, Reply *reply, Json params)
         handle_tool_update(acp, reply, update, true);
     } else if (json_is(kind, "tool_call_update")) {
         handle_tool_update(acp, reply, update, false);
-    } else if (json_is(kind, "token_usage")) {
-        Tokens call = read_usage(json_member(update, "usage"));
-        if (call.known) {
-            reply->tokens = acp->had_token_usage ? tokens_sum(reply->tokens, call) : call;
-            acp->had_token_usage = true;
-        }
     }
 }
 
@@ -736,10 +789,9 @@ static bool is_read_kind(const char *kind)
         || strcmp(kind, "think") == 0 || strcmp(kind, "fetch") == 0;
 }
 
-static bool is_edit_kind(const char *kind)
+static bool is_write_kind(const char *kind)
 {
-    return is_read_kind(kind) || strcmp(kind, "edit") == 0
-        || strcmp(kind, "delete") == 0 || strcmp(kind, "move") == 0;
+    return strcmp(kind, "edit") == 0 || strcmp(kind, "delete") == 0 || strcmp(kind, "move") == 0;
 }
 
 static char *find_option(Json options, const char *kind)
@@ -764,15 +816,32 @@ static void handle_permission(Acp *acp, Json id, Json params)
     char *inline_kind = json_string(json_member(tool_call, "kind"));
     const char *kind = inline_kind != NULL && *inline_kind != '\0' ? inline_kind
         : tool != NULL && tool->kind != NULL ? tool->kind : "";
-    bool outside = (tool != NULL && tool->outside) || has_outside_path(acp->folder, tool_call);
+
+    bool has_path = tool != NULL && tool->has_path;
+    bool outside = tool != NULL && tool->outside;
+    bool has_command = tool != NULL && tool->has_command;
+    if (tool == NULL) {
+        scan_tool_paths(acp->folder, tool_call, kind, &has_path, &outside, NULL);
+        has_command = has_raw_command(json_member(tool_call, "rawInput"));
+    }
+
+    /* A read/search/think/fetch/edit call carrying a shell command without any path is
+       treated as execute so it cannot slip past CAN_READ or CAN_EDIT. */
+    if (has_command && !has_path && (is_read_kind(kind) || strcmp(kind, "edit") == 0)) {
+        kind = "execute";
+    }
 
     bool allowed = false;
     if (acp->can == CAN_RUN) {
         allowed = true;
     } else if (acp->can == CAN_EDIT) {
-        allowed = is_edit_kind(kind) && !outside;
+        if (is_write_kind(kind)) {
+            allowed = has_path && !outside;
+        } else if (is_read_kind(kind)) {
+            allowed = !outside;
+        }
     } else {
-        allowed = is_read_kind(kind);
+        allowed = is_read_kind(kind) && !outside;
     }
     free(inline_kind);
 
@@ -884,6 +953,138 @@ static void queue_effort_step(Acp *acp, Json config_options)
     free(val);
 }
 
+static const char *const readonly_modes[] = {
+    "read-only", "read_only", "readonly", "ask", "plan"
+};
+
+static bool is_readonly_mode(const char *id)
+{
+    if (id == NULL) {
+        return false;
+    }
+    for (size_t i = 0; i < sizeof(readonly_modes) / sizeof(*readonly_modes); i++) {
+        if (same_word(id, readonly_modes[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool has_word_ci(const char *text, const char *needle)
+{
+    size_t nlen = strlen(needle);
+    size_t tlen = strlen(text);
+    for (size_t i = 0; i + nlen <= tlen; i++) {
+        if (text_same(text + i, needle, nlen)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool is_bypass_mode(const char *id)
+{
+    static const char *const unsafe[] = {
+        "yolo", "bypass", "full", "danger", "unsafe", "skip", "trust",
+        "dontask", "dont-ask", "dont_ask",
+        "auto-approve", "auto_approve", "autoapprove"
+    };
+    if (id == NULL || *id == '\0') {
+        return true;
+    }
+    for (size_t i = 0; i < sizeof(unsafe) / sizeof(*unsafe); i++) {
+        if (has_word_ci(id, unsafe[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Finds the first normal (neither read-only nor approval-bypassing) select value. */
+static char *find_normal_select_value(Json options)
+{
+    Json items = json_items(options);
+    for (Json item; (item = json_next(&items)).begin != NULL;) {
+        Json nested = json_member(item, "options");
+        if (nested.begin != NULL && *nested.begin == '[') {
+            char *found = find_normal_select_value(nested);
+            if (found != NULL) {
+                return found;
+            }
+            continue;
+        }
+        char *val = json_string(json_member(item, "value"));
+        if (val != NULL && *val != '\0' && !is_readonly_mode(val) && !is_bypass_mode(val)) {
+            return val;
+        }
+        free(val);
+    }
+    return NULL;
+}
+
+static char *find_normal_mode(Json available)
+{
+    Json items = json_items(available);
+    for (Json m; (m = json_next(&items)).begin != NULL;) {
+        char *mid = json_string(json_member(m, "id"));
+        if (mid != NULL && *mid != '\0' && !is_readonly_mode(mid) && !is_bypass_mode(mid)) {
+            return mid;
+        }
+        free(mid);
+    }
+    return NULL;
+}
+
+static void plan_mode_step(Acp *acp, Json result, Json configs)
+{
+    Json opt = find_config_option(configs, "mode");
+    if (opt.begin != NULL) {
+        char *opt_id = json_string(json_member(opt, "id"));
+        char *current = json_string(json_member(opt, "currentValue"));
+        char *val = NULL;
+        if (acp->can == CAN_READ) {
+            for (size_t i = 0; i < sizeof(readonly_modes) / sizeof(*readonly_modes) && val == NULL;
+                 i++) {
+                val = find_select_value(json_member(opt, "options"), readonly_modes[i], false);
+            }
+        } else if (is_readonly_mode(current)) {
+            val = find_normal_select_value(json_member(opt, "options"));
+        }
+        if (opt_id != NULL && val != NULL && (current == NULL || strcmp(current, val) != 0)) {
+            add_step(acp, "session/set_config_option", opt_id, val, false);
+        }
+        free(opt_id);
+        free(current);
+        free(val);
+        return;
+    }
+
+    Json modes = json_member(result, "modes");
+    char *current = json_string(json_member(modes, "currentModeId"));
+    char *chosen = NULL;
+    if (acp->can == CAN_READ) {
+        for (size_t i = 0; i < sizeof(readonly_modes) / sizeof(*readonly_modes) && chosen == NULL;
+             i++) {
+            Json avail = json_items(json_member(modes, "availableModes"));
+            for (Json m; (m = json_next(&avail)).begin != NULL;) {
+                char *mid = json_string(json_member(m, "id"));
+                if (mid != NULL && same_word(mid, readonly_modes[i])) {
+                    chosen = mid;
+                    break;
+                }
+                free(mid);
+            }
+        }
+    } else if (is_readonly_mode(current)) {
+        chosen = find_normal_mode(json_member(modes, "availableModes"));
+    }
+    if (chosen != NULL && (current == NULL || strcmp(current, chosen) != 0)) {
+        add_step(acp, "session/set_mode", chosen, NULL, false);
+    }
+    free(current);
+    free(chosen);
+}
+
 static bool plan_config_steps(Acp *acp, Reply *reply, Json result)
 {
     Json configs = json_member(result, "configOptions");
@@ -920,46 +1121,7 @@ static bool plan_config_steps(Acp *acp, Reply *reply, Json result)
         free(val);
     }
 
-    if (acp->can == CAN_READ) {
-        static const char *const readonly[] = {
-            "read-only", "read_only", "readonly", "plan", "ask"
-        };
-        Json opt = find_config_option(configs, "mode");
-        if (opt.begin != NULL) {
-            char *opt_id = json_string(json_member(opt, "id"));
-            char *current = json_string(json_member(opt, "currentValue"));
-            char *val = NULL;
-            for (size_t i = 0; i < sizeof(readonly) / sizeof(*readonly) && val == NULL; i++) {
-                val = find_select_value(json_member(opt, "options"), readonly[i], false);
-            }
-            if (opt_id != NULL && val != NULL && (current == NULL || strcmp(current, val) != 0)) {
-                add_step(acp, "session/set_config_option", opt_id, val, false);
-            }
-            free(opt_id);
-            free(current);
-            free(val);
-        } else {
-            Json modes = json_member(result, "modes");
-            char *current = json_string(json_member(modes, "currentModeId"));
-            char *chosen = NULL;
-            for (size_t i = 0; i < sizeof(readonly) / sizeof(*readonly) && chosen == NULL; i++) {
-                Json avail = json_items(json_member(modes, "availableModes"));
-                for (Json m; (m = json_next(&avail)).begin != NULL;) {
-                    char *mid = json_string(json_member(m, "id"));
-                    if (mid != NULL && same_word(mid, readonly[i])) {
-                        chosen = mid;
-                        break;
-                    }
-                    free(mid);
-                }
-            }
-            if (chosen != NULL && (current == NULL || strcmp(current, chosen) != 0)) {
-                add_step(acp, "session/set_mode", chosen, NULL, false);
-            }
-            free(current);
-            free(chosen);
-        }
-    }
+    plan_mode_step(acp, result, configs);
 
     if (!changing_model) {
         queue_effort_step(acp, configs);
@@ -1096,11 +1258,9 @@ static void handle_config_result(Acp *acp, Reply *reply, Json result)
 
 static void handle_prompt_result(Acp *acp, Reply *reply, Json result)
 {
-    if (!acp->had_token_usage) {
-        Tokens turn = read_usage(json_member(result, "usage"));
-        if (turn.known) {
-            reply->tokens = turn;
-        }
+    Tokens turn = read_usage(json_member(result, "usage"));
+    if (turn.known) {
+        reply->tokens = turn;
     }
     finalize_text(reply);
     acp->phase = ACP_DONE;

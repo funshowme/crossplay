@@ -29,6 +29,7 @@ add_library(crossplay_core STATIC
     # What is in the window
     src/side.c src/talk.c src/menu.c src/start.c src/form.c src/allow.c src/setup.c src/tui.c)
 target_include_directories(crossplay_core PUBLIC src)
+target_compile_definitions(crossplay_core PUBLIC CROSSPLAY_VERSION="${PROJECT_VERSION}")
 if(WIN32)
     target_sources(crossplay_core PRIVATE
         src/files_windows.c src/process_windows.c src/terminal_windows.c)

@@ -262,13 +262,15 @@ static void test_permissions(void)
     CHECK(turn.reply.ran.count == 0);
     turn_free(&turn);
 
-    /* CAN_READ allows read, denies edit. */
-    write_text("mock/acp-5.txt", "!ask read readme.md\n!ask edit nope.txt\n");
+    /* CAN_READ allows inside read, denies outside read and denies edit. */
+    write_text("mock/acp-5.txt",
+               "!ask read readme.md\n!ask read ../secret.txt\n!ask edit nope.txt\n");
     ask.can = CAN_READ;
     turn_start(&turn, &ai, &ask, folder, 10000);
     run_to_end(&turn, 10000);
     CHECK(turn.reply.failure == FAIL_NONE);
-    CHECK_TEXT(buffer_string(&turn.reply.text), "ALLOWED:read:readme.md\nDENIED:edit:nope.txt");
+    CHECK_TEXT(buffer_string(&turn.reply.text),
+               "ALLOWED:read:readme.md\nDENIED:read:../secret.txt\nDENIED:edit:nope.txt");
     CHECK(turn.reply.read.count == 1);
     CHECK(!exists("nope.txt"));
     turn_free(&turn);
@@ -438,11 +440,15 @@ static void test_failures(void)
     CHECK(strstr(buffer_string(&turn.reply.error), "middle of the answer") != NULL);
     turn_free(&turn);
 
-    /* Never answers initialize -> timeout with clear explanation. */
+    /* Never answers initialize -> stops at init_limit as FAIL_OTHER, not FAIL_TIMEOUT. */
     write_text("mock/acp-2.txt", "!no_init\n");
-    turn_start(&turn, &ai, &ask, folder, 300);
+    uint64_t t0 = process_now_ms();
+    turn_start(&turn, &ai, &ask, folder, 10000);
+    CHECK(turn.init_limit == 60000);
+    turn.init_limit = 300;
     run_to_end(&turn, 5000);
-    CHECK(turn.reply.failure == FAIL_TIMEOUT);
+    CHECK(process_now_ms() - t0 < 3000);
+    CHECK(turn.reply.failure == FAIL_OTHER);
     CHECK(strstr(buffer_string(&turn.reply.error), "initialize") != NULL);
     turn_free(&turn);
 
