@@ -2,10 +2,11 @@
 #define CROSSPLAY_TEAM_H
 
 #include "ai.h"
+#include "lang.h"
 
 enum { MAX_MEMBERS = 8 };
 /* The job of a character without one. */
-#define USUAL_ROLE "隊員"
+#define USUAL_ROLE T("隊員", "Teammate")
 
 /* One character in the chat room and the AI that plays it. */
 typedef struct {
@@ -45,7 +46,7 @@ const char *team_name_problem(const char *name);
 /* Whether the human or a member already has this name. */
 bool team_has(const Team *team, const char *name);
 
-/* What the member may do, as a short Chinese phrase. */
+/* What the member may do, as a short phrase. */
 const char *team_can(const Member *member);
 
 /* Who is meant by the "@..." at the start of the text: the index of a member or one of these.

@@ -195,7 +195,7 @@ static void begin(Room *room, bool by_backup)
     const Ai *ai = by_backup ? member->backup : member->ai;
     Buffer prompt = {0};
     if (room->silent) {
-        buffer_text(&prompt, prompt_silent);
+        buffer_text(&prompt, prompt_silent());
     } else if (memory->session == NULL) {
         prompt_first(&prompt, &room->team, index, &room->chat);
     } else {

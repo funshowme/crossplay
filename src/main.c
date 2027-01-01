@@ -1,4 +1,5 @@
 #include "home.h"
+#include "lang.h"
 #include "prompt.h"
 #include "room.h"
 #include "setup.h"
@@ -22,7 +23,7 @@ enum {
     EXIT_STOPPED = 130
 };
 
-static const char usage[] =
+static const char usage_chinese[] =
     "Crossplay：讓不同公司的 AI 扮演角色，在終端機裡一起聊天、一起工作。\n"
     "\n"
     "用法：\n"
@@ -33,8 +34,28 @@ static const char usage[] =
     "\n"
     "選項：\n"
     "  --cwd 資料夾          使用別的專案資料夾\n"
+    "  --lang zh 或 en       用中文或英文顯示，沒寫就照系統的語言\n"
     "  --help                顯示這段說明\n"
     "  --version             顯示版本\n";
+
+static const char usage_english[] =
+    "Crossplay: AIs from different companies play characters who chat and work together\n"
+    "in your terminal.\n"
+    "\n"
+    "Usage:\n"
+    "  crossplay                open the chat room of this folder. The first time you\n"
+    "                           make a character\n"
+    "  crossplay say MESSAGE    say one thing and leave when everybody has answered.\n"
+    "                           Made for scripts\n"
+    "  crossplay check          ask every AI for a word, to see that all of them work\n"
+    "  crossplay log            print the whole conversation\n"
+    "\n"
+    "Options:\n"
+    "  --cwd FOLDER             use another project folder\n"
+    "  --lang zh|en             show Chinese or English. Without it the language of\n"
+    "                           the system decides\n"
+    "  --help                   show this text\n"
+    "  --version                show the version\n";
 
 static volatile sig_atomic_t was_interrupted;
 
@@ -112,7 +133,8 @@ static int say(Room *room, const char *text)
         if (room->speaker >= 0 && room->speaker != speaker) {
             Buffer line = {0};
             buffer_text(&line, status.color ? view_dim : "");
-            buffer_format(&line, "… %s正在回答\n", room->team.members[room->speaker].name);
+            buffer_format(&line, T("… %s正在回答\n", "… %s is answering\n"),
+                          room->team.members[room->speaker].name);
             buffer_text(&line, status.color ? view_plain : "");
             terminal_write(TO_ERROR, line.data, line.size);
             buffer_free(&line);
@@ -123,7 +145,9 @@ static int say(Room *room, const char *text)
         }
     }
     if (!room->chat.saved) {
-        terminal_print(TO_ERROR, "對話沒辦法寫進 .crossplay/chat.jsonl，所以沒有存起來。\n");
+        terminal_print(TO_ERROR, T("對話沒辦法寫進 .crossplay/chat.jsonl，所以沒有存起來。\n",
+                                   "The conversation was not saved, because .crossplay/chat.jsonl "
+                                   "cannot be written.\n"));
     }
     return stopped ? EXIT_STOPPED : room->failures != 0 || !room->chat.saved ? EXIT_FAILED
         : room_paused(room) ? EXIT_PAUSED : 0;
@@ -155,10 +179,15 @@ static int check(Room *room)
             tests[count++].member = member;
         }
     }
-    terminal_print(TO_OUTPUT, "正在請 %u 個 AI 各回一句話，大約需要半分鐘…\n", (unsigned)count);
+    terminal_print(TO_OUTPUT, count == 1
+                   ? T("正在請 %u 個 AI 回一句話，大約需要半分鐘…\n",
+                       "Asking %u AI for a word. This takes about half a minute…\n")
+                   : T("正在請 %u 個 AI 各回一句話，大約需要半分鐘…\n",
+                       "Asking %u AIs for a word each. This takes about half a minute…\n"),
+                   (unsigned)count);
     for (size_t i = 0; i < count; i++) {
         Ask ask = {
-            .prompt = prompt_check,
+            .prompt = prompt_check(),
             .model = tests[i].model,
             .effort = tests[i].member->effort,
             .command = tests[i].member->command,
@@ -184,14 +213,16 @@ static int check(Room *room)
             Buffer line = {0};
             bool ok = turn->reply.failure == FAIL_NONE;
             failed += !ok;
-            buffer_format(&line, "  %s %s%s%s", ok ? "可以用" : "不能用", tests[i].ai->name,
+            buffer_format(&line, "  %s %s%s%s", ok ? T("可以用", "works ")
+                          : T("不能用", "failed"), tests[i].ai->name,
                           tests[i].model == NULL ? "" : " ",
                           tests[i].model == NULL ? "" : tests[i].model);
             if (!ok) {
-                buffer_text(&line, "：");
+                buffer_text(&line, T("：", ": "));
                 room_explain(&line, tests[i].ai, tests[i].member, turn->reply.failure);
                 if (turn->reply.error.size != 0) {
-                    buffer_format(&line, "\n         原始訊息：%s", turn->reply.error.data);
+                    buffer_format(&line, T("\n         原始訊息：%s", "\n         Its own words: %s"),
+                                  turn->reply.error.data);
                 }
             }
             buffer_text(&line, "\n");
@@ -214,7 +245,7 @@ static int print_log(const Room *room)
         print_message(room, i, view);
     }
     if (room->chat.count == 0) {
-        terminal_print(TO_ERROR, "還沒有任何對話。\n");
+        terminal_print(TO_ERROR, T("還沒有任何對話。\n", "Nobody has said anything yet.\n"));
     }
     return 0;
 }
@@ -243,12 +274,15 @@ static bool is_too_big(const char *folder)
 static int explain_end(TuiResult result)
 {
     if (result == TUI_CANCELED) {
-        terminal_print(TO_ERROR, "已經離開，沒有存任何東西。\n");
+        terminal_print(TO_ERROR, T("已經離開，沒有存任何東西。\n", "You left. Nothing was saved.\n"));
         return EXIT_STOPPED;
     }
     if (result == TUI_UNUSABLE) {
-        terminal_print(TO_ERROR, "這個終端機沒辦法顯示聊天室，請改用 Windows Terminal。"
-                       "已經有角色的話，也可以用 crossplay say。\n");
+        terminal_print(TO_ERROR, T("這個終端機沒辦法顯示聊天室，請改用 Windows Terminal。"
+                                   "已經有角色的話，也可以用 crossplay say。\n",
+                                   "This terminal cannot show the chat room. Please use Windows "
+                                   "Terminal. If you already have characters, crossplay say "
+                                   "works too.\n"));
         return EXIT_USAGE;
     }
     return 0;
@@ -279,18 +313,25 @@ static int run(const char *command, const char *text, const char *cwd)
 {
     char *folder = folder_resolve(cwd == NULL ? "." : cwd);
     if (folder == NULL) {
-        terminal_print(TO_ERROR, "找不到資料夾：%s\n", cwd == NULL ? "." : cwd);
+        terminal_print(TO_ERROR, T("找不到資料夾：%s\n", "There is no such folder: %s\n"),
+                       cwd == NULL ? "." : cwd);
         return EXIT_USAGE;
     }
     if (cwd == NULL && is_too_big(folder)) {
-        terminal_print(TO_ERROR, "這裡是你的家目錄或整個磁碟，AI 會看到很多不相關的檔案。\n"
-                       "請先用 cd 進到專案資料夾，或用 --cwd 指定資料夾。\n");
+        terminal_print(TO_ERROR, T("這裡是你的家目錄或整個磁碟，AI 會看到很多不相關的檔案。\n"
+                                   "請先用 cd 進到專案資料夾，或用 --cwd 指定資料夾。\n",
+                                   "This is your home folder or a whole disk, where the AIs would "
+                                   "see many files that do not matter.\n"
+                                   "Please go to a project folder with cd, or name one with "
+                                   "--cwd.\n"));
         free(folder);
         return EXIT_USAGE;
     }
     bool chat = command == NULL;
     if (chat && !terminal_interactive()) {
-        terminal_print(TO_ERROR, "聊天室要在終端機視窗裡打開。寫在腳本裡請用 crossplay say。\n");
+        terminal_print(TO_ERROR, T("聊天室要在終端機視窗裡打開。寫在腳本裡請用 crossplay say。\n",
+                                   "The chat room needs a terminal window. In a script, please "
+                                   "use crossplay say.\n"));
         free(folder);
         return EXIT_USAGE;
     }
@@ -330,19 +371,22 @@ static int command_main(int argc, char **argv)
     const char *cwd = NULL;
     Buffer text = {0};
     bool valid = true;
+    bool help = false;
+    lang_detect();
+    /* "--help" still goes on, because "--lang" may come after it. */
     for (int i = 1; i < argc && valid; i++) {
         const char *word = argv[i];
         if (command == NULL && (strcmp(word, "--help") == 0 || strcmp(word, "-h") == 0)) {
-            terminal_write(TO_OUTPUT, usage, strlen(usage));
-            return 0;
-        }
-        if (command == NULL && strcmp(word, "--version") == 0) {
+            help = true;
+        } else if (command == NULL && strcmp(word, "--version") == 0) {
             terminal_print(TO_OUTPUT, "crossplay %s\n", CROSSPLAY_VERSION);
             return 0;
-        }
-        if (strcmp(word, "--cwd") == 0) {
+        } else if (strcmp(word, "--cwd") == 0) {
             valid = i + 1 < argc && *argv[i + 1] != '\0';
             cwd = argv[++i];
+        } else if (strcmp(word, "--lang") == 0) {
+            valid = i + 1 < argc && lang_set(argv[i + 1]);
+            i++;
         } else if (command == NULL) {
             valid = strcmp(word, "say") == 0 || strcmp(word, "check") == 0
                 || strcmp(word, "log") == 0;
@@ -351,6 +395,12 @@ static int command_main(int argc, char **argv)
             valid = strcmp(command, "say") == 0;
             buffer_format(&text, "%s%s", text.size == 0 ? "" : " ", word);
         }
+    }
+    const char *usage = T(usage_chinese, usage_english);
+    if (help) {
+        terminal_write(TO_OUTPUT, usage, strlen(usage));
+        buffer_free(&text);
+        return 0;
     }
     const char *message = buffer_string(&text);
     if (command != NULL && strcmp(command, "say") == 0) {

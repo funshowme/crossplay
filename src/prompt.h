@@ -12,8 +12,8 @@ void prompt_first(Buffer *out, const Team *team, size_t member, const Chat *chat
 void prompt_next(Buffer *out, const Team *team, size_t member, const Chat *chat, size_t seen,
                  const Ai *ai);
 /* For an AI that worked but did not say anything. */
-extern const char prompt_silent[];
+const char *prompt_silent(void);
 /* A tiny question that only checks whether an AI answers. */
-extern const char prompt_check[];
+const char *prompt_check(void);
 
 #endif
