@@ -214,7 +214,7 @@ static int check(Room *room)
             bool ok = turn->reply.failure == FAIL_NONE;
             failed += !ok;
             buffer_format(&line, "  %s %s%s%s", ok ? T("可以用", "works ")
-                          : T("不能用", "failed"), tests[i].ai->name,
+                          : T("不能用", "failed"), ai_name(tests[i].ai),
                           tests[i].model == NULL ? "" : " ",
                           tests[i].model == NULL ? "" : tests[i].model);
             if (!ok) {

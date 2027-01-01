@@ -1,5 +1,6 @@
 #include "turn.h"
 #include "files.h"
+#include "lang.h"
 #include "text.h"
 
 #include <stdlib.h>
@@ -79,8 +80,10 @@ void turn_start(Turn *turn, const Ai *ai, const Ask *ask, const char *folder, ui
     if (launch.input_file && !write_input_file(turn, &launch, folder)) {
         turn->input_failed = true;
         turn->reply.failure = FAIL_OTHER;
-        buffer_text(&turn->reply.error, "沒辦法把訊息寫進 .crossplay 資料夾，"
-                    "請確認磁碟還有空間，而且你可以在那裡建立檔案");
+        buffer_text(&turn->reply.error, T("沒辦法把訊息寫進 .crossplay 資料夾，"
+                    "請確認磁碟還有空間，而且你可以在那裡建立檔案",
+                    "The message could not be written into the .crossplay folder. Please check that "
+                    "the disk has space and that you may create files there"));
         launch_free(&launch);
         return;
     }
@@ -96,7 +99,7 @@ void turn_start(Turn *turn, const Ai *ai, const Ask *ask, const char *folder, ui
     if (!turn->working) {
         remove_input_file(turn);
         turn->reply.failure = FAIL_OTHER;
-        buffer_text(&turn->reply.error, "程式無法啟動");
+        buffer_text(&turn->reply.error, T("程式無法啟動", "The program could not be started"));
     }
 }
 

@@ -1,4 +1,5 @@
 #include "ai.h"
+#include "lang.h"
 #include "process.h"
 #include "text.h"
 
@@ -10,17 +11,21 @@ enum { MAX_LISTED = 100, MAX_COMMAND = 200, MAX_ERROR = 600 };   /* the last two
 static void custom_prepare(Launch *launch, const Ask *ask);
 
 const Ai ais[AI_COUNT] = {
-    {"claude", "Claude", "claude", "CROSSPLAY_CLAUDE", "執行 claude，再輸入 /login",
+    {"claude", "Claude", "claude", "CROSSPLAY_CLAUDE",
+     {"執行 claude，再輸入 /login", "run claude, then type /login"},
      true, claude_prepare, claude_event},
-    {"codex", "Codex", "codex", "CROSSPLAY_CODEX", "執行 codex login",
+    {"codex", "Codex", "codex", "CROSSPLAY_CODEX", {"執行 codex login", "run codex login"},
      true, codex_prepare, codex_event},
-    {"agy", "Antigravity", "agy", "CROSSPLAY_AGY", "執行一次 agy，照畫面登入",
+    {"agy", "Antigravity", "agy", "CROSSPLAY_AGY",
+     {"執行一次 agy，照畫面登入", "run agy once and follow the steps"},
      true, agy_prepare, agy_event},
-    {"opencode", "OpenCode", "opencode", "CROSSPLAY_OPENCODE", "執行 opencode auth login",
+    {"opencode", "OpenCode", "opencode", "CROSSPLAY_OPENCODE",
+     {"執行 opencode auth login", "run opencode auth login"},
      false, opencode_prepare, opencode_event},
-    {"grok", "Grok", "grok", "CROSSPLAY_GROK", "執行 grok login",
+    {"grok", "Grok", "grok", "CROSSPLAY_GROK", {"執行 grok login", "run grok login"},
      true, grok_prepare, claude_event},
-    {"custom", "自訂程式", NULL, NULL, "照那個程式的說明登入",
+    {"custom", "自訂程式", NULL, NULL,
+     {"照那個程式的說明登入", "sign in the way that program explains"},
      false, custom_prepare, NULL}
 };
 
@@ -32,6 +37,16 @@ const Ai *ai_find(const char *id)
         }
     }
     return NULL;
+}
+
+const char *ai_name(const Ai *ai)
+{
+    return ai->program == NULL ? T("自訂程式", "Custom program") : ai->name;
+}
+
+const char *ai_login(const Ai *ai)
+{
+    return ai->login[lang_english];
 }
 
 static char *program_of(const Ai *ai)
@@ -274,7 +289,7 @@ void reply_changed(Reply *reply, const char *path, ToolState state)
     Buffer name = {0};
     add_short_path(&name, reply->folder, path);
     if (state == TOOL_STARTED) {
-        set_status(reply, "正在修改", buffer_string(&name));
+        set_status(reply, T("正在修改", "changing"), buffer_string(&name));
     } else if (state == TOOL_DONE) {
         add_to(&reply->changed, buffer_string(&name));
     }
@@ -288,10 +303,10 @@ void reply_ran(Reply *reply, const char *command, ToolState state)
     text_clean(&clean, command, strlen(command));
     text_fit(&line, buffer_string(&clean), MAX_COMMAND);
     if (state == TOOL_STARTED) {
-        set_status(reply, "正在執行", buffer_string(&line));
+        set_status(reply, T("正在執行", "running"), buffer_string(&line));
     } else if (line.size != 0) {
         if (state == TOOL_FAILED) {
-            buffer_text(&line, "（沒有成功）");
+            buffer_text(&line, T("（沒有成功）", " (failed)"));
         }
         add_to(&reply->ran, line.data);
     }
@@ -349,7 +364,7 @@ void reply_tool(Reply *reply, Json name, Json input, ToolState state)
         if (tool != NULL && state == TOOL_STARTED) {
             Buffer clean = {0};
             text_clean(&clean, tool, strlen(tool));
-            set_status(reply, "正在使用工具", buffer_string(&clean));
+            set_status(reply, T("正在使用工具", "using"), buffer_string(&clean));
             buffer_free(&clean);
         }
         free(tool);
@@ -367,7 +382,8 @@ void reply_tool(Reply *reply, Json name, Json input, ToolState state)
         } else {
             text_clean(&shown, target, strlen(target));
         }
-        set_status(reply, tools[i].act == ACT_READ ? "正在讀取" : "正在搜尋", buffer_string(&shown));
+        set_status(reply, tools[i].act == ACT_READ ? T("正在讀取", "reading")
+                   : T("正在搜尋", "searching for"), buffer_string(&shown));
         buffer_free(&shown);
     }
     free(target);

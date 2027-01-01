@@ -1,4 +1,5 @@
 #include "view.h"
+#include "lang.h"
 #include "text.h"
 
 #include <limits.h>
@@ -249,18 +250,19 @@ static void put_text(Buffer *out, const Team *team, const char *text, View view)
 static void add_work(Buffer *out, const Message *message)
 {
     if (message->changed.count != 0) {
-        buffer_text(out, "改了 ");
+        buffer_text(out, T("改了 ", "changed "));
         for (size_t i = 0; i < message->changed.count; i++) {
-            buffer_format(out, "%s%s", i == 0 ? "" : "、", message->changed.items[i]);
+            buffer_format(out, "%s%s", i == 0 ? "" : T("、", ", "), message->changed.items[i]);
         }
     }
     if (message->ran.count != 0) {
-        buffer_text(out, message->changed.count != 0 ? "；" : "");
+        buffer_text(out, message->changed.count != 0 ? T("；", "; ") : "");
         size_t count = message->ran.count;
         if (count == 1) {
-            buffer_text(out, "執行了 ");
+            buffer_text(out, T("執行了 ", "ran "));
         } else {
-            buffer_format(out, "執行了 %u 個指令，最後是 ", (unsigned)count);
+            buffer_format(out, T("執行了 %u 個指令，最後是 ",
+                                 "ran %u commands, the last one: "), (unsigned)count);
         }
         text_fit(out, message->ran.items[count - 1], 60);
     }
@@ -292,8 +294,8 @@ static void put_name(Buffer *out, const Team *team, const Message *message, View
         buffer_format(out, " · %s", team->members[index].role);
     }
     if (ai != NULL) {
-        buffer_format(out, "（%s%s）", ai->name,
-                      index >= 0 && ai != team->members[index].ai ? " 代打" : "");
+        buffer_format(out, T("（%s%s）", " (%s%s)"), ai_name(ai),
+                      index >= 0 && ai != team->members[index].ai ? T(" 代打", ", backup") : "");
     }
     if (view.time) {
         buffer_format(out, "  %s", message->time == NULL ? "" : message->time);
@@ -310,9 +312,10 @@ void view_message(Buffer *out, const Team *team, const Message *message, View vi
         if (view.time && message->time != NULL) {
             buffer_format(out, "%s  ", message->time);
         }
-        buffer_format(out, "%s：%s\n", message->name == NULL ? "系統" : message->name, message->text);
+        buffer_format(out, T("%s：%s\n", "%s: %s\n"),
+                      message->name == NULL ? T("系統", "System") : message->name, message->text);
         if (work.size != 0) {
-            buffer_format(out, "（%s）\n", work.data);
+            buffer_format(out, T("（%s）\n", "(%s)\n"), work.data);
         }
     } else if (message->name == NULL) {
         for (const char *line = message->text; *line != '\0';) {
@@ -405,24 +408,25 @@ static void add_number(Buffer *out, uint64_t number)
 static void add_usage(Buffer *out, const Usage *usage)
 {
     if (usage->replies == 0) {
-        buffer_text(out, "還沒回答");
+        buffer_text(out, T("還沒回答", "no answers yet"));
         return;
     }
-    buffer_format(out, "回答了 %u 次", (unsigned)usage->replies);
+    buffer_format(out, usage->replies == 1 ? T("回答了 %u 次", "%u answer")
+                  : T("回答了 %u 次", "%u answers"), (unsigned)usage->replies);
     if (usage->counted == 0) {
         return;
     }
     if (usage->total.known) {
-        buffer_text(out, " · 輸入 ");
+        buffer_text(out, T(" · 輸入 ", " · input "));
         add_number(out, usage->total.input);
-        buffer_text(out, "、輸出 ");
+        buffer_text(out, T("、輸出 ", ", output "));
         add_number(out, usage->total.output);
-        buffer_text(out, " token");
+        buffer_text(out, T(" token", " tokens"));
     } else {
-        buffer_text(out, " · 用量總和過大，無法顯示");
+        buffer_text(out, T(" · 用量總和過大，無法顯示", " · the total is too big to show"));
     }
     if (usage->counted < usage->replies) {
-        buffer_format(out, "（只計其中 %u 次）", (unsigned)usage->counted);
+        buffer_format(out, T("（只計其中 %u 次）", " (counted for %u only)"), (unsigned)usage->counted);
     }
 }
 
@@ -455,16 +459,16 @@ void view_who(Buffer *out, const Team *team, const Chat *chat, View view)
     for (size_t i = 0; i < team->count; i++) {
         const Member *member = &team->members[i];
         Buffer text = {0};
-        buffer_text(&text, member->ai->name);
+        buffer_text(&text, ai_name(member->ai));
         if (member->model != NULL) {
             buffer_format(&text, " %s", member->model);
         }
         if (member->command != NULL) {
-            buffer_format(&text, "：%s", member->command);
+            buffer_format(&text, T("：%s", ": %s"), member->command);
         }
-        buffer_format(&text, "，%s", team_can(member));
+        buffer_format(&text, T("，%s", ", %s"), team_can(member));
         if (member->backup != NULL) {
-            buffer_format(&text, "（%s 代打）", member->backup->name);
+            buffer_format(&text, T("（%s 代打）", " (backup: %s)"), ai_name(member->backup));
         }
         Cells cells = {0};
         add_column(&cells, member->name, names, MEMBER * ((int)i + 1));

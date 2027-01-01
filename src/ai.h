@@ -71,10 +71,10 @@ typedef struct {
 /* One kind of AI. Each ai_*.c file fills in how to talk to one command-line program. */
 typedef struct {
     const char *id;         /* the word used in team.ini */
-    const char *name;
+    const char *name;       /* for humans; see ai_name */
     const char *program;
     const char *variable;   /* environment variable with the path of another program */
-    const char *login;      /* how the human signs in */
+    const char *login[2];   /* how the human signs in, in Chinese and in English */
     bool guarded;           /* checks commands itself, so "run" is a reasonable default */
     void (*prepare)(Launch *launch, const Ask *ask);
     void (*event)(Reply *reply, Json event);    /* NULL when the output is plain text */
@@ -85,6 +85,9 @@ extern const Ai ais[AI_COUNT];
 
 /* Returns NULL for an unknown word. */
 const Ai *ai_find(const char *id);
+/* The names are the same in every language, but not the one of "custom". */
+const char *ai_name(const Ai *ai);
+const char *ai_login(const Ai *ai);
 bool ai_installed(const Ai *ai);
 /* Returns a session id safe to pass as an argument, or NULL. The caller frees it. */
 char *ai_session(Json id);

@@ -1,6 +1,7 @@
 #include "setup.h"
 #include "files.h"
 #include "home.h"
+#include "lang.h"
 #include "terminal.h"
 #include "text.h"
 #include "view.h"
@@ -35,18 +36,24 @@ static char *list_rights(const Team *team)
 static bool confirm(const Team *team, bool ask)
 {
     if (!ask) {
-        terminal_print(TO_ERROR, "你還沒有同意過這份名單裡的程式和權限。"
-                       "請先執行一次 crossplay，看過名單再決定要不要使用。\n");
+        terminal_print(TO_ERROR, T("你還沒有同意過這份名單裡的程式和權限。"
+                       "請先執行一次 crossplay，看過名單再決定要不要使用。\n",
+                       "You have not agreed to the programs and rights of this team yet. Please "
+                       "run crossplay once, look at the team and decide whether to use it.\n"));
         return false;
     }
     Buffer out = {0};
-    buffer_text(&out, "這份名單裡的程式或權限，你還沒有同意過：\n\n");
+    buffer_text(&out, T("這份名單裡的程式或權限，你還沒有同意過：\n\n",
+                        "You have not agreed to the programs or rights of this team yet:\n\n"));
     view_members(&out, team, (View){0});
-    buffer_text(&out, "\n同意後，它們就能照上面寫的權限，讀寫這個資料夾或執行指令。\n");
+    buffer_text(&out, T("\n同意後，它們就能照上面寫的權限，讀寫這個資料夾或執行指令。\n",
+                        "\nIf you agree, they can read and write this folder or run commands, as "
+                        "far as it says above.\n"));
     terminal_write(TO_OUTPUT, out.data, out.size);
     buffer_free(&out);
     Buffer answer = {0};
-    bool yes = terminal_ask("要使用這份名單嗎？要的話請輸入 y：", &answer)
+    bool yes = terminal_ask(T("要使用這份名單嗎？要的話請輸入 y：", "Use this team? Type y for yes: "),
+                            &answer)
         && (strcmp(buffer_string(&answer), "y") == 0 || strcmp(buffer_string(&answer), "Y") == 0);
     buffer_free(&answer);
     return yes;
@@ -68,7 +75,9 @@ static bool agree(const char *folder, const Team *team, bool ask)
 static bool can_create(bool ask)
 {
     if (!ask) {
-        terminal_print(TO_ERROR, "這個資料夾還沒有角色。請先執行 crossplay 創一個。\n");
+        terminal_print(TO_ERROR, T("這個資料夾還沒有角色。請先執行 crossplay 創一個。\n",
+                                   "This folder has no characters yet. Please run crossplay to make "
+                                   "one.\n"));
         return false;
     }
     for (size_t i = 0; i < AI_COUNT; i++) {
@@ -76,8 +85,11 @@ static bool can_create(bool ask)
             return true;
         }
     }
-    terminal_print(TO_ERROR, "這台電腦找不到可以用的 AI。請先安裝並登入至少一個命令列工具：\n"
-                   "claude、codex、agy（Antigravity）、opencode 或 grok。安裝方式請看 README。\n");
+    terminal_print(TO_ERROR, T("這台電腦找不到可以用的 AI。請先安裝並登入至少一個命令列工具：\n"
+                   "claude、codex、agy（Antigravity）、opencode 或 grok。安裝方式請看 README。\n",
+                   "There is no AI on this computer. Please install at least one of these "
+                   "command-line tools and sign in:\n"
+                   "claude, codex, agy (Antigravity), opencode or grok. The README explains how.\n"));
     return false;
 }
 
@@ -118,7 +130,8 @@ Setup setup_project(const char *folder, bool ask, Team *team)
     *team = (Team){0};
     FileResult result = file_read(roster, &text);
     if (result == FILE_ERROR) {
-        terminal_print(TO_ERROR, "讀不到 .crossplay/team.ini。\n");
+        terminal_print(TO_ERROR, T("讀不到 .crossplay/team.ini。\n",
+                                   ".crossplay/team.ini cannot be read.\n"));
     } else if (result == FILE_OK && !team_parse(team, buffer_string(&text), &problem)) {
         terminal_print(TO_ERROR, ".crossplay/team.ini %s\n", problem.data);
     } else if (team->count != 0) {
@@ -184,7 +197,7 @@ bool setup_add(const char *folder, const Team *team, const Member *member, Buffe
     buffer_add(&old, added.data, added.size);
     buffer_text(problem, ".crossplay/team.ini ");
     if (result == FILE_ERROR) {
-        buffer_text(problem, "讀不到，所以沒辦法存。");
+        buffer_text(problem, T("讀不到，所以沒辦法存。", "cannot be read, so nothing was saved."));
     } else if (team_parse(&changed, old.data, problem)) {
         team_free(&changed);
         /* A file that is there already only gets longer, so that no change of the human is lost.
@@ -192,7 +205,9 @@ bool setup_add(const char *folder, const Team *team, const Member *member, Buffe
         ok = result == FILE_MISSING ? write_new(folder, roster, &added)
             : (team->count != 0 || !file_is_link(roster))
                 && file_append(roster, added.data, added.size);
-        buffer_text(problem, "沒辦法存，請確認你可以在這個資料夾裡建立檔案。");
+        buffer_text(problem, T("沒辦法存，請確認你可以在這個資料夾裡建立檔案。",
+                               "cannot be saved. Please check that you may create files in this "
+                               "folder."));
     }
     if (ok) {
         buffer_clear(problem);
