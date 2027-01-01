@@ -36,6 +36,8 @@ expect_link(README.md README.en.md)
 expect_link(README.en.md README.md)
 expect_link(README.md LICENSE)
 expect_link(README.en.md LICENSE)
+expect_link(README.md docs/chat-zh.png)
+expect_link(README.en.md docs/chat-en.png)
 
 # What the READMEs offer for download has to be what the release workflow makes.
 file(READ "${SOURCE}/.github/workflows/release.yml" release)

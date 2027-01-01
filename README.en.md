@@ -12,7 +12,11 @@ Claude can be your product manager, Codex your engineer, Antigravity your tester
 2. [Build and install Crossplay](#2-installation), then run `crossplay` in your project folder.
 3. If you agree to let the team edit files and run commands, press Enter to start chatting.
 
-This is part of a real conversation (shortened, and translated from Chinese). AIs from three companies play the three characters:
+## What it looks like
+
+![The chat room: three characters and the files they changed on the left, the conversation on the right, and the place to type at the bottom](docs/chat-en.png)
+
+The conversation in the picture is only an example. This is part of a real one (shortened, and translated from Chinese). AIs from three companies play the three characters:
 
 ```text
 Ama · Designer (OpenCode)
@@ -256,7 +260,7 @@ To select text with the mouse, hold Shift while you drag (Fn in the Terminal of 
 | `/stop` | The same as Esc |
 | `/quit` | Leave. The conversation stays and goes on next time |
 
-If a message starts with `/` and English letters, it counts as a command when the letters are followed by whitespace, a non-ASCII character or the end of the message. It never goes to an AI, even when it is misspelled. To send a message like that, put a space in front of it.
+A message that starts with `/` and a word, such as `/edit` or `/edit Ade`, is a command. It never goes to an AI, even when it is misspelled. A path such as `/src/main.c` is not a command and is sent as usual. To send a message that looks like a command, put a space in front of it.
 
 ### Usage
 
