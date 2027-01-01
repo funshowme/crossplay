@@ -675,7 +675,28 @@ static Tokens read_usage(Json usage)
     if (out.begin == NULL) {
         out = json_member(usage, "output_tokens");
     }
-    return tokens_read(in, out);
+    Tokens base = tokens_read(in, out);
+    if (!base.known) {
+        return (Tokens){0};
+    }
+    /* Some agents (such as OpenCode ACP) keep cached input and thought tokens out of
+       inputTokens/outputTokens while including them in totalTokens. */
+    uint64_t total = 0;
+    Json total_json = json_member(usage, "totalTokens");
+    if (total_json.begin == NULL) {
+        total_json = json_member(usage, "total_tokens");
+    }
+    if (json_uint64(total_json, &total)
+        && base.input <= total && base.output < total - base.input) {
+        Tokens extra = base;
+        if (tokens_add_optional(&extra.input, json_member(usage, "cachedReadTokens"))
+            && tokens_add_optional(&extra.input, json_member(usage, "cachedWriteTokens"))
+            && tokens_add_optional(&extra.output, json_member(usage, "thoughtTokens"))
+            && extra.input <= total && extra.output == total - extra.input) {
+            return extra;
+        }
+    }
+    return base;
 }
 
 static void handle_update(Acp *acp, Reply *reply, Json params)

@@ -664,6 +664,102 @@ static void test_errors_stop_reasons_and_robustness(void)
     reply_free(&reply);
 }
 
+static void test_opencode_acp_transcript(void)
+{
+    /* Replay real opencode acp v2.7.0 quirks: extra sessionCapabilities/_meta/authMethods,
+       both configOptions and modes, effort without "medium", available_commands_update,
+       session_info_update, messageId on chunks, usage_update, and non-overlapping
+       cachedReadTokens/thoughtTokens in prompt result usage. */
+    Acp acp;
+    Reply reply = {.folder = "/tmp/work"};
+    Ask ask = {.prompt = "Say hello.", .effort = "medium", .can = CAN_READ};
+    acp_start(&acp, &ask, "/tmp/work");
+    free(take_line(&acp));
+
+    feed(&acp, &reply,
+         "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1,"
+         "\"agentCapabilities\":{\"loadSession\":true,"
+         "\"sessionCapabilities\":{\"additionalDirectories\":{},\"close\":{},\"delete\":{},"
+         "\"fork\":{},\"list\":{},\"resume\":{}},\"_meta\":{\"opencode/child\":true}},"
+         "\"authMethods\":[{\"id\":\"opencode-login\",\"name\":\"Login\"}],"
+         "\"_meta\":{\"steering\":{\"supported\":true}},"
+         "\"agentInfo\":{\"name\":\"OpenCode\",\"version\":\"2.7.0\"}}}");
+    char *msg = take_line(&acp);
+    CHECK(msg != NULL && json_is(json_member(json_parse(msg), "method"), "session/new"));
+    free(msg);
+
+    feed(&acp, &reply,
+         "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"ses_real123\","
+         "\"configOptions\":["
+         "{\"id\":\"model\",\"name\":\"Model\",\"category\":\"model\",\"type\":\"select\","
+         "\"currentValue\":\"opencode/fast\",\"options\":[{\"value\":\"opencode/fast\","
+         "\"name\":\"Fast\"}]},"
+         "{\"id\":\"effort\",\"name\":\"Effort\",\"category\":\"thought_level\","
+         "\"type\":\"select\",\"currentValue\":\"default\","
+         "\"options\":[{\"value\":\"low\",\"name\":\"Low\"},"
+         "{\"value\":\"high\",\"name\":\"High\"},{\"value\":\"default\",\"name\":\"Default\"}]},"
+         "{\"id\":\"mode\",\"name\":\"Session Mode\",\"category\":\"mode\",\"type\":\"select\","
+         "\"currentValue\":\"build\",\"options\":[{\"value\":\"build\",\"name\":\"Build\"},"
+         "{\"value\":\"plan\",\"name\":\"Plan\"}]}],"
+         "\"modes\":{\"currentModeId\":\"build\",\"availableModes\":["
+         "{\"id\":\"build\",\"name\":\"Build\"},{\"id\":\"plan\",\"name\":\"Plan\"}]}}}");
+    feed(&acp, &reply,
+         "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+         "\"sessionId\":\"ses_real123\",\"update\":{\"sessionUpdate\":"
+         "\"available_commands_update\",\"availableCommands\":[{\"name\":\"init\"}]}}}");
+
+    /* Prefers configOptions mode switch to plan and skips absent "medium" effort. */
+    msg = take_line(&acp);
+    CHECK(msg != NULL && json_is(json_member(json_parse(msg), "method"),
+                                 "session/set_config_option"));
+    CHECK(json_is(json_member(json_member(json_parse(msg), "params"), "configId"), "mode"));
+    CHECK(json_is(json_member(json_member(json_parse(msg), "params"), "value"), "plan"));
+    free(msg);
+
+    feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"configOptions\":[]}}");
+    msg = take_line(&acp);
+    CHECK(msg != NULL && json_is(json_member(json_parse(msg), "method"), "session/prompt"));
+    free(msg);
+
+    feed(&acp, &reply,
+         "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+         "\"sessionId\":\"ses_real123\",\"update\":{\"sessionUpdate\":\"session_info_update\","
+         "\"title\":\"Greeting\"}}}");
+    feed(&acp, &reply,
+         "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+         "\"sessionId\":\"ses_real123\",\"update\":{\"sessionUpdate\":\"agent_thought_chunk\","
+         "\"messageId\":\"msg_1:reasoning:0\",\"content\":{\"type\":\"text\",\"text\":\"hmm\"}}}}");
+    feed(&acp, &reply,
+         "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+         "\"sessionId\":\"ses_real123\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\","
+         "\"messageId\":\"msg_1\",\"content\":{\"type\":\"text\",\"text\":\"Hello!\"}}}}");
+    feed(&acp, &reply,
+         "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
+         "\"sessionId\":\"ses_real123\",\"update\":{\"sessionUpdate\":\"usage_update\","
+         "\"used\":8084,\"size\":200000,\"cost\":{\"amount\":0,\"currency\":\"USD\"}}}}");
+    feed(&acp, &reply,
+         "{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{\"stopReason\":\"end_turn\","
+         "\"usage\":{\"inputTokens\":3718,\"outputTokens\":3,\"totalTokens\":8084,"
+         "\"thoughtTokens\":11,\"cachedReadTokens\":4352},\"_meta\":{}}}");
+
+    CHECK(acp.phase == ACP_DONE && reply.finished && reply.failure == FAIL_NONE);
+    CHECK_TEXT(reply.session, "ses_real123");
+    CHECK_TEXT(buffer_string(&reply.text), "Hello!");
+    CHECK(reply.tokens.known && reply.tokens.input == 8070 && reply.tokens.output == 14);
+    acp_free(&acp);
+    reply_free(&reply);
+
+    /* Spec-inclusive usage (inputTokens includes cachedReadTokens) is not double-counted. */
+    start_at_prompt(&acp, &reply, CAN_READ, "/tmp/work");
+    feed(&acp, &reply,
+         "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"stopReason\":\"end_turn\","
+         "\"usage\":{\"inputTokens\":18000,\"outputTokens\":3000,\"totalTokens\":21000,"
+         "\"cachedReadTokens\":12000}}}");
+    CHECK(reply.tokens.known && reply.tokens.input == 18000 && reply.tokens.output == 3000);
+    acp_free(&acp);
+    reply_free(&reply);
+}
+
 int main(void)
 {
     lang_english = false;
@@ -674,5 +770,6 @@ int main(void)
     test_modes_models_and_effort();
     test_permissions();
     test_errors_stop_reasons_and_robustness();
+    test_opencode_acp_transcript();
     return check_failures != 0;
 }

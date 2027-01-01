@@ -165,7 +165,7 @@ void launch_ask(Launch *launch, const Ai *ai, const Ask *ask)
 {
     *launch = (Launch){0};
     if (ai->program != NULL) {
-        char *program = ai->variable == NULL ? copy_text(ai->program) : program_of(ai);
+        char *program = program_of(ai);
         launch_add(launch, program);
         free(program);
     }
