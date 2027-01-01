@@ -381,11 +381,10 @@ void room_explain(Buffer *out, const Ai *ai, const Member *member, Failure failu
                              "%s has reached its usage limit. Wait until the quota resets"), name);
         break;
     case FAIL_MODEL:
-        buffer_format(out, T("%s 不能用現在這個模型，請在 .crossplay/team.ini 換一個，"
-                             "例如 ai = %s 模型名稱",
-                             "%s cannot use this model. Please choose another one in "
-                             ".crossplay/team.ini, for example ai = %s model-name"),
-                      name, ai->id);
+        buffer_format(out, T("%s 不能用現在這個模型，請換一個：在聊天室裡打 /edit，"
+                             "或改 .crossplay/team.ini 的 ai",
+                             "%s cannot use this model. Please choose another one: type /edit in "
+                             "the chat room, or change ai in .crossplay/team.ini"), name);
         break;
     case FAIL_TIMEOUT:
         buffer_format(out, T("%s 太久沒有回答", "%s took too long"), name);

@@ -156,29 +156,35 @@ cd your-project-folder
 crossplay
 ```
 
-A new folder has no characters yet. So `crossplay` first asks for your own name and then helps you make the first AI character, one question at a time:
+`crossplay` looks at which AIs your computer has and puts a team together for you:
 
-| Question | How to answer | If you only press Enter |
-| --- | --- | --- |
-| First, about you: what is your name? | Type **your own** name, not the name of a character. You are asked only once, and other folders remember it too | Cannot be skipped |
-| What is the name of this AI character? | Not the same as your own name, no spaces, up to 48 letters | Cannot be skipped |
-| Which AI plays it? | Type a number. Only the ones on your computer are listed | Cannot be skipped |
-| What is its job? | For example: Engineer | Teammate |
-| What are its personality and way of speaking? | For example: gets things done, direct, likes to joke | It speaks the way that AI usually does |
-| What may it do? | Type a number: only read files, change files, or change files and run commands | Only read files |
+- Three or more: a product manager, an engineer and a tester, each played by another AI.
+- Two: a product manager and an engineer, each played by another AI.
+- Only one: it plays both the product manager and the engineer.
 
-If an answer does not work, you see why and get the same question again. After the last answer the character is saved in `.crossplay/team.ini` and the chat room opens. Type something and press Enter to start. Ctrl+C leaves at any time without saving anything.
+Just press Enter for "Use this team" and start to chat. Choose "Change it" to adjust something first, or "Make my own" to start with a character of your own. Esc leaves without saving anything.
 
-If you mistyped your own name, press Esc at the question for the name of the character to go back. If you already have a character, change `me` in `.crossplay/team.ini` and start `crossplay` again.
+**This team can change the files in this folder and run commands**, as every card says. With "Use this team" you agree to that. If you want to be more careful, choose "Change it" first, or type `/permission` later.
 
-### More characters
+Everybody calls you by your user name on this computer at first. Type `/name` in the chat room to change it.
 
-Type `/add` in the chat room to make another character with the same questions. It joins the conversation at once, and you do not need to open the chat room again.
+### What you see
 
+- On the left are all characters: who is answering, what they are doing and for how long. Below are the files that were changed in this chat. In a window with less than 90 columns, the characters move into the first line.
+- In the middle is the conversation. Your own messages have a background, and every character has a color. Below an answer you see which files it changed and which commands it ran.
+- At the bottom is the input, and above it stands who will get your message. Below it are the keys that you can use right now.
+
+You can click on names, buttons and menus, but everything also works without a mouse. The window needs at least 40 columns and 12 lines.
+
+### More characters, and changes
+
+Type `/add`, or click on "+ New character", to open a table. Name, job and personality are already filled in, so change only what you like. Enter lets the character join at once.
+
+- ↑ ↓ go to another line, ← → switch between choices. In the line for the AI, the space bar lists all of them, and you can type to search.
 - There can be up to 8 characters, and one AI can play several of them.
-- You can already write the name after it, for example `/add Gigi`, and press Enter again to confirm.
-- This also works while somebody is answering.
-- Esc cancels and takes you back to the chat room.
+- `/edit name` opens the same table to change a character, or to let it leave.
+- `/permission` changes what everybody may do in one place.
+- This also works while somebody is answering. Whoever speaks finishes that answer first.
 
 ### Check that all AIs work
 
@@ -196,7 +202,7 @@ This asks every AI in your team for a quick reply, including the backups. If one
 - `@everyone` asks all of them.
 - The name of an AI works too, for example `@codex`.
 - Without an `@`, your message goes to the character you were just talking to. If the last one who spoke asked you something, it goes there. Otherwise it goes to the first one in your team, who leads it.
-- The line below the input says who will get your message, so you can check before you send it.
+- Above the input it says who will get your message, so you can check before you send it. Press Tab or click on a name to choose somebody else.
 
 Characters also use `@name` to call each other, and whoever is called goes on by itself. Only one speaks at a time, so two AIs never change the same file at once.
 
@@ -212,22 +218,29 @@ Characters also use `@name` to call each other, and whoever is called goes on by
 | --- | --- |
 | Enter | Send |
 | Alt+Enter or Ctrl+J | New line |
-| Tab | Complete an `@name` or a command. Press it again for the next one |
+| Tab, Shift+Tab | Choose somebody else to answer |
+| `@` or `/` | Open the menu with names or commands. ↑ ↓ choose, Enter takes one, Esc closes it |
 | ↑ ↓ | Look for something you said before |
+| PgUp, PgDn or the mouse wheel | Look back at the conversation |
 | Esc | Ask everybody to stop |
+| F1 | See the help |
 | Ctrl+C | Clear the input. When it is empty: stop, and leave if you press it again within 3 seconds |
 | Ctrl+D | Leave, when the input is empty |
 | Ctrl+L | Draw the screen again |
 
-While you make a character with `/add`, both Esc and Ctrl+C cancel.
+To select text with the mouse, hold Shift while you drag (Fn in the Terminal of macOS, Option in iTerm2).
 
 ### Commands in the chat room
 
 | Command | What it does |
 | --- | --- |
-| `/help` | Show the help |
-| `/who` | See who is in the chat room, how often each one answered in this chat and how many tokens that took |
 | `/add` | Make another character, also as `/add name` |
+| `/edit` | Change a character or let it leave, also as `/edit name` |
+| `/permission` | Choose what everybody may do |
+| `/who` | See who is in the chat room, how often each one answered in this chat and how many tokens that took |
+| `/copy` | Copy the last answer |
+| `/name` | Change what everybody calls you |
+| `/help` | See the help |
 | `/new` | Put this conversation away and start a new one |
 | `/stop` | The same as Esc |
 | `/quit` | Leave. The conversation stays and goes on next time |
@@ -248,7 +261,7 @@ On some Linux systems no language is set (`LANG` is missing, `C` or `C.UTF-8`). 
 
 ## 5. The team file
 
-Your characters are saved in `.crossplay/team.ini`. Change this file to give somebody another personality or model, or to remove a character. It is a plain text file, so any editor works, and the top of the file explains every setting. Save it and start `crossplay` again.
+Your characters are saved in `.crossplay/team.ini`. You can change the usual settings in the chat room without opening this file. You only need it for `max_turns`, `timeout_minutes` and `effort`, or to change many things at once. It is a plain text file, so any editor works, and the top of the file explains every setting. Save it and start `crossplay` again.
 
 ```ini
 me = Sam
@@ -294,13 +307,13 @@ One AI can play several characters, and each of them has its own memory.
 
 ### Backups
 
-If there is another AI on your computer when you make a character, `crossplay` picks one and writes it into `backup`. Change or remove this line if you want another one or none.
+If there is another AI on your computer when you make a character, `crossplay` picks one as the backup. Use `/edit` if you want another one or none.
 
 If an AI is not installed, not signed in, out of quota or cannot use the model, the `backup` answers as the same character, and the chat room says why. If the character has already changed files or run commands, nothing is tried again by itself, so that nothing is done twice.
 
 ### Other programs
 
-Any program can join if it reads text from standard input (the channel a program reads text from) and prints its answer. One example is a model that runs on your own computer with [Ollama](https://ollama.com/):
+Any program can join if it reads text from standard input (the channel a program reads text from) and prints its answer. Choose "other" in the line for the AI and write the command to run. One example is a model that runs on your own computer with [Ollama](https://ollama.com/). In the team file it looks like this:
 
 ```ini
 [Olly]
@@ -330,7 +343,7 @@ Please know before you start:
 - Commands in the sandbox of Codex have no network, so work such as downloading packages fails.
 - Ubuntu 24.04 and later do not let Antigravity make a sandbox by default. Then it can only change files and not run commands, and the chat room says so. To allow it, follow the [official steps](https://antigravity.google/docs/sandbox/#ubuntu-apparmor-user-namespace-restriction), which add an AppArmor profile for `agy` only.
 - Characters cannot use the MCP servers that you set up in the tools. MCP is a kind of add-on that lets an AI use outside services such as your mail or GitHub. The limits above do not cover it, so all of it is blocked.
-- You do not need to confirm characters that you made in the chat room. If the AIs, rights or programs in `team.ini` change, `crossplay` asks you again. So neither somebody else's project nor an AI can secretly give a character more rights.
+- You do not need to confirm characters that you made or changed in the chat room. If the AIs, rights or programs in `team.ini` change, `crossplay` lists what every character may do and asks you to agree once. So neither somebody else's project nor an AI can secretly give a character more rights.
 - The tools still read your personal settings, such as `CLAUDE.md` and `AGENTS.md`.
 
 ## 7. In scripts
@@ -361,7 +374,7 @@ Exit codes:
 | 1 | A character could not answer, or the conversation could not be saved |
 | 2 | The command is wrong, there are no characters yet, the team file has a problem, or there is no AI to use |
 | 3 | `max_turns` was reached and somebody is still waiting to speak |
-| 130 | Stopped with Ctrl+C, also when you leave while making the first character |
+| 130 | Stopped with Ctrl+C, or left before the chat started |
 
 ## 8. Where things are saved
 
@@ -380,15 +393,17 @@ Apart from the tools of the companies, `crossplay` does not send anything anywhe
 
 **The model I chose in Codex is not used.** `crossplay` does not read `config.toml`, your personal settings of Codex, so that no outside services are turned on. Write the model into the team file, for example `ai = codex gpt-6-astra`.
 
-**It says "cannot use this model".** Some models are not open to your account or plan. Choose another one in the team file, or remove the name to use the default model.
+**It says "cannot use this model".** Some models are not open to your account or plan. Choose another one with `/edit`, or remove the name to use the default model.
 
-**It says "has reached its usage limit".** Wait until your quota resets, or add a `backup` in the team file. To use less, set `effort` to `low`, use `@everyone` less often, or make `max_turns` smaller.
+**It says "has reached its usage limit".** Wait until your quota resets, or choose a backup with `/edit`. To use less, set `effort` to `low` or make `max_turns` smaller in the team file, or use `@everyone` less often.
 
 **The characters keep talking and do not stop.** Press Esc. They also stop by themselves after `max_turns`.
 
-**`crossplay say` stopped working after I changed the team file.** New rights have to be confirmed. Run `crossplay` once, look at the team, and type `y`.
+**`crossplay say` stopped working after I changed the team file.** New rights have to be confirmed. Run `crossplay` once, look at the team, and choose "Agree and start".
 
-**There are strange symbols on the screen.** Please use Windows Terminal or another terminal that supports UTF-8.
+**There are strange symbols on the screen, or the mouse does nothing.** Please use Windows Terminal or another terminal that supports UTF-8.
+
+**Nothing can be pasted after `/copy`.** Some terminals do not let programs use the clipboard, and some need a setting for it. Hold Shift, select the text with the mouse, and copy it the way your terminal does.
 
 **A tool is not in PATH.** Say where it is with an environment variable: `CROSSPLAY_CLAUDE`, `CROSSPLAY_CODEX`, `CROSSPLAY_AGY`, `CROSSPLAY_OPENCODE` or `CROSSPLAY_GROK`.
 
@@ -398,8 +413,8 @@ All code is in `src`. It has four layers, and the lower ones never use the upper
 
 | Layer | Files | What it does |
 | --- | --- | --- |
-| Screen | `main.c` `tui.c` `create.c` `setup.c` `view.c` `editor.c` `keys.c` `terminal*.c` | Commands, the chat screen, the questions about a new character, saving the team and confirming rights |
-| Chat room | `room.c` `prompt.c` `chat.c` `team.c` `home.c` | Who speaks next, what the AIs are told, the conversation, the team |
+| Screen | `main.c` `tui.c` `start.c` `form.c` `allow.c` `talk.c` `side.c` `menu.c` `view.c` `draw.c` `screen.c` `editor.c` `keys.c` `terminal*.c` | Commands, the first page, the chat room, the tables for characters and rights, menus, keys and the terminal |
+| Chat room | `room.c` `prompt.c` `chat.c` `team.c` `lineup.c` `setup.c` `home.c` | Who speaks next, what the AIs are told, the conversation, making and saving the team, and remembering what you agreed to |
 | AI | `turn.c` `ai.c` `ai_*.c` | Runs the tools and turns their output into one format |
 | Base | `process*.c` `files*.c` `json.c` `text.c` `buffer.c` `lang.c` | Running programs, files, JSON, text, language |
 
@@ -407,7 +422,9 @@ To add another AI, write an `ai_name.c` with two functions: one chooses the argu
 
 All texts on the screen look like `T("中文", "English")`. Both languages are in one place, so please change them together.
 
-The tests use a pretend AI (`tests/mock_ai.c`). They need no account and no quota:
+The window is first drawn into a grid (`screen.c`), and only the cells that changed are sent to the terminal.
+
+The tests use a pretend AI (`tests/mock_ai.c`). They need no account and no quota. The tests of the window use a pretend terminal (`tests/fake_terminal.c`) and check what can really be seen:
 
 ```shell
 # macOS, Linux and WSL
@@ -426,13 +443,14 @@ ctest --test-dir build-windows --output-on-failure
 
 In December 2026, on Windows 11 with real accounts: Claude Code 2.1.331, Codex 0.153.4, Antigravity CLI 1.5.25 and OpenCode 2.6.6, and also a local model with Ollama.
 
-In January 2027, on Linux with real accounts: Claude Code 2.1.358, Codex 0.180.0, Antigravity CLI 1.6.7 and OpenCode 2.4.2. This covered making characters, chatting, going on with a conversation and the token counts. The first three also changed files.
+In January 2027, on Linux with real accounts: Claude Code 2.1.358, Codex 0.180.0, Antigravity CLI 1.6.7 and OpenCode 2.4.2. This covered making characters, chatting, going on with a conversation and the token counts. The first three also changed files. The new window was tried there with Claude Code, Antigravity and OpenCode 2.7.0, also inside herdr.
 
 Not tested yet:
 
 - Grok 1.0.34: only its options and the message "not signed in" were checked. Nobody has chatted with a real account.
 - WSL: only with the pretend AI.
 - macOS and Visual Studio: no real conversations yet.
+- The new window has not been tried on a real Windows or macOS yet.
 
 The output of these tools may change later. If something does not work, please run `crossplay check` first.
 
