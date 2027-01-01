@@ -1156,7 +1156,8 @@ static void test_menu(void)
         {"傳給 小艾\n/ 選單", "/", NULL},
         {"│ /\n│ /add \n/who \n/copy \n離開，對話會留著", "q", NULL},
         {"!/add \n│ /quit  離開，對話會留著", ESCAPE, NULL},
-        {"!離開，對話會留著\n│ /q", "u", NULL},
+        /* Esc also removes the command, or the next one would begin with two slashes. */
+        {"!離開，對話會留著\n說點什麼…", "/qu", NULL},
         {"離開，對話會留著", CTRL_U "/h", NULL},
         {"│ /help  看按鍵和指令的說明\nEnter 選這個   ↑ ↓ 換一個   Esc 關掉選單\n!Enter 送出", ENTER, NULL},
         {"滑鼠點名字", ESCAPE, NULL},
@@ -1171,7 +1172,9 @@ static void test_menu(void)
         {"│ ● 小艾  產品經理 · Claude\n● 阿德  工程師 · Codex\n大家    每一位都回答", "小", NULL},
         {"!工程師 · Codex\n測試員 · Antigravity", DOWN ENTER, NULL},
         /* Codex plays somebody whose name is harder to type. */
-        {"│ @小吉 \n傳給 小吉\n!產品經理 · Claude", "和 @co", NULL},
+        {"│ @小吉 \n傳給 小吉\n!產品經理 · Claude", "和 @c", NULL},
+        {"● 阿德  工程師 · Codex", ESCAPE, NULL},
+        {"!工程師 · Codex\n│ @小吉 和 @c", "o", NULL},
         {"● 阿德  工程師 · Codex", TAB, NULL},
         {"│ @小吉 和 @阿德 \n傳給 小吉、阿德", "寫信給 me@c", NULL},
         {"me@c\n!工程師 · Codex", ENTER, NULL},

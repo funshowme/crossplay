@@ -855,6 +855,10 @@ static bool menu_key(Tui *tui, KeyKind kind)
         choose_item(tui);
         return true;
     case KEY_ESCAPE:
+        /* Without the menu, a command that is not complete would only be in the way. */
+        if (*buffer_string(&tui->editor.text) == '/') {
+            editor_set(&tui->editor, "");
+        }
         menu_close(menu);
         return true;
     default:
