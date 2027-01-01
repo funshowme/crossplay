@@ -23,10 +23,12 @@ void view_members(Buffer *out, const Team *team, View view);
 void view_who(Buffer *out, const Team *team, const Chat *chat, View view);
 /* These draw into the window and return how many rows they take. Without a screen they only
    count. The first one is for plain text like view_text, the second one understands the
-   Markdown and the names in a message, and the third one is about the files and commands. */
+   Markdown and the names in a message, and the third one is about the files and commands.
+   "read" has the files that were looked at, or is NULL. */
 int view_draw_text(Screen *screen, int x, int y, int width, const char *text, int look);
 int view_draw_words(Screen *screen, int x, int y, int width, const Team *team, const char *text);
-int view_draw_work(Screen *screen, int x, int y, int width, const Message *message);
+int view_draw_work(Screen *screen, int x, int y, int width, const List *read,
+                   const Message *message);
 int view_draw_who(Screen *screen, int x, int y, int width, const Team *team, const Chat *chat);
 /* Turns on the color of a member. */
 void view_color(Buffer *out, size_t member, bool color);

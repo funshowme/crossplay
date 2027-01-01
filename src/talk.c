@@ -62,7 +62,8 @@ static int draw_notice(Screen *screen, Area area, int y, const Message *message)
         screen_text(screen, area.x, y, "※", look);
     }
     int rows = view_draw_text(screen, area.x + sign, y, area.width - sign, message->text, look);
-    return rows + view_draw_work(screen, area.x + sign, y + rows, area.width - sign, message);
+    return rows + view_draw_work(screen, area.x + sign, y + rows, area.width - sign, NULL,
+                                 message);
 }
 
 /* Draws one message and returns how many rows it takes. Without a screen it only counts. */
@@ -97,7 +98,7 @@ static int draw_message(Screen *screen, Area area, int y, const Room *room, cons
         buffer_free(&when);
     }
     int rows = 1 + view_draw_words(screen, inside.x, inside.y, inside.width, team, message->text);
-    return rows + view_draw_work(screen, inside.x, y + rows, inside.width, message);
+    return rows + view_draw_work(screen, inside.x, y + rows, inside.width, NULL, message);
 }
 
 /* Somebody who is answering is already in the conversation, with what they are doing. */
@@ -124,7 +125,7 @@ static int draw_speaker(Screen *screen, Area area, int y, const Room *room, unsi
         buffer_free(&since);
     }
     const Message done = {.changed = reply->changed, .ran = reply->ran};
-    return 2 + view_draw_work(screen, area.x + 2, y + 2, area.width - 4, &done);
+    return 2 + view_draw_work(screen, area.x + 2, y + 2, area.width - 4, &reply->read, &done);
 }
 
 /* Counts the rows of messages that are new, or of all of them after the width changed. */
@@ -132,6 +133,7 @@ static void measure(Talk *talk, Area area, const Room *room)
 {
     size_t first = 0;
     long rest = 0;
+    bool between = false;       /* the empty row after the message is at the top */
     bool other_width = talk->width != area.width;
     if (other_width && talk->away) {
         /* Find the message at the top, so that it can stay there. */
@@ -140,6 +142,7 @@ static void measure(Talk *talk, Area area, const Room *room)
             rows += talk->rows[first++] + 1;
         }
         rest = talk->top - rows;
+        between = first < talk->count && rest == talk->rows[first];
     }
     if (other_width || talk->count > room->chat.count) {
         talk->count = 0;
@@ -154,7 +157,8 @@ static void measure(Talk *talk, Area area, const Room *room)
     talk->all = 0;
     for (size_t i = 0; i < talk->count; i++) {
         if (other_width && talk->away && i == first) {
-            talk->top = talk->all + (rest < talk->rows[i] ? rest : talk->rows[i] - 1);
+            talk->top = talk->all + (between ? talk->rows[i] : rest < talk->rows[i] ? rest
+                                     : talk->rows[i] - 1);
         }
         talk->all += talk->rows[i] + 1;
     }
@@ -162,7 +166,8 @@ static void measure(Talk *talk, Area area, const Room *room)
     talk->all -= talk->all != 0;    /* no empty row after the last one */
 }
 
-/* The human is not at the end. Say so, and how much they did not see yet. */
+/* The human is not at the end. Say so, and how much they did not see yet. This is in the empty
+   row below the conversation, so that it covers nothing. */
 static void draw_way_back(const Talk *talk, Screen *screen, Area area, int what)
 {
     Buffer text = {0};
@@ -173,7 +178,7 @@ static void draw_way_back(const Talk *talk, Screen *screen, Area area, int what)
         buffer_format(&text, T(" ↓ 有 %u 則新的 ", " ↓ %u new "), (unsigned)news);
     }
     int width = text_width(text.data, text.size);
-    Area place = {area.x + area.width - width, area.y + area.height - 1, width, 1};
+    Area place = {area.x + area.width - width, area.y + area.height, width, 1};
     screen_fill(screen, place, news == 0 ? COLOR_RAISED : COLOR_ACCENT);
     screen_text(screen, place.x, place.y, text.data, news == 0 ? COLOR_SOFT
                 : COLOR_BASE | LOOK_BOLD);
@@ -203,10 +208,10 @@ void talk_draw(Talk *talk, Screen *screen, Area area, const Room *room, unsigned
     if (room->speaker >= 0 && y < area.y + area.height) {
         draw_speaker(screen, area, (int)y, room, step);
     }
+    screen_clip(screen, before);
     if (talk->away) {
         draw_way_back(talk, screen, area, what);
     }
-    screen_clip(screen, before);
 }
 
 void talk_scroll(Talk *talk, int rows)
@@ -218,6 +223,13 @@ void talk_scroll(Talk *talk, int rows)
     talk->top += rows;
     talk->top = talk->top < 0 ? 0 : talk->top > end ? end : talk->top;
     talk->away = talk->top < end;
+}
+
+void talk_page(Talk *talk, bool up)
+{
+    /* Two rows stay visible, so that it is easy to go on reading. */
+    int rows = talk->height > 3 ? talk->height - 2 : 1;
+    talk_scroll(talk, up ? -rows : rows);
 }
 
 void talk_end(Talk *talk)

@@ -36,7 +36,11 @@ static const char help_chinese[] =
     "  有人正在回答時也可以插話，對方說完後就會看到\n"
     "停止\n"
     "  Esc         請正在回答的人停下來，也取消後面等著說話的人\n"
+    "看前面的對話\n"
+    "  PgUp PgDn   往上看、往下看，滑鼠滾輪也可以\n"
+    "  Shift       按住就能用滑鼠選文字（macOS 是 Fn，iTerm2 是 Option）\n"
     "指令\n"
+    "  /copy       複製上一則回答\n"
     "  /who        看聊天室裡有誰，這次聊天各回答了幾次、用了多少 token\n"
     "  /add        再加一個角色，馬上就能一起聊\n"
     "  /new        收起現在的對話，重新開始\n"
@@ -47,14 +51,18 @@ static const char help_english[] =
     "Talking\n"
     "  Enter       send. Above the input it says who will get it\n"
     "  Tab         write to somebody else. Clicking on a name does the same\n"
-    "  @name       choose who answers, also several at once. @everyone asks all\n"
+    "  @name       choose who answers, also several. @everyone asks all\n"
     "  Alt+Enter   new line, like Ctrl+J\n"
     "  ↑ ↓         look for something you said before\n"
-    "  You can also send while somebody is answering. They see it afterwards\n"
+    "  You can also send while somebody is answering. They see it later\n"
     "Stopping\n"
-    "  Esc         stop the one who is answering and everybody who waits to speak\n"
+    "  Esc         stop whoever is answering, and everybody who waits\n"
+    "Looking back\n"
+    "  PgUp PgDn   scroll up and down. The mouse wheel does the same\n"
+    "  Shift       hold it to select text (macOS: Fn, iTerm2: Option)\n"
     "Commands\n"
-    "  /who        who is here, and everybody's answers and tokens in this chat\n"
+    "  /copy       copy the last answer\n"
+    "  /who        who is here, with answers and tokens in this chat\n"
     "  /add        make another character, who can join at once\n"
     "  /new        put this conversation away and start a new one\n"
     "  /stop       the same as Esc\n"
@@ -254,6 +262,9 @@ static void draw_hints(Tui *tui, int x, int y, int end)
     if (!layout_of(tui).wide) {
         hints[count++] = (KeyHint){"F1", T("說明", "help"), DO_HELP};
     }
+    if (talk_has_more(&tui->talk)) {
+        hints[count++] = (KeyHint){"PgUp", T("看前面", "look back"), DO_UP};
+    }
     draw_keys(&tui->screen, x, y, end, hints, count);
 }
 
@@ -295,12 +306,27 @@ static void draw_chat(Tui *tui)
     draw_hints(tui, x + 1, tui->height - 1, x + width);
 }
 
+/* The lines that do not start with a space are titles. */
+static int draw_help(Screen *screen, int x, int y, int width)
+{
+    int top = y;
+    for (const char *line = T(help_chinese, help_english); *line != '\0';) {
+        size_t length = strcspn(line, "\n");
+        char *text = copy_bytes(line, length);
+        y += view_draw_text(screen, x, y, width, text, *text == ' ' ? COLOR_TEXT
+                            : COLOR_ACCENT | LOOK_BOLD);
+        free(text);
+        line += length + (line[length] == '\n');
+    }
+    return y - top;
+}
+
 /* Draws what is inside of the popup and returns how many rows it has. */
 static int draw_page(const Tui *tui, Screen *screen, int x, int y, int width)
 {
     const Room *room = tui->room;
     if (tui->popup == POPUP_HELP) {
-        return view_draw_text(screen, x, y, width, T(help_chinese, help_english), COLOR_TEXT);
+        return draw_help(screen, x, y, width);
     }
     return view_draw_who(screen, x, y, width, &room->team, &room->chat);
 }
@@ -494,6 +520,25 @@ static void answer_question(Tui *tui)
     }
 }
 
+/* Gives the last answer to the terminal, which puts it into the clipboard of the human, even
+   when Crossplay runs on another computer. Nobody can tell whether the terminal did that. */
+static void copy_answer(Tui *tui)
+{
+    const Chat *chat = &tui->room->chat;
+    for (size_t i = chat->count; i-- > 0;) {
+        const Message *message = &chat->messages[i];
+        if (message->ai != NULL) {
+            terminal_copy(message->text, strlen(message->text));
+            buffer_clear(&tui->hint);
+            buffer_format(&tui->hint, T("複製了%s的回答。貼不出來的話，代表這個終端機不支援",
+                                        "Copied the answer of %s, if this terminal allows it"),
+                          message->name);
+            return;
+        }
+    }
+    set_hint(tui, T("還沒有可以複製的回答", "There is no answer to copy yet"));
+}
+
 static void run_command(Tui *tui, const char *command)
 {
     Room *room = tui->room;
@@ -501,6 +546,8 @@ static void run_command(Tui *tui, const char *command)
         open_popup(tui, POPUP_HELP);
     } else if (strcmp(command, "/who") == 0) {
         open_popup(tui, POPUP_WHO);
+    } else if (strcmp(command, "/copy") == 0) {
+        copy_answer(tui);
     } else if (strcmp(command, "/add") == 0 || strncmp(command, "/add ", 5) == 0) {
         start_create(tui);
         if (tui->creating) {
@@ -650,6 +697,9 @@ static void click(Tui *tui, int what)
     case DO_STOP:
         room_stop(tui->room);
         break;
+    case DO_UP:
+        talk_page(&tui->talk, true);
+        break;
     case DO_END:
         talk_end(&tui->talk);
         break;
@@ -773,6 +823,14 @@ static void handle_key(Tui *tui, const Key *key, bool more)
         break;
     case KEY_CLICK:
         click(tui, what);
+        break;
+    case KEY_WHEEL_UP:
+    case KEY_WHEEL_DOWN:
+        talk_scroll(&tui->talk, key->kind == KEY_WHEEL_UP ? -3 : 3);
+        break;
+    case KEY_PAGE_UP:
+    case KEY_PAGE_DOWN:
+        talk_page(&tui->talk, key->kind == KEY_PAGE_UP);
         break;
     case KEY_UP:
     case KEY_DOWN:

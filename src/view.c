@@ -307,16 +307,27 @@ static void put_text(Target *target, const Team *team, const char *text, int ind
 }
 
 /* Adds what the AI really did, which is not always what it says it did. */
-static void add_work(Buffer *out, const Message *message)
+static void add_work(Buffer *out, const List *read, const Message *message)
 {
+    if (read != NULL && read->count != 0) {
+        size_t count = read->count;
+        if (count == 1) {
+            buffer_text(out, T("看了 ", "read "));
+        } else {
+            buffer_format(out, T("看了 %u 個檔案，最後是 ", "read %u files, the last one: "),
+                          (unsigned)count);
+        }
+        buffer_text(out, read->items[count - 1]);
+    }
     if (message->changed.count != 0) {
+        buffer_text(out, out->size != 0 ? T("；", "; ") : "");
         buffer_text(out, T("改了 ", "changed "));
         for (size_t i = 0; i < message->changed.count; i++) {
             buffer_format(out, "%s%s", i == 0 ? "" : T("、", ", "), message->changed.items[i]);
         }
     }
     if (message->ran.count != 0) {
-        buffer_text(out, message->changed.count != 0 ? T("；", "; ") : "");
+        buffer_text(out, out->size != 0 ? T("；", "; ") : "");
         size_t count = message->ran.count;
         if (count == 1) {
             buffer_text(out, T("執行了 ", "ran "));
@@ -368,7 +379,7 @@ void view_message(Buffer *out, const Team *team, const Message *message, View vi
     Target target = {.out = out, .color = view.color, .width = view.width};
     Buffer work = {0};
     Letters letters = {0};
-    add_work(&work, message);
+    add_work(&work, NULL, message);
     if (view.width == 0) {
         if (view.time && message->time != NULL) {
             buffer_format(out, "%s  ", message->time);
@@ -446,12 +457,13 @@ int view_draw_words(Screen *screen, int x, int y, int width, const Team *team, c
     return target.y - y;
 }
 
-int view_draw_work(Screen *screen, int x, int y, int width, const Message *message)
+int view_draw_work(Screen *screen, int x, int y, int width, const List *read,
+                   const Message *message)
 {
     Target target = {.screen = screen, .x = x, .y = y, .width = width, .look = COLOR_DIM};
     Buffer work = {0};
     Letters letters = {0};
-    add_work(&work, message);
+    add_work(&work, read, message);
     if (work.size != 0) {
         add_plain(&letters, "↳ ", strlen("↳ "), 0);
         add_plain(&letters, work.data, work.size, 0);

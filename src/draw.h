@@ -15,6 +15,7 @@ enum {
     DO_MENTION,
     DO_MENU,
     DO_STOP,
+    DO_UP,                              /* look at what was said before */
     DO_END,                             /* back to the end of the conversation */
     DO_CLOSE,
     DO_ITEM                             /* and the number of a line that can be chosen */

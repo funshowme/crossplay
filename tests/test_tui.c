@@ -18,6 +18,10 @@
 #define CTRL_U "\x15"
 #define TAB "\t"
 #define BACKTAB "\x1b[Z"
+#define PAGE_UP "\x1b[5~"
+#define PAGE_DOWN "\x1b[6~"
+#define WHEEL_UP "\x1b[<64;40;9M"
+#define WHEEL_DOWN "\x1b[<65;40;9M"
 #define CLICK "\x01"           /* and a text: presses the mouse button on it */
 
 typedef struct {
@@ -895,6 +899,111 @@ static void test_side(void)
     CHECK(play(steps) == 0);
 }
 
+static Buffer kept;             /* the first rows of the conversation */
+
+static void copy_rows(Buffer *out)
+{
+    for (int y = 2; y < 20; y++) {
+        Buffer row = {0};
+        fake_row(&window, y, &row);
+        size_t start = 0;
+        while (start < row.size && text_width(row.data, start) < 34) {
+            start++;            /* what the others are doing is on the left */
+        }
+        buffer_format(out, "%s\n", buffer_string(&row) + start);
+        buffer_free(&row);
+    }
+}
+
+static void keep_rows(void)
+{
+    buffer_clear(&kept);
+    copy_rows(&kept);
+}
+
+/* The human is reading, so nothing may move. */
+static void same_rows(void)
+{
+    Buffer now = {0};
+    copy_rows(&now);
+    CHECK_TEXT(now.data, kept.data);
+    buffer_free(&now);
+}
+
+static void make_narrow(void)
+{
+    resize(78, 24);
+}
+
+static void test_looking_back(void)
+{
+    begin("looking-back", "claude");
+    use_roster("me = Sam\n[小艾]\nai = claude\n");
+    home_allow(folder, "小艾 claude read\n");
+    Buffer chat = {0};
+    for (int i = 1; i <= 40; i++) {
+        buffer_format(&chat, "{\"time\":\"2026-12-24 22:30:05\",\"from\":\"%s\","
+                      "\"text\":\"第 %d 句\"%s}\n", i % 2 == 0 ? "小艾" : "Sam", i,
+                      i % 2 == 0 ? ",\"ai\":\"claude\"" : "");
+    }
+    write_text(".crossplay/chat.jsonl", chat.data);
+    buffer_free(&chat);
+    write_text("mock/claude.txt",
+               "!event {\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\","
+               "\"id\":\"r\",\"name\":\"Read\",\"input\":{\"file_path\":\"rules.md\"}}]},"
+               "\"parent_tool_use_id\":null}\n"
+               "!event {\"type\":\"user\",\"message\":{\"content\":[{\"tool_use_id\":\"r\","
+               "\"type\":\"tool_result\",\"content\":\"ok\",\"is_error\":false}]}}\n"
+               "!wait go-1\n**看完**了");
+    static const Step steps[] = {
+        {" 第 40 句\n!第 32 句\n!↓\nPgUp 看前面", PAGE_UP, NULL},
+        {" 第 32 句\n!第 34 句\n↓ 回到最新", PAGE_UP PAGE_UP PAGE_UP PAGE_UP PAGE_UP PAGE_UP, NULL},
+        {" 第 1 句\n12/24 22:30\n!PgUp", PAGE_DOWN, NULL},
+        {" 第 9 句\n!第 7 句", WHEEL_DOWN WHEEL_DOWN, NULL},
+        {"!第 9 句\n 第 10 句", WHEEL_UP, NULL},
+        {" 第 9 句", CLICK "回到最新", NULL},
+        {" 第 40 句\n!↓", "讀一下" ENTER, NULL},
+        /* Whoever answers is already in the conversation, and the answer comes to this place. */
+        {"正在讀取 rules.md\n↳ 看了 rules.md", PAGE_UP, NULL},
+        {"↓ 回到最新\n!    讀一下", "", keep_rows},
+        {"↓ 回到最新", "", let_go},
+        {"↓ 有 1 則新的", "", same_rows},
+        /* The message at the top stays there when the window changes. */
+        {" 第 28 句\n!第 27 句", "", make_narrow},
+        {" 第 28 句\n!第 27 句\n!說了", CLICK "有 1 則新的", make_usual},
+        {"!↓\n    看完了", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(steps) == 0);
+    buffer_free(&kept);
+}
+
+static void nothing_copied(void)
+{
+    CHECK(window.clipboard.size == 0);
+}
+
+static void answer_copied(void)
+{
+    CHECK_TEXT(buffer_string(&window.clipboard), "**好**的：\n```c\nint a;\n```");
+}
+
+static void test_copy(void)
+{
+    begin("copy", "claude");
+    use_roster("me = Sam\n[小艾]\nai = claude\n");
+    home_allow(folder, "小艾 claude read\n");
+    write_text("mock/claude.txt", "**好**的：\n```c\nint a;\n```");
+    static const Step steps[] = {
+        {"傳給 小艾", "/copy" ENTER, NULL},
+        {"還沒有可以複製的回答", "寫給我" ENTER, nothing_copied},
+        {"    int a;\n!Esc 停止", "/copy" ENTER, NULL},
+        {"複製了小艾的回答", "/quit" ENTER, answer_copied},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(steps) == 0);
+}
+
 /* Somebody can join while another one is still working. */
 static void test_busy(void)
 {
@@ -1298,6 +1407,8 @@ int main(int argc, char **argv)
     test_receiver();
     test_receiver_line();
     test_side();
+    test_looking_back();
+    test_copy();
     test_leaving();
     test_colors();
     test_full();
