@@ -212,6 +212,11 @@ static void test_view(void)
 
     check_view(&team, (Message){.name = "Sam", .text = "嗨 **大家**"}, plain, "Sam：嗨 **大家**\n\n");
     check_view(&team, (Message){.text = "通知"}, plain, "系統：通知\n\n");
+    /* The colors end before the empty line, so that the screen can see it. */
+    char *notice = render(&team, (Message){.text = "通知"}, color);
+    CHECK(strstr(notice, view_warning) != NULL);
+    CHECK_TEXT(notice + strlen(notice) - 2, "\n\n");
+    free(notice);
     check_view(&team, (Message){.name = "阿德", .ai = "codex", .text = "好了",
                                 .changed = {files, 2}, .ran = {commands, 2}}, plain,
                "阿德：好了\n（改了 a.c、b.c；執行了 2 個指令，最後是 make test）\n\n");

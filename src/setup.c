@@ -43,13 +43,16 @@ static bool confirm(const Team *team, bool ask)
                        "it.\n"));
         return false;
     }
+    int width, height;
+    terminal_size(&width, &height);
+    View view = {.width = width > 1 ? width - 1 : 1};
     Buffer out = {0};
-    buffer_text(&out, T("這份名單裡的程式或權限，你還沒有同意過：\n\n",
-                        "You have not agreed to the programs or rights of this team yet:\n\n"));
-    view_members(&out, team, (View){0});
-    buffer_text(&out, T("\n同意後，它們就能照上面寫的權限，讀寫這個資料夾或執行指令。\n",
-                        "\nIf you agree, they can read and write this folder or run commands,\n"
-                        "as far as it says above.\n"));
+    view_text(&out, T("這份名單裡的程式或權限，你還沒有同意過：\n\n",
+                        "You have not agreed to the programs or rights of this team yet:\n\n"), view);
+    view_members(&out, team, view);
+    view_text(&out, T("\n同意後，它們就能照上面寫的權限，讀寫這個資料夾或執行指令。\n",
+                        "\nIf you agree, they can read and write this folder or run commands, as "
+                        "far as it says above.\n"), view);
     terminal_write(TO_OUTPUT, out.data, out.size);
     buffer_free(&out);
     Buffer answer = {0};
@@ -218,7 +221,7 @@ bool setup_add(const char *folder, const Team *team, const Member *member, bool 
     if (ok) {
         buffer_clear(problem);
         allow(folder, team, member);
-        if (new_name && result == FILE_MISSING) {
+        if (new_name) {
             remember_name(team->me);
         }
     }

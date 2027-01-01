@@ -381,6 +381,11 @@ static void rename_elsewhere(void)
     write_text("home/.crossplayrc", "{\"me\":\"Sam\"}\n{\"me\":\"Lee\"}\n");
 }
 
+static void same_me(void)
+{
+    use_roster("me = Lee\n");
+}
+
 static void other_me(void)
 {
     use_roster("me = Pat\n");
@@ -392,6 +397,8 @@ static void test_other_name(void)
     begin("other", "claude");
     write_text("home/.crossplayrc", "{\"me\":\"Sam\"}\n");
     static const Step steps[] = {
+        {"你是 Sam。", ESCAPE, NULL},
+        {"› Sam", ENTER, NULL},
         {"你是 Sam。", "小艾" ENTER, rename_elsewhere},
         {"由哪一家 AI", "1" ENTER, NULL},
         {"小艾的職務", ENTER, NULL},
@@ -402,8 +409,24 @@ static void test_other_name(void)
     };
     CHECK(play(steps) == 0);
     Buffer names = read_text("home/.crossplayrc");
-    CHECK(strstr(strstr(names.data, "Lee"), "Sam") == NULL);
+    CHECK(strstr(strstr(names.data, "\"Lee\""), "\"Sam\"") == NULL);
     buffer_free(&names);
+
+    begin("new-name", "claude");
+    write_text("home/.crossplayrc", "{\"me\":\"Sam\"}\n");
+    static const Step renamed[] = {
+        {"你是 Sam。", ESCAPE, NULL},
+        {"› Sam", CTRL_U "Lee" ENTER, NULL},
+        {"你是 Lee。", "小艾" ENTER, NULL},
+        {"由哪一家 AI", "1" ENTER, NULL},
+        {"小艾的職務", ENTER, NULL},
+        {"小艾的個性", ENTER, NULL},
+        {"小艾能做什麼？", ENTER, same_me},
+        {"傳給 小艾", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(renamed) == 0);
+    CHECK(contains("home/.crossplayrc", "\"Lee\""));
 
     begin("other-me", "claude");
     static const Step late[] = {
@@ -826,6 +849,10 @@ static void test_linked_roster(void)
 static void check_no_chinese(const char *text)
 {
     for (const char *p = text; *p != '\0';) {
+        if (strncmp(p, "Crossplay  ", 11) == 0) {
+            p += strcspn(p, "\n");       /* the folder may have any name */
+            continue;
+        }
         Glyph glyph = text_glyph(p);
         /* CJK characters and full-width marks are at U+2E80 or above; UI symbols stay below. */
         if (glyph.code >= 0x2e80) {
@@ -888,8 +915,8 @@ static void test_english(const char *root)
     write_text("mock/codex.txt",
                "!usage {\"input_tokens\":800,\"output_tokens\":19}\nHi Sam, Ade here.");
     static const Step steps[] = {
-        {"Step 1: about you · Ctrl+C to leave, nothing is saved", "Kay" ENTER, NULL},
-        {"Now your first AI character: what is its name?", "kay" ENTER, NULL},
+        {"About you · Ctrl+C: leave without saving", "Kay" ENTER, NULL},
+        {"Question 1/5 · Esc: your name · Ctrl+C: leave", "kay" ENTER, NULL},
         {"※ This is your own name.", ESCAPE, NULL},
         {"› Kay", CTRL_U "Sam" ENTER, NULL},
         {"You are Sam. Press Esc to change your own name.", "Kay" ENTER, NULL},
@@ -937,7 +964,7 @@ static void test_english(const char *root)
 
     /* Reopen the same project: saved chat and usage return, still all English at 80 columns. */
     static const Step again[] = {
-        {"To Kay · Tab to switch · /help", "/who" ENTER, NULL},
+        {"To Kay · Tab: switch · /help", "/who" ENTER, NULL},
         {"1 answer · input 1,500, output 42 tokens", "/quit" ENTER, NULL},
         {NULL, NULL, NULL}
     };

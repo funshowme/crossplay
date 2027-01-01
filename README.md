@@ -66,7 +66,7 @@
 
 | 檔名結尾 | 適合的電腦 |
 | --- | --- |
-| `windows-x64.zip` | Windows 10 和 11 |
+| `windows-x64.zip` | Windows 10 和 11（x64） |
 | `macos-universal.tar.gz` | macOS 11 以上，Apple 晶片和 Intel 都可以 |
 | `linux-x64.tar.gz` | 64 位元 Intel 或 AMD 處理器的 Linux 和 WSL |
 
@@ -79,7 +79,7 @@
 
 ```shell
 # Windows（PowerShell）
-Get-FileHash 下載的檔案.zip
+(Get-FileHash 下載的檔案.zip).Hash.ToLower()
 
 # macOS
 shasum -a 256 下載的檔案.tar.gz
@@ -422,10 +422,12 @@ ctest --test-dir build-windows --output-on-failure
 
 2026 年 12 月在 Windows 11 上，用真的帳號測過 Claude Code 2.1.331、Codex 0.153.4、Antigravity CLI 1.5.25 和 OpenCode 2.6.6，也測過用 Ollama 執行的本機模型。
 
+2027 年 1 月在 Linux 上，用真的帳號測過 Claude Code 2.1.358、Codex 0.180.0、Antigravity CLI 1.6.7 和 OpenCode 2.4.2：創角色、聊天、接續對話和用量。前三家也測過改檔案。
+
 還沒有測過的部分：
 
 - Grok 1.0.34 只確認過參數和「還沒登入」的訊息，沒有用真的帳號聊過。
-- Linux（WSL）只用假的 AI 測過。
+- WSL 只用假的 AI 測過。
 - macOS 和 Visual Studio 還沒有試過真的對話。
 
 各家工具的輸出格式之後可能會改，遇到問題請先執行 `crossplay check`。

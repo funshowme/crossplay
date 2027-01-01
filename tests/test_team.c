@@ -46,7 +46,7 @@ static void test_parse(void)
     team_free(&team);
 
     check_problem("me = a b\n",
-                  "第 1 行：名字裡不能有空格，也不能有 @ [ ] / \" ` 這些符號。");
+                  "第 1 行：名字裡不能有空格或換行，也不能有 @ [ ] / \" ` 這些符號。");
     check_problem("me =\n", "第 1 行：名字不能是空的。");
     check_problem("max_turns = 0\n", "第 1 行：這裡要寫一個大於 0 的數字，而且不能太大。");
     check_problem("max_turns = 99999999999\n", "第 1 行：這裡要寫一個數字，而且不能太大。");
@@ -83,7 +83,7 @@ static void test_names(void)
     static const char *const unusable[] = {"小 艾", "小　艾", "@小艾", "小＠艾", "[艾", "艾]", "a/b", "\"艾"};
     for (size_t i = 0; i < sizeof(unusable) / sizeof(*unusable); i++) {
         CHECK_TEXT(team_name_problem(unusable[i]),
-                   "名字裡不能有空格，也不能有 @ [ ] / \" ` 這些符號");
+                   "名字裡不能有空格或換行，也不能有 @ [ ] / \" ` 這些符號");
     }
 
     Team team;

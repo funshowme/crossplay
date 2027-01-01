@@ -76,7 +76,7 @@ static void test_wrong_answers(void)
     check_question(&create, "接著創第一個 AI 角色，這個角色叫什麼名字？",
                    "你是 Sam。按 Esc 可以改自己的名字。\n"
                    "聊天時用 @名字 找這個角色，所以名字裡不能有空格。\n");
-    check_answer(&create, "小 艾", "名字裡不能有空格，也不能有 @ [ ] / \" ` 這些符號。");
+    check_answer(&create, "小 艾", "名字裡不能有空格或換行，也不能有 @ [ ] / \" ` 這些符號。");
     check_answer(&create, "一二三四五六七八九十一二三四五六七", "名字太長了，最多 16 個中文字。");
     check_answer(&create, "sam",
                  "這是你自己的名字，AI 角色要取別的名字。想改自己的名字，請按 Esc。");

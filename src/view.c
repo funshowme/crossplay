@@ -7,7 +7,7 @@
 #include <string.h>
 
 /* The style of one character: flags, and in the higher bits a member plus one. */
-enum { BOLD = 1, CODE = 2, DIM = 4, MEMBER = 8 };
+enum { BOLD = 1, CODE = 2, DIM = 4, WARNING = 8, MEMBER = 16 };
 enum { MAX_ROLE = 20 };     /* columns for a job in the list of members */
 enum { MIN_WRAP = 10 };     /* leave at least this much room for text after an indent */
 
@@ -45,6 +45,9 @@ static void set_style(Buffer *out, int style)
         view_color(out, (size_t)(style / MEMBER) - 1, true);
     } else if (style & CODE) {
         buffer_text(out, "\x1b[36m");
+    }
+    if (style & WARNING && style < MEMBER) {
+        buffer_text(out, view_warning);
     }
     if (style & BOLD) {
         buffer_text(out, view_bold);
@@ -321,11 +324,9 @@ void view_message(Buffer *out, const Team *team, const Message *message, View vi
         for (const char *line = message->text; *line != '\0';) {
             size_t length = strcspn(line, "\n");
             add_plain(&cells, line == message->text ? "※ " : "  ",
-                      line == message->text ? strlen("※ ") : 2, 0);
-            add_plain(&cells, line, length, 0);
-            buffer_text(out, view.color ? view_warning : "");
+                      line == message->text ? strlen("※ ") : 2, WARNING);
+            add_plain(&cells, line, length, WARNING);
             put_paragraph(out, &cells, 0, 2, view);
-            buffer_text(out, view.color ? view_plain : "");
             line += length + (line[length] == '\n');
         }
     } else {

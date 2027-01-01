@@ -200,23 +200,25 @@ static void add_hint(Buffer *out, const Tui *tui)
         buffer_text(&hint, tui->hint.data);
     } else if (tui->creating) {
         if (tui->create.question == ASK_ME) {
-            buffer_text(&hint, T("第 1 步：認識你 · ", "Step 1: about you · "));
+            buffer_text(&hint, T("第 1 步：認識你 · ", "About you · "));
         } else if (tui->create.question != ASK_DONE) {
-            buffer_format(&hint, T("第 %d 題，共 %d 題 · ", "Question %d of %d · "),
+            buffer_format(&hint, T("第 %d 題，共 %d 題 · ", "Question %d/%d · "),
                           tui->create.question - ASK_NAME + 1, ASK_DONE - ASK_NAME);
-            if (tui->create.question == ASK_NAME && tui->create.can_change_me) {
-                buffer_text(&hint, T("Esc 改自己名字 · ", "Esc to change your name · "));
-            }
         }
-        buffer_text(&hint, is_first(tui) ? T("Ctrl+C 離開，不會存", "Ctrl+C to leave, nothing is saved")
-                    : T("Esc 取消，不會存", "Esc to cancel, nothing is saved"));
+        bool own = tui->create.question == ASK_NAME && tui->create.can_change_me;
+        if (own) {
+            buffer_text(&hint, T("Esc 改自己名字 · ", "Esc: your name · "));
+        }
+        buffer_text(&hint, is_first(tui) ? T("Ctrl+C 離開，不會存",
+                                                own ? "Ctrl+C: leave" : "Ctrl+C: leave without saving")
+                    : T("Esc 取消，不會存", "Esc: cancel without saving"));
     } else if (is_command(text)) {
         for (size_t i = 0; i < COMMAND_COUNT; i++) {
             buffer_format(&hint, "%s%s", i == 0 ? "" : "  ", commands[i]);
         }
     } else if (*text == '\0' && room_paused(room)) {
         buffer_text(&hint, T("按 Enter 讓大家繼續，或直接說話 · ",
-                             "Press Enter to let them go on, or say something · "));
+                             "Enter: go on, or say something · "));
         add_waiting(&hint, room);
     } else {
         size_t found[MAX_MEMBERS];
@@ -228,9 +230,9 @@ static void add_hint(Buffer *out, const Tui *tui)
             buffer_format(&hint, "%s%s", i == 0 ? T("傳給 ", "To ") : T("、", ", "),
                           room->team.members[found[i]].name);
         }
-        buffer_text(&hint, room_active(room) ? T(" · Esc 停止", " · Esc to stop")
+        buffer_text(&hint, room_active(room) ? T(" · Esc 停止", " · Esc: stop")
                     : room->team.count == 1 ? T(" · /add 加角色", " · /add: new character")
-                    : T(" · Tab 換人", " · Tab to switch"));
+                    : T(" · Tab 換人", " · Tab: switch"));
         buffer_text(&hint, T(" · /help 說明", " · /help"));
     }
     buffer_text(out, tui->color ? (tui->hint.size != 0 ? view_warning : view_dim) : "");
@@ -542,7 +544,7 @@ static void answer_question(Tui *tui)
     bool good = create_answer(create, buffer_string(&tui->editor.text), &tui->problem);
     bool done = create->question == ASK_DONE;
     if (done && !setup_add(room->folder, &room->team, &create->member,
-                           create->first == ASK_ME, &tui->problem)) {
+                           create->new_me, &tui->problem)) {
         create->question = question;    /* so that the human can try again */
         good = false;
     }
@@ -582,17 +584,18 @@ static void run_command(Tui *tui, const char *command)
     Room *room = tui->room;
     if (strcmp(command, "/help") == 0) {
         Buffer text = {0};
-        buffer_format(&text, "%s\n", T(help_chinese, help_english));
+        view_text(&text, T(help_chinese, help_english), view_of(tui));
+        buffer_text(&text, "\n");
         draw(tui, text.data);
         buffer_free(&text);
     } else if (strcmp(command, "/who") == 0) {
         Buffer text = {0};
         view_who(&text, &room->team, &room->chat, view_of(tui));
-        buffer_text(&text, T("\n輸入 /add 可以再加角色。\n"
+        view_text(&text, T("\n輸入 /add 可以再加角色。\n"
                              "想改設定，請編輯 .crossplay/team.ini，再重新執行 crossplay。\n\n",
                              "\nType /add to make another character.\n"
                              "To change settings, edit .crossplay/team.ini and start crossplay "
-                             "again.\n\n"));
+                             "again.\n\n"), view_of(tui));
         draw(tui, text.data);
         buffer_free(&text);
     } else if (strcmp(command, "/add") == 0 || strncmp(command, "/add ", 5) == 0) {

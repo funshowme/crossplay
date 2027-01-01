@@ -29,8 +29,8 @@ const char *team_name_problem(const char *name)
         /* These would make it unclear where a mention or a line of the chat ends. */
         if (glyph.code <= 32 || glyph.code == 127 || glyph.code == 0x3000 || glyph.code == 0xff20
             || glyph.code == 0xfffd || (glyph.code < 128 && strchr("@[]`\"/", (int)glyph.code))) {
-            return T("名字裡不能有空格，也不能有 @ [ ] / \" ` 這些符號",
-                     "A name cannot have spaces or the signs @ [ ] / \" `");
+            return T("名字裡不能有空格或換行，也不能有 @ [ ] / \" ` 這些符號",
+                     "A name cannot have spaces, line breaks or the symbols @ [ ] / \" `");
         }
         i += (size_t)glyph.bytes;
     }

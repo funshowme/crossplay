@@ -373,7 +373,7 @@ static int command_main(int argc, char **argv)
     bool valid = true;
     bool help = false;
     lang_detect();
-    /* After "--help" only "--lang" still matters. */
+    /* After "--help" only the language still matters. */
     for (int i = 1; i < argc && valid; i++) {
         const char *word = argv[i];
         if (command == NULL && (strcmp(word, "--help") == 0 || strcmp(word, "-h") == 0)) {
@@ -381,14 +381,14 @@ static int command_main(int argc, char **argv)
         } else if (strcmp(word, "--lang") == 0) {
             valid = i + 1 < argc && lang_set(argv[i + 1]);
             i++;
+        } else if (strcmp(word, "--cwd") == 0) {
+            valid = i + 1 < argc && *argv[i + 1] != '\0';
+            cwd = argv[++i];
         } else if (help) {
             continue;
         } else if (command == NULL && strcmp(word, "--version") == 0) {
             terminal_print(TO_OUTPUT, "crossplay %s\n", CROSSPLAY_VERSION);
             return 0;
-        } else if (strcmp(word, "--cwd") == 0) {
-            valid = i + 1 < argc && *argv[i + 1] != '\0';
-            cwd = argv[++i];
         } else if (command == NULL) {
             valid = strcmp(word, "say") == 0 || strcmp(word, "check") == 0
                 || strcmp(word, "log") == 0;

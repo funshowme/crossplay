@@ -465,8 +465,7 @@ static void add_pause_notice(Room *room)
 {
     Buffer text = {0};
     buffer_format(&text, T("大家已經連續說了 %u 次，先停下來等%s。還在等著說話的是",
-                  "The characters stop here and wait for you. Replies in a row: %u. Next after "
-                  "%s: "),
+                  "Replies in a row: %u. Now everybody waits for %s. Next in line: "),
                   room->replies, room->team.me);
     for (size_t i = 0; i < room->waiting; i++) {
         buffer_format(&text, "%s%s", i == 0 ? "" : T("、", ", "),

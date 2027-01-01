@@ -214,6 +214,7 @@ bool create_answer(Create *create, const char *text, Buffer *problem)
         if (!good) {
             buffer_format(problem, T("%s。", "%s."), wrong);
         } else {
+            create->new_me |= create->team->me == NULL || strcmp(create->team->me, answer) != 0;
             free(create->team->me);
             create->team->me = copy_text(answer);
         }

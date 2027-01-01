@@ -20,6 +20,7 @@ typedef struct {
     Question first;
     Question question;          /* the one that waits for an answer */
     bool can_change_me;         /* whether ASK_NAME can go back to ASK_ME */
+    bool new_me;                /* the human typed a name that was not known before */
     Team *team;                 /* the team that the character is for */
     const Ai *ais[AI_COUNT];    /* the ones on this computer */
     size_t count;

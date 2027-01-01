@@ -69,7 +69,7 @@ Look for the newest version under [Releases](https://github.com/funshowme/crossp
 
 | End of the file name | For |
 | --- | --- |
-| `windows-x64.zip` | Windows 10 and 11 |
+| `windows-x64.zip` | Windows 10 and 11 (x64) |
 | `macos-universal.tar.gz` | macOS 11 or newer, with Apple silicon or Intel |
 | `linux-x64.tar.gz` | Linux and WSL with a 64-bit Intel or AMD processor |
 
@@ -82,7 +82,7 @@ Before you do that, make sure that the file is from the page above and that nobo
 
 ```shell
 # Windows (PowerShell)
-Get-FileHash downloaded-file.zip
+(Get-FileHash downloaded-file.zip).Hash.ToLower()
 
 # macOS
 shasum -a 256 downloaded-file.tar.gz
@@ -425,10 +425,12 @@ ctest --test-dir build-windows --output-on-failure
 
 In December 2026, on Windows 11 with real accounts: Claude Code 2.1.331, Codex 0.153.4, Antigravity CLI 1.5.25 and OpenCode 2.6.6, and also a local model with Ollama.
 
+In January 2027, on Linux with real accounts: Claude Code 2.1.358, Codex 0.180.0, Antigravity CLI 1.6.7 and OpenCode 2.4.2. This covered making characters, chatting, going on with a conversation and the token counts. The first three also changed files.
+
 Not tested yet:
 
 - Grok 1.0.34: only its options and the message "not signed in" were checked. Nobody has chatted with a real account.
-- Linux (WSL): only with the pretend AI.
+- WSL: only with the pretend AI.
 - macOS and Visual Studio: no real conversations yet.
 
 The output of these tools may change later. If something does not work, please run `crossplay check` first.

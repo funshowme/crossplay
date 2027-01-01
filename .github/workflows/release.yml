@@ -68,14 +68,19 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/download-artifact@v8
         with:
           merge-multiple: true
-      - name: Add the checksums
-        run: sha256sum crossplay-* | tee SHA256SUMS.txt
+      # An old run can be started again after the tag was moved to other code.
+      - name: Check that the tag still points to what was compiled
+        run: test "$(gh api "repos/$GH_REPO/commits/tags/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
       - name: Publish
-        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes crossplay-* SHA256SUMS.txt
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+        run: |
+          name="crossplay-$GITHUB_REF_NAME"
+          files="$name-linux-x64.tar.gz $name-windows-x64.zip $name-macos-universal.tar.gz"
+          sha256sum $files > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes $files SHA256SUMS.txt
