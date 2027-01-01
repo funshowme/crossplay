@@ -2,8 +2,10 @@
    when an AI fails. See mock_ai.c for the "!" lines in the answers. */
 
 #include "check.h"
+#include "home.h"
 #include "prompt.h"
 #include "room.h"
+#include "setup.h"
 #include "text.h"
 #include "view.h"
 
@@ -77,7 +79,7 @@ static void open_room(void)
     buffer_free(&problem);
 }
 
-static void begin(const char *name, const char *roster)
+static void new_project(const char *name)
 {
     Buffer path = {0};
     buffer_format(&path, "%s/%s", work, name);
@@ -85,13 +87,18 @@ static void begin(const char *name, const char *roster)
     free(folder);
     folder = folder_resolve(path.data);
     buffer_free(&path);
-    char *data = path_of(".crossplay");
     char *mock = path_of("mock");
-    folder_create(data);
     folder_create(mock);
     process_setenv("MOCK_FOLDER", mock);
-    free(data);
     free(mock);
+}
+
+static void begin(const char *name, const char *roster)
+{
+    new_project(name);
+    char *data = path_of(".crossplay");
+    folder_create(data);
+    free(data);
     write_text(".crossplay/team.ini", roster);
     open_room();
 }
@@ -129,6 +136,518 @@ static void check_chat(const char *expected)
     }
     CHECK_TEXT(buffer_string(&text), expected);
     buffer_free(&text);
+}
+
+static void check_file(const char *path, const char *expected)
+{
+    Buffer text = read_text(path);
+    CHECK_TEXT(text.data, expected);
+    CHECK(text.size == strlen(expected));
+    buffer_free(&text);
+}
+
+static void check_name(const char *expected)
+{
+    char *name = home_name();
+    CHECK_TEXT(name, expected);
+    free(name);
+}
+
+static void test_begin(void)
+{
+    Team team;
+    Buffer problem = {0};
+    CHECK(team_parse(&team, "me=Me\nmax_turns=7\ntimeout_minutes=42\n"
+                     "[A]\nai=claude\ncan=run\n[B]\nai=codex\nbackup=agy\n", &problem));
+    new_project("fresh");
+    Team missing = team;
+    missing.me = NULL;
+    CHECK(!setup_begin(folder, &missing, &problem) && problem.size != 0);
+    CHECK(!setup_has_roster(folder));
+    buffer_clear(&problem);
+    CHECK(setup_begin(folder, &team, &problem));
+    CHECK_TEXT(buffer_string(&problem), "");
+    CHECK(setup_has_roster(folder));
+    check_file(".crossplay/.gitignore", "*\n");
+    check_name("Me");
+    CHECK(home_allows(folder, "A claude run\nB codex read agy\n"));
+    Team loaded;
+    CHECK(setup_project(folder, false, &loaded) == SETUP_READY);
+    CHECK(loaded.count == 2 && loaded.max_turns == 7 && loaded.timeout_minutes == 42);
+    CHECK(loaded.members[0].can == CAN_RUN && loaded.members[1].can == CAN_READ);
+    team_free(&loaded);
+    Buffer old = read_text(".crossplay/team.ini");
+    team.members[0].can = CAN_EDIT;
+    CHECK(!setup_begin(folder, &team, &problem));
+    CHECK(strstr(buffer_string(&problem), "已經有角色") != NULL);
+    check_file(".crossplay/team.ini", old.data);
+    CHECK(home_allows(folder, "A claude run\nB codex read agy\n"));
+    buffer_free(&old);
+    buffer_clear(&problem);
+
+    /* A file with no characters yet belongs to the human, down to the last comment. */
+    const char *settings = "\xef\xbb\xbf# header\rme=Me\rmax_turns=7\rtimeout_minutes=42\r# end";
+    begin("settings", settings);
+    end();
+    Team other = team;
+    other.me = "New";
+    CHECK(!setup_begin(folder, &other, &problem));
+    CHECK(strstr(buffer_string(&problem), "剛剛被改過") != NULL);
+    buffer_clear(&problem);
+    other = team;
+    other.max_turns++;
+    CHECK(!setup_begin(folder, &other, &problem) && problem.size != 0);
+    buffer_clear(&problem);
+    other = team;
+    other.timeout_minutes++;
+    CHECK(!setup_begin(folder, &other, &problem) && problem.size != 0);
+    check_file(".crossplay/team.ini", settings);
+    check_name("Me");
+    buffer_clear(&problem);
+    CHECK(setup_begin(folder, &team, &problem));
+    check_file(".crossplay/team.ini",
+        "\xef\xbb\xbf# header\rme=Me\rmax_turns=7\rtimeout_minutes=42\r# end\r"
+        "\r[A]\rai = claude\rrole = 隊員\rcan = edit\r"
+        "\r[B]\rai = codex\rrole = 隊員\rcan = read\rbackup = agy\r");
+    CHECK(home_allows(folder, "A claude edit\nB codex read agy\n"));
+    Buffer rc = read_text("../.crossplayrc");
+    const char *first = strstr(rc.data, "{\"me\":");
+    CHECK(first != NULL && strstr(first + 1, "{\"me\":") == NULL);
+    buffer_free(&rc);
+    team_free(&team);
+    buffer_free(&problem);
+}
+
+/* A changed program, permission or model on disk can never slip into the approval. */
+static void test_conflict(void)
+{
+    const char *original = "me=Me\n[A]\nai=claude\n[B]\nai=codex\n";
+    begin("conflict", original);
+    Buffer problem = {0};
+    Can can[MAX_MEMBERS] = {CAN_EDIT, CAN_RUN};
+    CHECK(room_allow(&room, can, &problem) == CHANGE_NOW);
+    CHECK(home_allows(folder, "A claude edit\nB codex run\n"));
+    const char *changed = "me=Me\n[A]\rai=claude\rcan=run\r[B]\rai=custom\rcommand=other\r";
+    write_text(".crossplay/team.ini", changed);
+    Member next = *room_member(&room, 1);
+    next.role = "Writer";
+    CHECK(room_edit(&room, 1, &next, &problem) == CHANGE_FAILED);
+    CHECK_TEXT(problem.data, "team.ini 剛剛被改過，請重新打開 crossplay。");
+    buffer_clear(&problem);
+    can[0] = CAN_RUN;
+    CHECK(room_allow(&room, can, &problem) == CHANGE_FAILED);
+    buffer_clear(&problem);
+    CHECK(room_remove(&room, 0, &problem) == CHANGE_FAILED);
+    buffer_clear(&problem);
+    CHECK(!room_rename_me(&room, "New", &problem));
+    check_file(".crossplay/team.ini", changed);
+    CHECK(room.team.count == 2 && room.team.members[0].can == CAN_EDIT);
+    CHECK_TEXT(room.team.me, "Me");
+    CHECK_TEXT(room.team.members[1].role, USUAL_ROLE);
+    CHECK(room.chat.count == 2);
+    CHECK(home_allows(folder, "A claude edit\nB codex run\n"));
+    CHECK(!home_allows(folder, "A claude run\nB custom read command=other\n"));
+    check_name("Me");
+    buffer_clear(&problem);
+    const char *other = "me=Me\n[A]\nai=claude\ncan=edit\n[B]\nai=codex other\ncan=run\n";
+    write_text(".crossplay/team.ini", other);
+    CHECK(room_edit(&room, 1, &next, &problem) == CHANGE_FAILED);
+    check_file(".crossplay/team.ini", other);
+    const char *comments = "me=Me\n# comment\n[A]\nai=claude\ncan=edit\n"
+        "[B]\nai=codex\ncan=run\nnew_setting=keep\n";
+    write_text(".crossplay/team.ini", comments);
+    buffer_clear(&problem);
+    next.role = "Editor\ncan = run";
+    CHECK(room_edit(&room, 1, &next, &problem) == CHANGE_FAILED);
+    check_file(".crossplay/team.ini", comments);
+    buffer_clear(&problem);
+    next.role = "Editor";
+    CHECK(room_edit(&room, 1, &next, &problem) == CHANGE_NOW);
+    CHECK(contains(".crossplay/team.ini", "# comment\n[A]"));
+    CHECK(contains(".crossplay/team.ini", "new_setting=keep\nrole = Editor\n"));
+    CHECK_TEXT(room.chat.messages[2].text, "B 現在是 Editor。");
+    buffer_free(&problem);
+    end();
+}
+
+/* Let the current speaker finish without starting the next one. */
+static void finish_reply(void)
+{
+    uint64_t start = process_now_ms();
+    while (room.speaker >= 0 && process_now_ms() - start < 15000) {
+        if (!room_step(&room)) {
+            process_sleep(5);
+        }
+    }
+    CHECK(room.speaker == -1);
+}
+
+static void test_pending(void)
+{
+    begin("pending", team_of_three);
+    Buffer problem = {0};
+    write_text("mock/codex-1.txt", "這是原本的我");
+    room_say(&room, "@阿德 @小克 @小吉 輪流說");
+    CHECK(room_step(&room) && room.speaker == 1);
+    Member next = *room_member(&room, 1);
+    next.name = "阿明";
+    next.role = "畫家";
+    next.model = "new-model";
+    CHECK(room_edit(&room, 1, &next, &problem) == CHANGE_AFTER_REPLY);
+    CHECK_TEXT(room.team.members[1].name, "阿德");
+    CHECK_TEXT(room_member(&room, 1)->name, "阿明");
+    CHECK(contains(".crossplay/team.ini", "[阿明]\nai = codex new-model\nrole = 畫家\n"));
+    CHECK(home_allows(folder, "小克 claude read agy\n阿明 codex edit\n小吉 agy run\n"));
+    CHECK(room.chat.count == 1);
+
+    /* Editing the same form again borrows the pending strings. A failed save must not
+       disturb them, and the names must be unique in both versions of the team. */
+    next = *room_member(&room, 1);
+    next.name = "小吉";
+    CHECK(room_edit(&room, 1, &next, &problem) == CHANGE_FAILED);
+    buffer_clear(&problem);
+    CHECK(!room_rename_me(&room, "阿明", &problem));
+    buffer_clear(&problem);
+    CHECK(!room_rename_me(&room, "阿德", &problem));
+    buffer_clear(&problem);
+    CHECK_TEXT(room_member(&room, 1)->role, "畫家");
+    next.name = "小德";
+    next.role = "設計師";
+    CHECK(room_edit(&room, 1, &next, &problem) == CHANGE_AFTER_REPLY);
+    Can can[MAX_MEMBERS] = {CAN_RUN, CAN_READ, CAN_EDIT};
+    CHECK(room_allow(&room, can, &problem) == CHANGE_AFTER_REPLY);
+    CHECK(room.team.members[1].can == CAN_EDIT && room_member(&room, 1)->can == CAN_READ);
+    CHECK(room.team.members[0].can == CAN_RUN && room.team.members[2].can == CAN_EDIT);
+    CHECK(room.chat.count == 3);
+    CHECK_TEXT(room.chat.messages[1].text, "小克現在可以改檔案，也能執行指令。");
+    CHECK_TEXT(room.chat.messages[2].text, "小吉現在可以改檔案。");
+    CHECK(room_rename_me(&room, "小林", &problem));
+    CHECK_TEXT(room.team.me, "小林");
+    check_name("小林");
+    CHECK_TEXT(room.chat.messages[3].text, "Sam 改名叫小林。");
+    CHECK(room_remove(&room, 0, &problem) == CHANGE_NOW);
+    CHECK(room.speaker == 0 && room.waiting == 1 && room.queue[0] == 1);
+    CHECK_TEXT(room_member(&room, 0)->name, "小德");
+    next = *room_member(&room, 1);
+    next.role = "審查員";
+    CHECK(room_edit(&room, 1, &next, &problem) == CHANGE_NOW);
+    CHECK_TEXT(room.team.members[1].role, "審查員");
+    CHECK_TEXT(room.team.members[0].name, "阿德");
+    CHECK(home_allows(folder, "小德 codex read\n小吉 agy edit\n"));
+    Team saved;
+    read_team(&saved);
+    CHECK(saved.count == 2 && saved.members[0].can == CAN_READ);
+    CHECK_TEXT(saved.members[0].name, "小德");
+    CHECK_TEXT(saved.members[0].model, "new-model");
+    CHECK_TEXT(saved.me, "小林");
+    team_free(&saved);
+    size_t count = room.chat.count;
+    finish_reply();
+    CHECK(room.chat.count == count + 2);
+    CHECK_TEXT(room.chat.messages[count].name, "阿德");
+    CHECK_TEXT(room.chat.messages[count].text, "這是原本的我");
+    CHECK_TEXT(room.chat.messages[count + 1].text, "阿德改名叫小德，現在是設計師，現在只能看檔案。");
+    CHECK(room.chat.messages[count + 1].name == NULL && room.chat.messages[count + 1].ai == NULL);
+    CHECK_TEXT(room.team.members[0].name, "小德");
+    CHECK(room.memory[0][0].session == NULL && room.team.members[0].can == CAN_READ);
+    CHECK(contains("mock/codex-1.args", "workspace-write"));
+    CHECK(!contains("mock/codex-1.args", "new-model"));
+    run();
+    CHECK(contains("mock/agy-1.input", "聊天室通知：阿德改名叫小德"));
+    say("@小德 再說一次");
+    CHECK(!contains("mock/codex-2.args", "resume"));
+    CHECK(contains("mock/codex-2.args", "new-model") && contains("mock/codex-2.args", "read-only"));
+    CHECK_TEXT(buffer_string(&problem), "");
+    buffer_free(&problem);
+    end();
+}
+
+static void test_removal(void)
+{
+    begin("remove", "[甲]\nai=claude\n[乙]\nai=agy\n[丙]\nai=codex\n[丁]\nai=claude\nbackup=agy\n");
+    Buffer problem = {0};
+    room.memory[0][0] = (Memory){copy_text("one"), 1};
+    room.memory[1][0] = (Memory){copy_text("two"), 2};
+    room.memory[2][0] = (Memory){copy_text("three"), 3};
+    room.memory[3][0] = (Memory){copy_text("four"), 4};
+    room.memory[3][1] = (Memory){copy_text("four-backup"), 5};
+    room.on_backup[3] = true;
+    room.trouble[3] = (Trouble){FAIL_LOGIN, ai_find("agy")};
+    room_say(&room, "@丙 @乙 @甲 @丁");
+    CHECK(room_step(&room) && room.speaker == 2 && room.waiting == 3);
+    room_say(&room, "@丙 再來");
+    CHECK(room.waiting == 4 && room.queue[0] == 2);
+    Member next = *room_member(&room, 2);
+    next.name = "新丙";
+    CHECK(room_edit(&room, 2, &next, &problem) == CHANGE_AFTER_REPLY);
+    CHECK(room_remove(&room, 2, &problem) == CHANGE_AFTER_REPLY);
+    CHECK(room_member(&room, 2) == NULL && room.team.count == 4 && room.speaker == 2);
+    CHECK(!contains(".crossplay/team.ini", "丙"));
+    CHECK(room_remove(&room, 2, &problem) == CHANGE_FAILED);
+    buffer_clear(&problem);
+    CHECK(room_remove(&room, 1, &problem) == CHANGE_NOW);
+    CHECK(room.speaker == 1 && room.waiting == 3);
+    CHECK(room.queue[0] == 1 && room.queue[1] == 0 && room.queue[2] == 2);
+    CHECK_TEXT(room.memory[1][0].session, "three");
+    CHECK_TEXT(room.memory[2][0].session, "four");
+    CHECK_TEXT(room.memory[2][1].session, "four-backup");
+    CHECK(room.memory[2][1].seen == 5 && room.on_backup[2] && room.trouble[2].failure == FAIL_LOGIN);
+    CHECK(!room.on_backup[3] && room.memory[3][0].session == NULL && room.trouble[3].ai == NULL);
+
+    next = *room_member(&room, 2);
+    next.role = "隊長";
+    CHECK(room_edit(&room, 2, &next, &problem) == CHANGE_NOW);
+    Can can[MAX_MEMBERS] = {CAN_EDIT, CAN_RUN, CAN_EDIT};
+    CHECK(room_allow(&room, can, &problem) == CHANGE_NOW);
+    CHECK(home_allows(folder, "甲 claude edit\n丁 claude edit agy\n"));
+    CHECK(room_remove(&room, 0, &problem) == CHANGE_NOW);
+    CHECK(room.speaker == 0 && room.waiting == 2 && room.queue[0] == 0 && room.queue[1] == 1);
+    CHECK(room_remove(&room, 1, &problem) == CHANGE_FAILED);
+    CHECK(strstr(buffer_string(&problem), "先新增") != NULL);
+    CHECK(home_allows(folder, "丁 claude edit agy\n"));
+    finish_reply();
+    CHECK(room.team.count == 1 && room.waiting == 1 && room.queue[0] == 0);
+    CHECK_TEXT(room.team.members[0].name, "丁");
+    CHECK_TEXT(room.team.members[0].role, "隊長");
+    CHECK(room.team.members[0].can == CAN_EDIT && room.on_backup[0]);
+    CHECK(room.trouble[0].failure == FAIL_LOGIN && room.trouble[0].ai == ai_find("agy"));
+    CHECK_TEXT(room.memory[0][0].session, "four");
+    CHECK_TEXT(room.memory[0][1].session, "four-backup");
+    CHECK_TEXT(room.chat.messages[room.chat.count - 2].name, "丙");
+    CHECK_TEXT(room.chat.messages[room.chat.count - 1].text, "丙離開了聊天室。");
+    CHECK(!contains(".crossplay/chat.jsonl", "新丙"));
+    CHECK(room_remove(&room, 0, &problem) == CHANGE_FAILED);
+    CHECK(room_remove(&room, MAX_MEMBERS, &problem) == CHANGE_FAILED);
+    CHECK(room_member(&room, 1) == NULL);
+    run();
+    CHECK(contains("mock/agy-1.args", "four-backup"));
+    CHECK_TEXT(room.chat.messages[room.chat.count - 1].name, "丁");
+    buffer_free(&problem);
+    end();
+}
+
+/* A retry, a backup and a silent follow-up can all be parts of a single reply. */
+static void test_entire_reply(void)
+{
+    begin("entire", team_of_three);
+    say("你好");
+    write_text("mock/claude-2.txt", "!fail thread not found");
+    write_text("mock/claude-3.txt", "!fail You've hit your limit");
+    write_text("mock/agy-1.txt", "!write task.txt");
+    write_text("mock/agy-2.txt", "做完了");
+    room_say(&room, "再來");
+    CHECK(room_step(&room) && room.resumed);
+    Buffer problem = {0};
+    Member next = *room_member(&room, 0);
+    next.ai = ai_find("codex");
+    next.backup = NULL;
+    next.can = CAN_RUN;
+    CHECK(room_edit(&room, 0, &next, &problem) == CHANGE_AFTER_REPLY);
+    CHECK(home_allows(folder, "小克 codex run\n阿德 codex edit\n小吉 agy run\n"));
+    run();
+    CHECK(contains("mock/claude-2.args", "claude-session-1"));
+    CHECK(!contains("mock/claude-3.args", "--resume"));
+    CHECK(contains("mock/claude-3.args", "Read,Glob,Grep\n"));
+    CHECK(contains("mock/agy-1.args", "write_file(*)"));
+    CHECK(contains("mock/agy-2.args", "write_file(*)"));
+    CHECK(contains("mock/agy-2.args", "--conversation\nagy-session-1\n"));
+    CHECK(contains("mock/agy-2.input", "沒有留下任何文字"));
+    CHECK(room.chat.count == 6 && room.chat.messages[4].changed.count == 1);
+    CHECK_TEXT(room.chat.messages[4].name, "小克");
+    CHECK_TEXT(room.chat.messages[4].ai, "agy");
+    CHECK_TEXT(room.chat.messages[4].text, "做完了");
+    CHECK_TEXT(room.chat.messages[5].text,
+               "小克改由 Codex 扮演，不再請其他 AI 代打，現在可以改檔案，也能在沙箱裡執行指令。");
+    CHECK(room.team.members[0].ai == ai_find("codex") && !room.on_backup[0]);
+    CHECK(room.memory[0][0].session == NULL && room.memory[0][1].session == NULL);
+    CHECK(room.trouble[0].failure == FAIL_NONE);
+    say("還有一件事");
+    CHECK(contains("mock/codex-1.args", "workspace-write") && !contains("mock/codex-1.args", "resume"));
+    end();
+
+    begin("stopped", team_of_three);
+    write_text("mock/claude.txt", "!sleep 5000");
+    room_say(&room, "@大家 聊聊");
+    CHECK(room_step(&room));
+    next = *room_member(&room, 0);
+    next.name = "新名字";
+    CHECK(room_edit(&room, 0, &next, &problem) == CHANGE_AFTER_REPLY);
+    room_stop(&room);
+    run();
+    check_chat("Sam: @大家 聊聊\n*: 已經請小克停下來。\n*: 小克改名叫新名字。\n");
+    CHECK(room.waiting == 0 && room.speaker == -1);
+    room_say(&room, "再試一次");
+    CHECK(room_step(&room));
+    CHECK(room_remove(&room, 0, &problem) == CHANGE_AFTER_REPLY);
+    room_stop(&room);
+    run();
+    CHECK(room.team.count == 2);
+    CHECK_TEXT(room.team.members[0].name, "阿德");
+    CHECK_TEXT(room.chat.messages[room.chat.count - 1].text, "新名字離開了聊天室。");
+    end();
+
+    /* Saving has already succeeded even if the window closes before the answer comes. */
+    begin("close-pending", team_of_three);
+    room_say(&room, "@小吉 嗨");
+    CHECK(room_step(&room));
+    next = *room_member(&room, 2);
+    next.role = "新職務";
+    CHECK(room_edit(&room, 2, &next, &problem) == CHANGE_AFTER_REPLY);
+    end();
+    open_room();
+    CHECK_TEXT(room.team.members[2].role, "新職務");
+    end();
+    buffer_free(&problem);
+}
+
+static void test_edit_memory(void)
+{
+    begin("memory", team_of_three);
+    Buffer problem = {0};
+    say("嗨");
+    Member next = *room_member(&room, 0);
+    next.persona = "說簡單一點";
+    next.effort = "low";
+    CHECK(room_edit(&room, 0, &next, &problem) == CHANGE_NOW);
+    CHECK(room.chat.count == 2);
+    next = *room_member(&room, 0);
+    next.role = "產品經理";
+    next.can = CAN_EDIT;
+    next.backup = ai_find("codex");
+    room.memory[0][1] = (Memory){copy_text("old-backup"), 1};
+    CHECK(room_edit(&room, 0, &next, &problem) == CHANGE_NOW);
+    CHECK_TEXT(room.memory[0][0].session, "claude-session-1");
+    CHECK(room.memory[0][1].session == NULL);
+    CHECK(room.chat.count == 3);
+    say("再來一次");
+    CHECK(contains("mock/claude-2.args", "--resume\nclaude-session-1\n"));
+    CHECK(contains("mock/claude-2.args", "Read,Glob,Grep,Edit,Write\n"));
+    CHECK(contains("mock/claude-2.args", "--effort\nlow\n"));
+    CHECK(contains("mock/claude-2.input", "職務：產品經理\n個性：說簡單一點"));
+    next = *room_member(&room, 0);
+    next.model = "model";
+    room.on_backup[0] = true;
+    room.trouble[0] = (Trouble){FAIL_MODEL, next.ai};
+    room.memory[0][1] = (Memory){copy_text("backup"), 2};
+    CHECK(room_edit(&room, 0, &next, &problem) == CHANGE_NOW);
+    CHECK(room.chat.count == 5);
+    CHECK(!room.on_backup[0] && room.trouble[0].failure == FAIL_NONE && room.trouble[0].ai == NULL);
+    CHECK(room.memory[0][0].session == NULL && room.memory[0][1].session == NULL);
+    say("換了模型");
+    CHECK(contains("mock/claude-3.args", "--model\nmodel\n"));
+    CHECK(!contains("mock/claude-3.args", "--resume"));
+    next = *room_member(&room, 0);
+    next.ai = ai_find("custom");
+    next.command = "program";
+    next.can = CAN_READ;
+    next.model = NULL;
+    CHECK(room_edit(&room, 0, &next, &problem) == CHANGE_NOW);
+    CHECK(room.memory[0][0].session == NULL);
+    room.memory[0][0] = (Memory){copy_text("old"), 1};
+    room.on_backup[0] = true;
+    room.trouble[0] = (Trouble){FAIL_MISSING, next.ai};
+    next = *room_member(&room, 0);
+    next.command = "new-program arg";
+    CHECK(room_edit(&room, 0, &next, &problem) == CHANGE_NOW);
+    CHECK(!room.on_backup[0] && room.trouble[0].failure == FAIL_NONE);
+    CHECK(room.memory[0][0].session == NULL);
+    CHECK(home_allows(folder, "小克 custom read codex command=new-program arg\n"
+                      "阿德 codex edit\n小吉 agy run\n"));
+    CHECK_TEXT(buffer_string(&problem), "");
+    buffer_free(&problem);
+    end();
+}
+
+static void test_permissions(const char *mock)
+{
+    process_setenv("CROSSPLAY_GROK", mock);
+    begin("allow", "[甲]\nai=claude\ncan=run\n[乙]\nai=codex\ncan=run\n[丙]\nai=agy\ncan=run\n"
+          "[丁]\nai=opencode\ncan=run\n[戊]\nai=grok\ncan=run\n[己]\nai=custom\ncommand=unused\n");
+    const char *ask = "@甲 @乙 @丙 @丁 @戊";
+    say(ask);
+    room_say(&room, "@甲 還有一件事");
+    CHECK(room_step(&room) && room.speaker == 0);
+    Buffer problem = {0};
+    Can can[MAX_MEMBERS] = {CAN_READ, CAN_READ, CAN_READ, CAN_READ, CAN_READ, CAN_RUN};
+    CHECK(room_allow(&room, can, &problem) == CHANGE_AFTER_REPLY);
+    CHECK(room.team.members[0].can == CAN_RUN && room_member(&room, 0)->can == CAN_READ);
+    CHECK(room.team.members[5].can == CAN_READ);
+    CHECK(home_allows(folder, "甲 claude read\n乙 codex read\n丙 agy read\n丁 opencode read\n"
+                      "戊 grok read\n己 custom read command=unused\n"));
+    can[1] = CAN_EDIT;
+    CHECK(room_allow(&room, can, &problem) == CHANGE_NOW);
+    CHECK(room.team.members[1].can == CAN_EDIT && room_member(&room, 0)->can == CAN_READ);
+    can[1] = CAN_READ;
+    CHECK(room_allow(&room, can, &problem) == CHANGE_NOW);
+    run();
+    CHECK(contains("mock/claude-2.args", "Bash"));
+    CHECK_TEXT(room.chat.messages[room.chat.count - 1].text, "甲現在只能看檔案。");
+    say(ask);
+    CHECK(contains("mock/claude-3.args", "--resume\nclaude-session-1\n"));
+    CHECK(contains("mock/claude-3.args", "Read,Glob,Grep\n"));
+    CHECK(!contains("mock/claude-3.args", "Bash"));
+    CHECK(contains("mock/codex-2.args", "codex-session-1"));
+    CHECK(contains("mock/codex-2.args", "sandbox_mode=\"read-only\""));
+    CHECK(contains("mock/agy-2.args", "--conversation\nagy-session-1\n"));
+    CHECK(contains("mock/agy-2.args", "write_file(*)"));
+    CHECK(contains("mock/grok-2.args", "--resume\ngrok-session-1\n"));
+    CHECK(contains("mock/grok-2.args", "read_file,grep,list_dir\n"));
+    CHECK(contains("mock/opencode-2.args", "--session\nopencode-session-1\n"));
+    /* OpenCode receives its rules in the environment, not among the arguments. */
+    Launch launch;
+    Ask again = {.prompt = "go", .can = room.team.members[3].can, .session = room.memory[3][0].session};
+    launch_ask(&launch, room.team.members[3].ai, &again);
+    CHECK_TEXT(launch.variable, "OPENCODE_CONFIG_CONTENT");
+    CHECK(strstr(launch.value, "\"action\":\"edit\"") != NULL);
+    CHECK(strstr(launch.value, "\"action\":\"shell\"") != NULL);
+    launch_free(&launch);
+    CHECK(room.failures == 0);
+    size_t count = room.chat.count;
+    can[0] = CAN_RUN;
+    can[3] = (Can)99;
+    CHECK(room_allow(&room, can, &problem) == CHANGE_FAILED);
+    CHECK(room.chat.count == count && room.team.members[0].can == CAN_READ);
+    buffer_free(&problem);
+    end();
+    process_setenv("CROSSPLAY_GROK", "crossplay-no-such-program");
+}
+
+static void test_rename(void)
+{
+    lang_english = true;
+    begin("rename", "# team\r\nmax_turns = 4\r\n\r\n[First]\r\nai=claude\r\n[Second]\r\nai=agy");
+    Buffer problem = {0};
+    CHECK(!room_rename_me(&room, "fiRST", &problem));
+    CHECK(strstr(buffer_string(&problem), "already") != NULL);
+    buffer_clear(&problem);
+    CHECK(!room_rename_me(&room, "Bad name", &problem));
+    buffer_clear(&problem);
+    CHECK(!room_rename_me(&room, "everyone", &problem));
+    buffer_clear(&problem);
+    CHECK(room_rename_me(&room, "Guest", &problem));
+    check_file(".crossplay/team.ini", "# team\r\nmax_turns = 4\r\nme = Guest\r\n\r\n"
+               "[First]\r\nai=claude\r\n[Second]\r\nai=agy");
+    check_name("Guest");
+    Member next = *room_member(&room, 0);
+    next.name = "guest";
+    CHECK(room_edit(&room, 0, &next, &problem) == CHANGE_FAILED);
+    buffer_clear(&problem);
+    next.name = "Leader";
+    next.ai = ai_find("codex");
+    next.role = "Designer";
+    CHECK(room_edit(&room, 0, &next, &problem) == CHANGE_NOW);
+    CHECK(room_remove(&room, 1, &problem) == CHANGE_NOW);
+    CHECK(room_remove(&room, 0, &problem) == CHANGE_FAILED);
+    CHECK(strstr(buffer_string(&problem), "Add another") != NULL);
+    end();
+    open_room();
+    check_chat("*: User is now called Guest.\n"
+               "*: First is now called Leader, now works as Designer, is now played by Codex.\n"
+               "*: Second left the chat room.\n");
+    CHECK(room.chat.messages[1].about == NULL);
+    end();
+    buffer_free(&problem);
+    lang_english = false;
 }
 
 static void test_chain(void)
@@ -550,6 +1069,56 @@ static void test_problems(void)
 }
 
 #ifndef _WIN32
+static void test_roster_links(void)
+{
+    const char *ini = "me=Me\n[A]\nai=claude\n";
+    begin("linked-team", ini);
+    Buffer problem = {0};
+    char *path = path_of(".crossplay/team.ini");
+    char *mine = path_of("mine.txt");
+    CHECK(rename(path, mine) == 0 && symlink("../mine.txt", path) == 0);
+    Member next = *room_member(&room, 0);
+    next.can = CAN_RUN;
+    CHECK(room_edit(&room, 0, &next, &problem) == CHANGE_FAILED);
+    CHECK(room.team.members[0].can == CAN_READ && room.chat.count == 0);
+    buffer_clear(&problem);
+    CHECK(!room_rename_me(&room, "Different", &problem));
+    buffer_clear(&problem);
+    next.name = "B";
+    CHECK(!setup_add(folder, &room.team, &next, false, &problem));
+    check_file("mine.txt", ini);
+    CHECK(!home_allows(folder, "A claude run\n"));
+    free(path);
+    free(mine);
+    end();
+
+    begin("linked-folder", ini);
+    char *data = path_of(".crossplay");
+    char *real = path_of("real");
+    CHECK(rename(data, real) == 0 && symlink("real", data) == 0);
+    Can can[MAX_MEMBERS] = {CAN_RUN};
+    buffer_clear(&problem);
+    CHECK(room_allow(&room, can, &problem) == CHANGE_FAILED);
+    check_file("real/team.ini", ini);
+    CHECK(room.team.members[0].can == CAN_READ && room.chat.count == 0);
+    end();
+    Team team;
+    read_team(&team);
+    path = path_of("real/team.ini");
+    file_remove(path);
+    buffer_clear(&problem);
+    CHECK(!setup_begin(folder, &team, &problem));
+    CHECK(!setup_has_roster(folder) && !contains("real/.gitignore", "*"));
+    buffer_clear(&problem);
+    Room other;
+    CHECK(!room_open(&other, folder, &team, &problem));
+    team_free(&team);
+    buffer_free(&problem);
+    free(path);
+    free(real);
+    free(data);
+}
+
 /* Something the AI started may outlive it and never be quiet. */
 static void test_noise(void)
 {
@@ -918,6 +1487,16 @@ int main(int argc, char **argv)
     buffer_format(&path, "%s/聊天 室", argv[2]);
     folder_create(path.data);
     work = path.data;
+    process_setenv("HOME", work);
+    process_setenv("USERPROFILE", work);
+    test_begin();
+    test_conflict();
+    test_pending();
+    test_removal();
+    test_entire_reply();
+    test_edit_memory();
+    test_rename();
+    test_permissions(argv[1]);
     test_chain();
     test_tokens();
     test_large_tokens();
@@ -931,6 +1510,7 @@ int main(int argc, char **argv)
     test_backup();
     test_problems();
 #ifndef _WIN32
+    test_roster_links();
     test_noise();
     test_linked_chat();
 #endif

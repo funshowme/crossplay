@@ -1,5 +1,7 @@
 #include "room.h"
+#include "home.h"
 #include "prompt.h"
+#include "setup.h"
 #include "text.h"
 
 #include <stdlib.h>
@@ -55,10 +57,12 @@ static void restore_memory(Room *room)
 bool room_open(Room *room, const char *folder, Team *team, Buffer *problem)
 {
     *room = (Room){.speaker = -1};
+    char *data = room_path(folder, "");
     char *lock = room_path(folder, "lock");
-    FileResult result = file_lock(lock, &room->lock);
+    FileResult result = file_is_link(data) ? FILE_ERROR : file_lock(lock, &room->lock);
     free(lock);
     if (result != FILE_OK) {
+        free(data);
         buffer_text(problem, result == FILE_BUSY
                     ? T("這個資料夾的聊天室已經在另一個視窗開著了，請先關掉那一個。",
                         "The chat room of this folder is already open in another window. Please "
@@ -68,7 +72,6 @@ bool room_open(Room *room, const char *folder, Team *team, Buffer *problem)
                         "files here."));
         return false;
     }
-    char *data = room_path(folder, "");
     bool ok = chat_open(&room->chat, data);
     free(data);
     if (!ok) {
@@ -85,13 +88,18 @@ bool room_open(Room *room, const char *folder, Team *team, Buffer *problem)
     return true;
 }
 
+static void forget_member(Room *room, size_t index)
+{
+    set_memory(&room->memory[index][0], NULL, 0);
+    set_memory(&room->memory[index][1], NULL, 0);
+    room->on_backup[index] = false;
+    room->trouble[index] = (Trouble){0};
+}
+
 static void forget_all(Room *room)
 {
     for (size_t i = 0; i < MAX_MEMBERS; i++) {
-        set_memory(&room->memory[i][0], NULL, 0);
-        set_memory(&room->memory[i][1], NULL, 0);
-        room->on_backup[i] = false;
-        room->trouble[i] = (Trouble){0};
+        forget_member(room, i);
     }
 }
 
@@ -99,6 +107,7 @@ void room_close(Room *room)
 {
     turn_free(&room->turn);
     forget_all(room);
+    member_free(&room->pending);
     chat_close(&room->chat);
     team_free(&room->team);
     file_unlock(room->lock);
@@ -404,6 +413,303 @@ void room_join(Room *room, const Member *member)
     add_notice(room, &text, -1, false);
 }
 
+const Member *room_member(const Room *room, size_t index)
+{
+    if (index >= room->team.count) {
+        return NULL;
+    }
+    if ((int)index == room->speaker) {
+        if (room->removing) {
+            return NULL;
+        }
+        if (room->pending.name != NULL) {
+            return &room->pending;
+        }
+    }
+    return &room->team.members[index];
+}
+
+static void take_out(Team *team, size_t index)
+{
+    team->count--;
+    memmove(team->members + index, team->members + index + 1,
+            (team->count - index) * sizeof(Member));
+    team->members[team->count] = (Member){0};
+}
+
+/* A reply can take several calls to the AI. Only its speaker can differ from the last
+   team the human saved. This copy borrows the strings for the duration of the save. */
+static Team saved_team(const Room *room)
+{
+    Team team = room->team;
+    if (room->removing) {
+        take_out(&team, (size_t)room->speaker);
+    } else if (room->pending.name != NULL) {
+        team.members[room->speaker] = room->pending;
+    }
+    return team;
+}
+
+static size_t saved_index(const Room *room, size_t index)
+{
+    return room->removing && index > (size_t)room->speaker ? index - 1 : index;
+}
+
+static char *copy_optional(const char *text)
+{
+    return text == NULL ? NULL : copy_text(text);
+}
+
+static Member copy_member(const Member *member)
+{
+    Member copy = *member;
+    copy.name = copy_text(member->name);
+    copy.role = copy_text(member->role);
+    copy.persona = copy_optional(member->persona);
+    copy.model = copy_optional(member->model);
+    copy.backup_model = copy_optional(member->backup_model);
+    copy.effort = copy_optional(member->effort);
+    copy.command = copy_optional(member->command);
+    return copy;
+}
+
+static bool different(const char *a, const char *b)
+{
+    return a == NULL || b == NULL ? a != b : strcmp(a, b) != 0;
+}
+
+static void clause(Buffer *text, const char *name)
+{
+    if (text->size == 0) {
+        buffer_format(text, T("%s", "%s "), name);
+    } else {
+        buffer_text(text, T("，", ", "));
+    }
+}
+
+static void announce_change(Room *room, const Member *old, const Member *next)
+{
+    Buffer text = {0};
+    if (different(old->name, next->name)) {
+        clause(&text, old->name);
+        buffer_format(&text, T("改名叫%s", "is now called %s"), next->name);
+    }
+    if (different(old->role, next->role)) {
+        clause(&text, old->name);
+        buffer_format(&text, T("現在是%s", "now works as %s"), next->role);
+    }
+    if (old->ai != next->ai) {
+        clause(&text, old->name);
+        buffer_format(&text, T("改由%s扮演", "is now played by %s"), ai_name(next->ai));
+    } else if (different(old->command, next->command)) {
+        clause(&text, old->name);
+        buffer_text(&text, T("改用另一個自訂指令", "now uses a different command"));
+    }
+    if (old->backup != next->backup) {
+        clause(&text, old->name);
+        if (next->backup == NULL) {
+            buffer_text(&text, T("不再請其他 AI 代打", "no longer has a backup"));
+        } else {
+            buffer_format(&text, T("改由%s代打", "now has %s as a backup"), ai_name(next->backup));
+        }
+    }
+    if (old->can != next->can) {
+        clause(&text, old->name);
+        buffer_format(&text, T("現在%s", "now %s"), team_can(next));
+    }
+    if (text.size != 0) {
+        buffer_text(&text, T("。", "."));
+        add_notice(room, &text, -1, false);
+    }
+}
+
+/* Takes over the new strings. All built-in AIs receive the current permissions on every
+   call, including when they resume a conversation. */
+static void apply_edit(Room *room, size_t index, Member next)
+{
+    Member *old = &room->team.members[index];
+    if (different(old->name, next.name) || old->ai != next.ai || different(old->model, next.model)
+        || different(old->command, next.command)) {
+        forget_member(room, index);
+    } else if (old->backup != next.backup || different(old->backup_model, next.backup_model)) {
+        /* The main conversation stays. Never pass a backup's session to a different AI. */
+        set_memory(&room->memory[index][1], NULL, 0);
+        if (next.backup == NULL) {
+            room->on_backup[index] = false;
+        }
+        if (old->backup != NULL && room->trouble[index].ai == old->backup) {
+            room->trouble[index] = (Trouble){0};
+        }
+    }
+    announce_change(room, old, &next);
+    member_free(old);
+    *old = next;
+}
+
+static void apply_removal(Room *room, size_t index)
+{
+    Buffer text = {0};
+    Member *member = &room->team.members[index];
+    buffer_format(&text, T("%s離開了聊天室。", "%s left the chat room."), member->name);
+    add_notice(room, &text, -1, false);
+    member_free(member);
+    take_out(&room->team, index);
+    remove_waiting(room, index);
+    for (size_t i = 0; i < room->waiting; i++) {
+        if (room->queue[i] > index) {
+            room->queue[i]--;
+        }
+    }
+    if (room->speaker > (int)index) {
+        room->speaker--;
+    }
+    forget_member(room, index);
+    size_t last = room->team.count;
+    for (size_t i = index; i < last; i++) {
+        room->memory[i][0] = room->memory[i + 1][0];
+        room->memory[i][1] = room->memory[i + 1][1];
+        room->on_backup[i] = room->on_backup[i + 1];
+        room->trouble[i] = room->trouble[i + 1];
+    }
+    room->memory[last][0] = room->memory[last][1] = (Memory){0};
+    room->on_backup[last] = false;
+    room->trouble[last] = (Trouble){0};
+}
+
+static Change missing_member(Buffer *problem)
+{
+    buffer_text(problem, T("這個角色已經移除了。", "This character has already been removed."));
+    return CHANGE_FAILED;
+}
+
+/* A name must be free both now and after the reply. The parser checks the latter. */
+static bool free_name(const Room *room, const char *name, int except, Buffer *problem)
+{
+    const char *wrong = team_name_problem(name == NULL ? "" : name);
+    if (wrong != NULL) {
+        buffer_text(problem, wrong);
+        return false;
+    }
+    Team others = room->team;
+    if (except < 0) {
+        others.me = NULL;
+    } else {
+        take_out(&others, (size_t)except);
+    }
+    if (team_has(&others, name)) {
+        buffer_text(problem, T("這個名字已經有人用了。", "Somebody already has this name."));
+        return false;
+    }
+    return true;
+}
+
+Change room_edit(Room *room, size_t index, const Member *next, Buffer *problem)
+{
+    if (room_member(room, index) == NULL || next == NULL) {
+        return missing_member(problem);
+    }
+    if (!free_name(room, next->name, (int)index, problem)) {
+        return CHANGE_FAILED;
+    }
+    Team before = saved_team(room);
+    Team after = before;
+    after.members[saved_index(room, index)] = *next;
+    if (!setup_save(room->folder, &before, &after, problem)) {
+        return CHANGE_FAILED;
+    }
+    /* The caller may have borrowed some of the old strings from room_member. */
+    Member copy = copy_member(next);
+    if ((int)index == room->speaker) {
+        member_free(&room->pending);
+        room->pending = copy;
+        return CHANGE_AFTER_REPLY;
+    }
+    apply_edit(room, index, copy);
+    return CHANGE_NOW;
+}
+
+Change room_allow(Room *room, const Can can[MAX_MEMBERS], Buffer *problem)
+{
+    Team before = saved_team(room);
+    Team after = before;
+    for (size_t i = 0; i < room->team.count; i++) {
+        const Member *member = room_member(room, i);
+        if (member != NULL && member->ai->program != NULL) {
+            after.members[saved_index(room, i)].can = can[i];
+        }
+    }
+    if (!setup_save(room->folder, &before, &after, problem)) {
+        return CHANGE_FAILED;
+    }
+    Change result = CHANGE_NOW;
+    for (size_t i = 0; i < room->team.count; i++) {
+        const Member *member = room_member(room, i);
+        if (member == NULL || member->ai->program == NULL || member->can == can[i]) {
+            continue;
+        }
+        if ((int)i == room->speaker) {
+            if (room->pending.name == NULL) {
+                room->pending = copy_member(member);
+            }
+            room->pending.can = can[i];
+            result = CHANGE_AFTER_REPLY;
+        } else {
+            Member old = *member;
+            room->team.members[i].can = can[i];
+            announce_change(room, &old, member);
+        }
+    }
+    return result;
+}
+
+Change room_remove(Room *room, size_t index, Buffer *problem)
+{
+    if (room_member(room, index) == NULL) {
+        return missing_member(problem);
+    }
+    Team before = saved_team(room);
+    if (before.count <= 1) {
+        buffer_text(problem, T("不能移除最後一個角色，請先新增別的角色。",
+                               "Add another character before removing the last one."));
+        return CHANGE_FAILED;
+    }
+    Team after = before;
+    take_out(&after, saved_index(room, index));
+    if (!setup_save(room->folder, &before, &after, problem)) {
+        return CHANGE_FAILED;
+    }
+    if ((int)index == room->speaker) {
+        member_free(&room->pending);
+        room->removing = true;
+        return CHANGE_AFTER_REPLY;
+    }
+    apply_removal(room, index);
+    return CHANGE_NOW;
+}
+
+bool room_rename_me(Room *room, const char *name, Buffer *problem)
+{
+    if (!free_name(room, name, -1, problem)) {
+        return false;
+    }
+    Team before = saved_team(room);
+    Team after = before;
+    after.me = copy_text(name);
+    if (!setup_save(room->folder, &before, &after, problem)) {
+        free(after.me);
+        return false;
+    }
+    if (different(before.me, after.me)) {
+        Buffer text = {0};
+        buffer_format(&text, T("%s改名叫%s。", "%s is now called %s."), before.me, after.me);
+        add_notice(room, &text, -1, false);
+        home_save_name(after.me);
+    }
+    free(room->team.me);
+    room->team.me = after.me;
+    return true;
+}
+
 static void add_failure(Room *room)
 {
     const Member *member = &room->team.members[room->speaker];
@@ -507,6 +813,13 @@ bool room_step(Room *room)
         add_failure(room);
     }
     turn_free(&room->turn);
+    if (room->removing) {
+        apply_removal(room, (size_t)room->speaker);
+        room->removing = false;
+    } else if (room->pending.name != NULL) {
+        apply_edit(room, (size_t)room->speaker, room->pending);
+        room->pending = (Member){0};
+    }
     room->speaker = -1;
     if (room_paused(room)) {
         add_pause_notice(room);

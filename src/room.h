@@ -26,6 +26,8 @@ typedef struct {
     FileLock lock;
 
     int speaker;            /* the member who is answering, or -1 */
+    Member pending;         /* a new version of the speaker, already saved in team.ini */
+    bool removing;          /* the speaker leaves after this reply */
     bool by_backup;         /* the backup AI plays the speaker */
     bool resumed;           /* the speaker continues an earlier conversation */
     bool silent;            /* the speaker finished without a word and was asked for one */
@@ -52,6 +54,17 @@ void room_say(Room *room, const char *text);
 /* Lets a new member join the conversation. The team must have a free place, and the room
    takes over the strings of the member. */
 void room_join(Room *room, const Member *member);
+typedef enum { CHANGE_FAILED, CHANGE_NOW, CHANGE_AFTER_REPLY } Change;
+
+/* These save the changes now. A speaker finishes the entire reply with the old settings.
+   Indices are those of room->team, even while the speaker is about to leave. */
+Change room_edit(Room *room, size_t index, const Member *next, Buffer *problem);
+Change room_allow(Room *room, const Can can[MAX_MEMBERS], Buffer *problem);
+Change room_remove(Room *room, size_t index, Buffer *problem);
+/* What the form should show. NULL when this member has already been removed. */
+const Member *room_member(const Room *room, size_t index);
+bool room_rename_me(Room *room, const char *name, Buffer *problem);
+
 /* Does whatever is possible without waiting. Returns whether anything changed. */
 bool room_step(Room *room);
 /* Whether somebody is answering or will do so without help from the human. */

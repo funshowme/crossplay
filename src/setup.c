@@ -157,21 +157,21 @@ static bool write_new(const char *folder, const char *roster, const Buffer *text
 {
     char *data = data_path(folder, "");
     char *ignore = data_path(folder, "/.gitignore");
-    bool ok = folder_create(data) && file_write(ignore, "*\n", 2)
-        && file_write(roster, text->data, text->size);
+    bool ok = folder_create(data) && !file_is_link(data) && file_write(ignore, "*\n", 2)
+        && file_create(roster, text->data, text->size) == FILE_OK;
     free(data);
     free(ignore);
     return ok;
 }
 
-/* Whoever makes a character agrees to what it may do. The rights of the others come from the
-   team that is in use and not from the file, which somebody else may have changed. */
-static void allow(const char *folder, const Team *team, const Member *member)
+/* Only the team the human saw and agreed to can grant rights. Somebody else may have
+   changed the file while the human was deciding. */
+static void allow(const char *folder, const Team *team)
 {
-    Team after = *team;
-    after.members[after.count++] = *member;
-    char *rights = list_rights(&after);
-    home_allow(folder, rights);
+    char *rights = list_rights(team);
+    if (rights != NULL && !home_allows(folder, rights)) {
+        home_allow(folder, rights);
+    }
     free(rights);
 }
 
@@ -184,10 +184,101 @@ static void remember_name(const char *me)
     free(known);
 }
 
+static bool linked(const char *folder, const char *roster)
+{
+    char *data = data_path(folder, "");
+    bool link = file_is_link(data) || file_is_link(roster);
+    free(data);
+    return link;
+}
+
+static bool save_problem(Buffer *problem)
+{
+    buffer_text(problem, T(".crossplay/team.ini 沒辦法存，請確認你可以在這個資料夾裡建立檔案。",
+                           ".crossplay/team.ini cannot be saved. Please check that you can "
+                           "create files in this folder."));
+    return false;
+}
+
+bool setup_save(const char *folder, const Team *before, const Team *after, Buffer *problem)
+{
+    char *roster = data_path(folder, "/team.ini");
+    Buffer old = {0};
+    Buffer changed = {0};
+    FileResult result = linked(folder, roster) ? FILE_ERROR : file_read(roster, &old);
+    bool ok = false;
+    if (result == FILE_MISSING) {
+        buffer_text(problem, T("team.ini 剛剛被改過，請重新打開 crossplay。",
+                               "team.ini just changed. Please reopen crossplay."));
+    } else if (result != FILE_OK) {
+        save_problem(problem);
+    } else if (team_patch(&changed, &old, before, after, problem)) {
+        ok = (old.size == changed.size && strcmp(buffer_string(&old), buffer_string(&changed)) == 0)
+            || file_replace(roster, buffer_string(&changed), changed.size);
+        if (ok) {
+            allow(folder, after);
+        } else {
+            save_problem(problem);
+        }
+    }
+    buffer_free(&old);
+    buffer_free(&changed);
+    free(roster);
+    return ok;
+}
+
+bool setup_begin(const char *folder, const Team *team, Buffer *problem)
+{
+    if (team->me == NULL || team->count == 0 || team->count > MAX_MEMBERS) {
+        buffer_text(problem, T("請先填好你的名字和角色。", "Please enter your name and team first."));
+        return false;
+    }
+    char *roster = data_path(folder, "/team.ini");
+    Buffer old = {0};
+    Buffer changed = {0};
+    FileResult result = linked(folder, roster) ? FILE_ERROR : file_read(roster, &old);
+    bool ok = false;
+    if (result == FILE_MISSING) {
+        team_template(&old, team->me);
+    }
+    Team empty = {0};
+    if (result == FILE_ERROR) {
+        save_problem(problem);
+    } else if (team_parse(&empty, buffer_string(&old), problem)) {
+        if (empty.count != 0) {
+            buffer_text(problem, T("team.ini 已經有角色了，請重新打開 crossplay。",
+                                   "team.ini already has characters. Please reopen crossplay."));
+        } else if (result == FILE_OK && (strcmp(empty.me, team->me) != 0
+                   || empty.max_turns != team->max_turns
+                   || empty.timeout_minutes != team->timeout_minutes)) {
+            buffer_text(problem, T("team.ini 剛剛被改過，請重新打開 crossplay。",
+                                   "team.ini just changed. Please reopen crossplay."));
+        } else if (team_patch(&changed, &old, &empty, team, problem)) {
+            ok = result == FILE_MISSING ? write_new(folder, roster, &changed)
+                : file_replace(roster, changed.data, changed.size);
+            if (ok) {
+                allow(folder, team);
+                remember_name(team->me);
+            } else {
+                save_problem(problem);
+            }
+        }
+    }
+    team_free(&empty);
+    buffer_free(&old);
+    buffer_free(&changed);
+    free(roster);
+    return ok;
+}
+
 bool setup_add(const char *folder, const Team *team, const Member *member, bool new_name,
                Buffer *problem)
 {
     char *roster = data_path(folder, "/team.ini");
+    if (team->count >= MAX_MEMBERS || linked(folder, roster)) {
+        free(roster);
+        return save_problem(problem);
+    }
     Buffer old = {0};
     Buffer added = {0};
     Team changed;
@@ -206,11 +297,9 @@ bool setup_add(const char *folder, const Team *team, const Member *member, bool 
     } else if (team_parse(&changed, old.data, problem)) {
         bool other_name = team->count == 0 && strcmp(changed.me, team->me) != 0;
         team_free(&changed);
-        /* A file that is there already only gets longer, so that no change of the human is lost.
-           Without members nobody has agreed to it, so it must not be a link to another file. */
+        /* A file that is there already only gets longer, so no change of the human is lost. */
         ok = other_name ? false : result == FILE_MISSING ? write_new(folder, roster, &added)
-            : (team->count != 0 || !file_is_link(roster))
-                && file_append(roster, added.data, added.size);
+            : file_append(roster, added.data, added.size);
         buffer_text(problem, other_name
                     ? T("剛剛被改了，裡面有你的另一個名字。請離開，再重新執行 crossplay。",
                         "was changed just now and has another name for you. Please leave and "
@@ -220,7 +309,9 @@ bool setup_add(const char *folder, const Team *team, const Member *member, bool 
     }
     if (ok) {
         buffer_clear(problem);
-        allow(folder, team, member);
+        Team after = *team;
+        after.members[after.count++] = *member;
+        allow(folder, &after);
         if (new_name) {
             remember_name(team->me);
         }

@@ -1,6 +1,7 @@
 #include "team.h"
 #include "text.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -9,6 +10,20 @@ static const char *const can_words[] = {
     [CAN_READ] = "read", [CAN_EDIT] = "edit", [CAN_RUN] = "run"
 };
 static const char *const everyone[] = {"大家", "所有人", "all", "everyone"};
+
+/* The parser also marks the parts that can be changed in place. A section ends at its
+   last setting, before any comments that introduce the next character. */
+typedef struct {
+    const char *start;
+    const char *end;
+    const char *last_can;
+} Section;
+
+enum { KEY_AI, KEY_COMMAND, KEY_ROLE, KEY_PERSONA, KEY_CAN, KEY_EFFORT, KEY_BACKUP, MEMBER_KEYS };
+static const char *const member_keys[MEMBER_KEYS] = {
+    [KEY_AI] = "ai", [KEY_COMMAND] = "command", [KEY_ROLE] = "role", [KEY_PERSONA] = "persona",
+    [KEY_CAN] = "can", [KEY_EFFORT] = "effort", [KEY_BACKUP] = "backup"
+};
 
 static bool same_word(const char *a, const char *b)
 {
@@ -105,6 +120,12 @@ static const char *set_number(unsigned *field, const char *value, unsigned most)
     return NULL;
 }
 
+static bool team_key(const char *key)
+{
+    return strcmp(key, "me") == 0 || strcmp(key, "max_turns") == 0
+        || strcmp(key, "timeout_minutes") == 0;
+}
+
 static const char *set_member(Member *member, const char *key, const char *value)
 {
     if (strcmp(key, "ai") == 0) {
@@ -139,7 +160,11 @@ static const char *set_member(Member *member, const char *key, const char *value
         }
         return T("can 只能寫 read、edit 或 run", "can has to be read, edit or run");
     }
-    return T("不認識這個設定，請檢查拼字", "This setting is not known. Please check the spelling");
+    /* Leave settings from newer versions alone. Still report a known key in the wrong place. */
+    if (*key == '\0' || team_key(key)) {
+        return T("不認識這個設定，請檢查拼字", "This setting is not known. Please check the spelling");
+    }
+    return NULL;
 }
 
 static const char *set_team(Team *team, const char *key, const char *value)
@@ -154,8 +179,13 @@ static const char *set_team(Team *team, const char *key, const char *value)
     if (strcmp(key, "timeout_minutes") == 0) {
         return set_number(&team->timeout_minutes, value, 600);
     }
-    return T("不認識這個設定。角色的設定要寫在 [名字] 下面",
-             "This setting is not known. Settings of a character belong below its [name]");
+    for (size_t i = 0; i < MEMBER_KEYS; i++) {
+        if (*key == '\0' || strcmp(key, member_keys[i]) == 0) {
+            return T("不認識這個設定。角色的設定要寫在 [名字] 下面",
+                     "This setting is not known. Settings of a character belong below its [name]");
+        }
+    }
+    return NULL;
 }
 
 static const char *add_member(Team *team, const char *name)
@@ -205,30 +235,47 @@ static const char *check_member(Member *member, bool can_was_set)
     return NULL;
 }
 
-bool team_parse(Team *team, const char *text, Buffer *problem)
+static const char *after_line(const char *end)
+{
+    end += *end == '\r';
+    end += *end == '\n';
+    return end;
+}
+
+static char *clean_line(const char *text, size_t length)
+{
+    Buffer clean = {0};
+    text_clean(&clean, text, length);
+    size_t size = clean.size;
+    const char *start = text_trim(buffer_string(&clean), &size);
+    char *line = copy_bytes(start, size);
+    buffer_free(&clean);
+    return line;
+}
+
+static bool parse(Team *team, const char *text, Buffer *problem, Section *sections)
 {
     *team = (Team){.max_turns = 12, .timeout_minutes = 15};
     if (strncmp(text, "\xef\xbb\xbf", 3) == 0) {
         text += 3;  /* Notepad may put this mark at the start of a file. */
     }
+    if (sections != NULL) {
+        sections[0] = (Section){.start = text, .end = text};
+    }
     const char *wrong = NULL;
     unsigned line_number = 0;
     unsigned section_line = 0;
+    unsigned unknown_line = 0;
+    bool settings = false;
     bool can_was_set = false;
     while (wrong == NULL && *text != '\0') {
         /* A lone carriage return ends a line too. Inside of a value it would become a line
            break, and one command could pass for several members when the human agrees. */
         size_t length = strcspn(text, "\r\n");
-        const char *next = text + length;
-        next += *next == '\r';
-        next += *next == '\n';
+        const char *next = after_line(text + length);
         line_number++;
-        Buffer clean = {0};
-        text_clean(&clean, text, length);
-        size_t size = clean.size;
-        const char *start = text_trim(buffer_string(&clean), &size);
-        char *line = copy_bytes(start, size);
-        buffer_free(&clean);
+        char *line = clean_line(text, length);
+        size_t size = strlen(line);
         char *equals = strchr(line, '=');
         if (*line == '\0' || *line == '#' || *line == ';') {
             /* An empty line or a comment. */
@@ -246,6 +293,9 @@ bool team_parse(Team *team, const char *text, Buffer *problem)
                 char *copy = copy_bytes(name, name_length);
                 wrong = add_member(team, copy);
                 free(copy);
+                if (sections != NULL && wrong == NULL) {
+                    sections[team->count] = (Section){.start = text, .end = next};
+                }
                 section_line = line_number;
                 can_was_set = false;
             }
@@ -259,9 +309,20 @@ bool team_parse(Team *team, const char *text, Buffer *problem)
             const char *value = equals + 1 + strspn(equals + 1, " \t");
             if (team->count == 0) {
                 wrong = set_team(team, key, value);
+                if (team_key(key)) {
+                    settings = true;
+                } else if (unknown_line == 0) {
+                    unknown_line = line_number;
+                }
             } else {
                 wrong = set_member(&team->members[team->count - 1], key, value);
                 can_was_set |= strcmp(key, "can") == 0;
+            }
+            if (sections != NULL) {
+                sections[team->count].end = next;
+                if (strcmp(key, "can") == 0) {
+                    sections[team->count].last_can = text;
+                }
             }
             free(key);
         }
@@ -271,6 +332,11 @@ bool team_parse(Team *team, const char *text, Buffer *problem)
     if (wrong == NULL && team->count != 0) {
         wrong = check_member(&team->members[team->count - 1], can_was_set);
         line_number = wrong == NULL ? line_number : section_line;
+    }
+    /* Do not mistake a file with only unfamiliar settings for an empty roster. */
+    if (wrong == NULL && team->count == 0 && !settings && unknown_line != 0) {
+        line_number = unknown_line;
+        wrong = T("不認識這個設定，請檢查拼字", "This setting is not known. Please check the spelling");
     }
     if (team->me == NULL) {
         team->me = copy_text(T("使用者", "User"));
@@ -286,6 +352,11 @@ bool team_parse(Team *team, const char *text, Buffer *problem)
         return false;
     }
     return true;
+}
+
+bool team_parse(Team *team, const char *text, Buffer *problem)
+{
+    return parse(team, text, problem, NULL);
 }
 
 void member_free(Member *member)
@@ -383,26 +454,265 @@ void team_template(Buffer *out, const char *me)
         me);
 }
 
-static void write_setting(Buffer *out, const char *key, const char *value, const char *model)
+typedef struct {
+    const char *text;
+    const char *model;     /* the second part of ai and backup */
+} Value;
+
+static void member_values(Value values[MEMBER_KEYS], const Member *member)
 {
-    if (value != NULL) {
-        buffer_format(out, "%s = %s%s%s\n", key, value, model == NULL ? "" : " ",
-                      model == NULL ? "" : model);
+    values[KEY_AI] = (Value){member->ai->id, member->model};
+    values[KEY_COMMAND] = (Value){.text = member->command};
+    values[KEY_ROLE] = (Value){.text = member->role};
+    values[KEY_PERSONA] = (Value){.text = member->persona};
+    values[KEY_CAN] = (Value){.text = member->ai->program == NULL ? NULL : can_words[member->can]};
+    values[KEY_EFFORT] = (Value){.text = member->effort};
+    values[KEY_BACKUP] = (Value){member->backup == NULL ? NULL : member->backup->id,
+                                 member->backup_model};
+}
+
+static void write_value(Buffer *out, Value value)
+{
+    buffer_text(out, value.text);
+    if (value.model != NULL) {
+        buffer_format(out, " %s", value.model);
+    }
+}
+
+static void write_member(Buffer *out, const Member *member, const char *newline)
+{
+    Value values[MEMBER_KEYS];
+    member_values(values, member);
+    buffer_format(out, "%s[%s]%s", newline, member->name, newline);
+    for (size_t i = 0; i < MEMBER_KEYS; i++) {
+        if (values[i].text != NULL) {
+            buffer_format(out, "%s = ", member_keys[i]);
+            write_value(out, values[i]);
+            buffer_text(out, newline);
+        }
     }
 }
 
 void team_write(Buffer *out, const Member *member)
 {
-    bool custom = member->ai->program == NULL;
-    buffer_format(out, "\n[%s]\n", member->name);
-    write_setting(out, "ai", member->ai->id, member->model);
-    write_setting(out, "command", member->command, NULL);
-    write_setting(out, "role", member->role, NULL);
-    write_setting(out, "persona", member->persona, NULL);
-    write_setting(out, "can", custom ? NULL : can_words[member->can], NULL);
-    write_setting(out, "effort", member->effort, NULL);
-    write_setting(out, "backup", member->backup == NULL ? NULL : member->backup->id,
-                  member->backup_model);
+    write_member(out, member, "\n");
+}
+
+static bool same_text(const char *a, const char *b)
+{
+    return a == NULL || b == NULL ? a == b : strcmp(a, b) == 0;
+}
+
+static bool same_value(Value a, Value b)
+{
+    return same_text(a.text, b.text) && same_text(a.model, b.model);
+}
+
+static bool same_team(const Team *a, const Team *b)
+{
+    if (a->count != b->count || !same_text(a->me, b->me)
+        || a->max_turns != b->max_turns || a->timeout_minutes != b->timeout_minutes) {
+        return false;
+    }
+    for (size_t i = 0; i < a->count; i++) {
+        const Member *first = &a->members[i];
+        const Member *second = &b->members[i];
+        if (!same_text(first->name, second->name) || first->ai != second->ai
+            || first->backup != second->backup || first->can != second->can
+            || !same_text(first->model, second->model) || !same_text(first->role, second->role)
+            || !same_text(first->persona, second->persona) || !same_text(first->effort, second->effort)
+            || !same_text(first->backup_model, second->backup_model)
+            || !same_text(first->command, second->command)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+typedef struct {
+    const char *name;                 /* a new section name, or NULL */
+    const char *const *keys;
+    size_t count;
+    Value before[MEMBER_KEYS];
+    Value after[MEMBER_KEYS];
+} Changes;
+
+static const char *line_break(const char *end)
+{
+    return *end != '\r' ? "\n" : end[1] == '\n' ? "\r\n" : "\r";
+}
+
+/* Keep the indentation, spaces on both sides of the value and the line ending. */
+static void replace_value(Buffer *out, const char *line, const char *end, bool heading, Value value)
+{
+    const char *start = memchr(line, heading ? '[' : '=', (size_t)(end - line));
+    if (start == NULL) {
+        return;     /* the check after writing will catch this */
+    }
+    start++;
+    while (start < end && (*start == ' ' || *start == '\t')) {
+        start++;
+    }
+    const char *last = end;
+    while (last > start && (last[-1] == ' ' || last[-1] == '\t')) {
+        last--;
+    }
+    if (heading && last > start && last[-1] == ']') {
+        last--;
+        while (last > start && (last[-1] == ' ' || last[-1] == '\t')) {
+            last--;
+        }
+    }
+    buffer_add(out, line, (size_t)(start - line));
+    write_value(out, value);
+    buffer_add(out, last, (size_t)(end - last));
+}
+
+/* Most lines can go straight from the old file to the new one. In particular, a missing
+   setting keeps its default without acquiring a line just because another setting changed. */
+static void patch_section(Buffer *out, Section section, const Changes *changes, const char *newline)
+{
+    bool written[MEMBER_KEYS] = {false};
+    bool ended = true;
+    for (const char *p = section.start; p < section.end;) {
+        const char *end = p + strcspn(p, "\r\n");
+        const char *next = after_line(end);
+        ended = next != end;
+        if (ended) {
+            newline = line_break(end);
+        }
+        char *line = clean_line(p, (size_t)(end - p));
+        size_t key = changes->count;
+        if (strchr("#;[", *line) == NULL) {
+            size_t length = strcspn(line, "=");
+            const char *start = text_trim(line, &length);
+            for (size_t i = 0; i < changes->count; i++) {
+                if (length == strlen(changes->keys[i]) && memcmp(start, changes->keys[i], length) == 0) {
+                    key = i;
+                    break;
+                }
+            }
+        }
+        if (*line == '[' && changes->name != NULL) {
+            replace_value(out, p, end, true, (Value){.text = changes->name});
+        } else if (key == changes->count || same_value(changes->before[key], changes->after[key])
+                   || (key == KEY_CAN && p != section.last_can && changes->after[key].text != NULL)) {
+            buffer_add(out, p, (size_t)(end - p));
+        } else if (changes->after[key].text != NULL) {
+            replace_value(out, p, end, false, changes->after[key]);
+            written[key] = true;
+        } else {
+            /* Remove the whole line, including its line ending. For custom, remove every can. */
+            end = next;
+        }
+        buffer_add(out, end, (size_t)(next - end));
+        free(line);
+        p = next;
+    }
+    for (size_t i = 0; i < changes->count; i++) {
+        Value value = changes->after[i];
+        if (!written[i] && value.text != NULL && !same_value(changes->before[i], value)) {
+            if (!ended) {
+                buffer_text(out, newline);
+            }
+            buffer_format(out, "%s = ", changes->keys[i]);
+            write_value(out, value);
+            if (ended) {
+                buffer_text(out, newline);
+            }
+        }
+    }
+}
+
+static void patch_settings(Buffer *out, Section section, const Team *before, const Team *after,
+                           const char *newline)
+{
+    static const char *const keys[] = {"me", "max_turns", "timeout_minutes"};
+    char turns[2][16], minutes[2][16];
+    snprintf(turns[0], sizeof(turns[0]), "%u", before->max_turns);
+    snprintf(turns[1], sizeof(turns[1]), "%u", after->max_turns);
+    snprintf(minutes[0], sizeof(minutes[0]), "%u", before->timeout_minutes);
+    snprintf(minutes[1], sizeof(minutes[1]), "%u", after->timeout_minutes);
+    Changes changes = {
+        .keys = keys, .count = 3,
+        .before = {{.text = before->me}, {.text = turns[0]}, {.text = minutes[0]}},
+        .after = {{.text = after->me}, {.text = turns[1]}, {.text = minutes[1]}}
+    };
+    patch_section(out, section, &changes, newline);
+}
+
+static void patch_members(Buffer *out, const char *text, const Section *sections,
+                          const Team *before, const Team *after)
+{
+    const char *newline = line_break(text + strcspn(text, "\r\n"));
+    buffer_add(out, text, (size_t)(sections[0].start - text));    /* the BOM */
+    patch_settings(out, sections[0], before, after, newline);
+    const char *p = sections[0].end;
+    size_t kept = 0;
+    for (size_t i = 0; i < before->count; i++) {
+        Section section = sections[i + 1];
+        const Member *old = &before->members[i];
+        buffer_add(out, p, (size_t)(section.start - p));
+        p = section.end;
+        /* When somebody leaves, the others keep their names and order. */
+        if (kept == after->count || (after->count < before->count
+            && strcmp(old->name, after->members[kept].name) != 0)) {
+            continue;
+        }
+        const Member *next = &after->members[kept++];
+        Changes changes = {.keys = member_keys, .count = MEMBER_KEYS};
+        if (strcmp(old->name, next->name) != 0) {
+            changes.name = next->name;
+        }
+        member_values(changes.before, old);
+        member_values(changes.after, next);
+        patch_section(out, section, &changes, newline);
+    }
+    buffer_text(out, p);
+    if (kept < after->count && out->size != 0 && !strchr("\r\n", out->data[out->size - 1])) {
+        buffer_text(out, newline);
+    }
+    for (; kept < after->count; kept++) {
+        write_member(out, &after->members[kept], newline);
+    }
+}
+
+bool team_patch(Buffer *out, const Buffer *ini, const Team *before, const Team *after, Buffer *problem)
+{
+    Team read = {0};
+    Buffer reason = {0};
+    Section sections[MAX_MEMBERS + 1];
+    const char *text = buffer_string(ini);
+    bool match = strlen(text) == ini->size && parse(&read, text, &reason, sections)
+        && same_team(&read, before);
+    team_free(&read);
+    buffer_free(&reason);
+    if (!match) {
+        buffer_text(problem, T("team.ini 剛剛被改過，請重新打開 crossplay。",
+                               "team.ini just changed. Please reopen crossplay."));
+        return false;
+    }
+    bool ok = after->me != NULL && after->count <= MAX_MEMBERS;
+    for (size_t i = 0; ok && i < after->count; i++) {
+        const Member *member = &after->members[i];
+        ok = member->name != NULL && member->ai != NULL && (unsigned)member->can <= CAN_RUN;
+    }
+    /* Read the result as the next run of crossplay will. In particular, a line break or
+       another setting inside a value must never change what the human agreed to. */
+    Buffer result = {0};
+    if (ok) {
+        patch_members(&result, text, sections, before, after);
+        ok = team_parse(&read, buffer_string(&result), problem) && same_team(&read, after);
+        team_free(&read);
+    }
+    if (ok) {
+        buffer_add(out, result.data, result.size);
+    } else if (problem->size == 0) {
+        buffer_text(problem, T("這些設定無法完整存進 team.ini，請檢查欄位。",
+                               "These settings cannot be saved in team.ini. Please check the fields."));
+    }
+    buffer_free(&result);
+    return ok;
 }
 
 static size_t at_sign(const char *text)

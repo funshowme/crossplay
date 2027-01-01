@@ -134,6 +134,122 @@ static void test_write(void)
     buffer_free(&text);
 }
 
+static void check_patch(const char *ini, const Team *before, const Team *after, const char *expected)
+{
+    Buffer old = {0}, result = {0}, problem = {0};
+    buffer_text(&old, ini);
+    CHECK(team_patch(&result, &old, before, after, &problem));
+    CHECK_TEXT(buffer_string(&problem), "");
+    CHECK_TEXT(buffer_string(&result), expected);
+    CHECK(result.size == strlen(expected) && memcmp(result.data, expected, result.size) == 0);
+    CHECK_TEXT(old.data, ini);
+    buffer_free(&old);
+    buffer_free(&result);
+    buffer_free(&problem);
+}
+
+/* Check the bytes, including the blank lines, trailing spaces and missing final newline. */
+static void test_patch(void)
+{
+    static const char ini[] =
+        "\xef\xbb\xbf# team\r\n\tme = Me \t\r\nfuture = abc\r\n\r\n"
+        "  [ 甲 ] \r\n  ai = Claude   old \t\r\ncan=run\r\n# can=run\r\n"
+        "can \t= READ  \r\nother= x=y\r\n; for the next one\r\n\r\n"
+        "[乙]\rai=agy\rrole = 乙的工作\r"
+        "\n# next\n[丙]\nai = codex\nrole = C";
+    Team before;
+    Buffer problem = {0};
+    CHECK(team_parse(&before, ini, &problem));
+    CHECK(before.count == 3 && before.members[0].can == CAN_READ);
+    Team after = before;
+    check_patch(ini, &before, &after, ini);
+    after.members[0].name = "新";
+    check_patch(ini, &before, &after,
+        "\xef\xbb\xbf# team\r\n\tme = Me \t\r\nfuture = abc\r\n\r\n"
+        "  [ 新 ] \r\n  ai = Claude   old \t\r\ncan=run\r\n# can=run\r\n"
+        "can \t= READ  \r\nother= x=y\r\n; for the next one\r\n\r\n"
+        "[乙]\rai=agy\rrole = 乙的工作\r"
+        "\n# next\n[丙]\nai = codex\nrole = C");
+    after = before;
+    after.me = "New";
+    after.members[0].model = "new";
+    after.members[0].can = CAN_EDIT;
+    after.members[0].persona = "a = b # c";
+    after.members[0].backup = ai_find("codex");
+    after.members[0].backup_model = "other";
+    after.members[1].role = "設計師";
+    after.members[2].effort = "high";
+    check_patch(ini, &before, &after,
+        "\xef\xbb\xbf# team\r\n\tme = New \t\r\nfuture = abc\r\n\r\n"
+        "  [ 甲 ] \r\n  ai = claude new \t\r\ncan=run\r\n# can=run\r\n"
+        "can \t= edit  \r\nother= x=y\r\npersona = a = b # c\r\nbackup = codex other\r\n"
+        "; for the next one\r\n\r\n[乙]\rai=agy\rrole = 設計師\r\n"
+        "# next\n[丙]\nai = codex\nrole = C\neffort = high");
+    after = before;
+    after.members[0] = before.members[1];
+    after.members[1] = before.members[2];
+    after.count--;
+    check_patch(ini, &before, &after,
+        "\xef\xbb\xbf# team\r\n\tme = Me \t\r\nfuture = abc\r\n\r\n"
+        "; for the next one\r\n\r\n[乙]\rai=agy\rrole = 乙的工作\r\n"
+        "# next\n[丙]\nai = codex\nrole = C");
+    after = before;
+    after.members[0] = (Member){.name = "甲", .ai = ai_find("custom"), .role = USUAL_ROLE,
+                                .command = "echo hi"};
+    check_patch(ini, &before, &after,
+        "\xef\xbb\xbf# team\r\n\tme = Me \t\r\nfuture = abc\r\n\r\n"
+        "  [ 甲 ] \r\n  ai = custom \t\r\n# can=run\r\nother= x=y\r\ncommand = echo hi\r\n"
+        "; for the next one\r\n\r\n[乙]\rai=agy\rrole = 乙的工作\r\n"
+        "# next\n[丙]\nai = codex\nrole = C");
+    team_free(&before);
+
+    const char *lone = "# start\rmax_turns=9\r[One]\rai=claude\rpersona = short\r"
+        "backup = agy m\reffort=low\r# keep\r[Two]\rai=codex\r";
+    CHECK(team_parse(&before, lone, &problem));
+    after = before;
+    after.me = "Me";
+    after.members[0].persona = NULL;
+    after.members[0].backup = NULL;
+    after.members[0].backup_model = NULL;
+    after.members[0].effort = NULL;
+    after.members[0].can = CAN_RUN;
+    after.members[1].can = CAN_EDIT;
+    check_patch(lone, &before, &after,
+        "# start\rmax_turns=9\rme = Me\r[One]\rai=claude\rcan = run\r"
+        "# keep\r[Two]\rai=codex\rcan = edit\r");
+    team_free(&before);
+    buffer_free(&problem);
+}
+
+static void test_rejected_patch(void)
+{
+    Buffer ini = {0}, out = {0}, problem = {0};
+    Team team;
+    buffer_text(&ini, "me=Me\n[One]\nai=claude\n");
+    CHECK(team_parse(&team, ini.data, &problem));
+    Team after = team;
+    buffer_text(&out, "unchanged");
+    after.members[0].role = "job\rcan = run";
+    CHECK(!team_patch(&out, &ini, &team, &after, &problem) && problem.size != 0);
+    buffer_clear(&problem);
+    after = team;
+    after.members[0].can = (Can)99;
+    CHECK(!team_patch(&out, &ini, &team, &after, &problem) && problem.size != 0);
+    buffer_clear(&problem);
+    after = team;
+    after.members[0].model = "-x";
+    CHECK(!team_patch(&out, &ini, &team, &after, &problem) && problem.size != 0);
+    buffer_clear(&problem);
+    buffer_text(&ini, "can=run\n");
+    CHECK(!team_patch(&out, &ini, &team, &team, &problem));
+    CHECK_TEXT(problem.data, "team.ini 剛剛被改過，請重新打開 crossplay。");
+    CHECK_TEXT(out.data, "unchanged");
+    team_free(&team);
+    buffer_free(&ini);
+    buffer_free(&out);
+    buffer_free(&problem);
+}
+
 /* Writes down the found members as numbers. */
 static void check_mentions(const Team *team, int speaker, const char *text, const char *expected)
 {
@@ -189,6 +305,8 @@ int main(void)
     test_parse();
     test_names();
     test_write();
+    test_patch();
+    test_rejected_patch();
     test_mentions();
     return check_failures != 0;
 }

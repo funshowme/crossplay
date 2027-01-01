@@ -40,6 +40,10 @@ void member_free(Member *member);
 void team_template(Buffer *out, const char *me);
 /* Adds the part of team.ini that is about one member. */
 void team_write(Buffer *out, const Member *member);
+/* Checks both versions of the roster. Keeps the original lines for everything that did
+   not change, including comments and settings meant for other versions of the program. */
+bool team_patch(Buffer *out, const Buffer *ini, const Team *before, const Team *after,
+                Buffer *problem);
 
 /* Returns why nobody can have this name, or NULL for a good one. */
 const char *team_name_problem(const char *name);

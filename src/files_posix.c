@@ -40,11 +40,8 @@ static int open_new(const char *path, int flags)
     return open(path, O_WRONLY | O_CREAT | O_CLOEXEC | flags, 0600);
 }
 
-static bool put(int file, const char *data, size_t size)
+static bool write_all(int file, const char *data, size_t size)
 {
-    if (file < 0) {
-        return false;
-    }
     size_t done = 0;
     while (done < size) {
         ssize_t count = write(file, data + done, size - done);
@@ -54,7 +51,16 @@ static bool put(int file, const char *data, size_t size)
             break;
         }
     }
-    return close(file) == 0 && done == size;
+    return done == size;
+}
+
+static bool put(int file, const char *data, size_t size)
+{
+    if (file < 0) {
+        return false;
+    }
+    bool ok = write_all(file, data, size);
+    return close(file) == 0 && ok;
 }
 
 bool file_write(const char *path, const char *data, size_t size)
@@ -64,7 +70,52 @@ bool file_write(const char *path, const char *data, size_t size)
 
 bool file_append(const char *path, const char *data, size_t size)
 {
-    return put(open_new(path, O_APPEND), data, size);
+    return put(open_new(path, O_APPEND | O_NOFOLLOW), data, size);
+}
+
+/* Keep the folder open until the rename, so even a change of its name cannot send the
+   temporary file or the cleanup through a link. */
+static bool replace_in(int folder, const char *name, const char *data, size_t size)
+{
+    struct stat before;
+    if (fstatat(folder, name, &before, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(before.st_mode)) {
+        return false;
+    }
+    char temp[64];
+    int file;
+    unsigned number = 0;
+    do {
+        snprintf(temp, sizeof(temp), ".crossplay-%lu-%u.tmp", (unsigned long)getpid(), ++number);
+        file = openat(folder, temp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    } while (file < 0 && errno == EEXIST);
+    if (file < 0) {
+        return false;
+    }
+    bool ok = write_all(file, data, size) && fchmod(file, before.st_mode & 07777) == 0
+        && fsync(file) == 0;
+    struct stat now;
+    if (close(file) == 0 && ok && fstatat(folder, name, &now, AT_SYMLINK_NOFOLLOW) == 0
+        && now.st_dev == before.st_dev && now.st_ino == before.st_ino
+        && renameat(folder, temp, folder, name) == 0) {
+        return true;
+    }
+    unlinkat(folder, temp, 0);
+    return false;
+}
+
+bool file_replace(const char *path, const char *data, size_t size)
+{
+    const char *slash = strrchr(path, '/');
+    char *parent = slash == NULL ? copy_text(".")
+        : copy_bytes(path, slash == path ? 1 : (size_t)(slash - path));
+    int folder = open(parent, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    free(parent);
+    if (folder < 0) {
+        return false;
+    }
+    bool ok = replace_in(folder, slash == NULL ? path : slash + 1, data, size);
+    close(folder);
+    return ok;
 }
 
 FileResult file_create(const char *path, const char *data, size_t size)

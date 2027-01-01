@@ -17,6 +17,23 @@ static bool try_again(int *tries)
     return true;
 }
 
+/* Both junctions and symbolic links point to another name. Cloud files can have a
+   reparse point of their own without leading to another file. */
+static bool link_name(const wchar_t *path)
+{
+    DWORD attributes = GetFileAttributesW(path);
+    if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+        return false;
+    }
+    WIN32_FIND_DATAW info;
+    HANDLE search = FindFirstFileW(path, &info);
+    if (search == INVALID_HANDLE_VALUE) {
+        return true;
+    }
+    FindClose(search);
+    return IsReparseTagNameSurrogate(info.dwReserved0) != 0;
+}
+
 static HANDLE open_file(const char *path, DWORD access, DWORD share, DWORD disposition, int tries)
 {
     wchar_t *wide = win_to_wide(path);
@@ -26,6 +43,11 @@ static HANDLE open_file(const char *path, DWORD access, DWORD share, DWORD dispo
     }
     HANDLE file;
     do {
+        if (access != GENERIC_READ && disposition != CREATE_NEW && link_name(wide)) {
+            free(wide);
+            SetLastError(ERROR_ACCESS_DENIED);
+            return INVALID_HANDLE_VALUE;
+        }
         /* A new file must not appear where a broken link leads to. */
         file = CreateFileW(wide, access, share, NULL, disposition, FILE_ATTRIBUTE_NORMAL
                            | (disposition == CREATE_NEW ? FILE_FLAG_OPEN_REPARSE_POINT : 0), NULL);
@@ -75,6 +97,84 @@ bool file_write(const char *path, const char *data, size_t size)
 bool file_append(const char *path, const char *data, size_t size)
 {
     return put(open_file(path, FILE_APPEND_DATA, FILE_SHARE_READ, OPEN_ALWAYS, TRIES), data, size);
+}
+
+/* A rename keeps the permissions of the temporary file. Give it the original file's
+   access list from the moment it is created. */
+static bool replace(const char *path, const wchar_t *target, const char *data, size_t size)
+{
+    DWORD length = 0;
+    GetFileSecurityW(target, DACL_SECURITY_INFORMATION, NULL, 0, &length);
+    if (length == 0) {
+        return false;
+    }
+    SECURITY_ATTRIBUTES security = {sizeof(security), must_realloc(NULL, length), FALSE};
+    if (!GetFileSecurityW(target, DACL_SECURITY_INFORMATION, security.lpSecurityDescriptor,
+                          length, &length)) {
+        free(security.lpSecurityDescriptor);
+        return false;
+    }
+
+    Buffer temp = {0};
+    wchar_t *source = NULL;
+    HANDLE file = INVALID_HANDLE_VALUE;
+    unsigned number = 0;
+    do {
+        buffer_clear(&temp);
+        buffer_format(&temp, "%s.%lu-%u.tmp", path, (unsigned long)GetCurrentProcessId(), ++number);
+        free(source);
+        source = win_to_wide(temp.data);
+        if (source == NULL) {
+            break;
+        }
+        file = CreateFileW(source, GENERIC_WRITE, 0, &security, CREATE_NEW,
+                           FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    } while (file == INVALID_HANDLE_VALUE && GetLastError() == ERROR_FILE_EXISTS);
+    free(security.lpSecurityDescriptor);
+
+    bool ok = false;
+    if (file != INVALID_HANDLE_VALUE) {
+        if (put(file, data, size)) {
+            int tries = TRIES;
+            do {
+                if (link_name(target) || link_name(source)) {
+                    break;
+                }
+                ok = MoveFileExW(source, target, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+            } while (!ok && try_again(&tries));
+        }
+        if (!ok) {
+            file_remove(temp.data);
+        }
+    }
+    free(source);
+    buffer_free(&temp);
+    return ok;
+}
+
+bool file_replace(const char *path, const char *data, size_t size)
+{
+    wchar_t *target = win_to_wide(path);
+    if (target == NULL) {
+        return false;
+    }
+    DWORD attributes = GetFileAttributesW(target);
+    bool ok = attributes != INVALID_FILE_ATTRIBUTES
+        && !(attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY))
+        && !link_name(target);
+    wchar_t *name = target + wcslen(target);
+    while (name > target && name[-1] != L'/' && name[-1] != L'\\') {
+        name--;
+    }
+    if (ok && name > target + 1) {
+        wchar_t slash = name[-1];
+        name[-1] = L'\0';
+        ok = !link_name(target);
+        name[-1] = slash;
+    }
+    ok = ok && replace(path, target, data, size);
+    free(target);
+    return ok;
 }
 
 /* Says why something new could not get its name. For a folder that has it already, Windows
@@ -133,9 +233,10 @@ void file_remove(const char *path)
 
 bool file_is_link(const char *path)
 {
-    /* Files in a cloud folder look almost like links here, so do not guess. */
-    (void)path;
-    return false;
+    wchar_t *wide = win_to_wide(path);
+    bool link = wide != NULL && link_name(wide);
+    free(wide);
+    return link;
 }
 
 bool folder_create(const char *path)
