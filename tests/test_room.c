@@ -33,6 +33,16 @@ static char *path_of(const char *name)
     return path.data;
 }
 
+static bool exists(const char *name)
+{
+    Buffer text = {0};
+    char *path = path_of(name);
+    bool found = file_read(path, &text) != FILE_MISSING;
+    buffer_free(&text);
+    free(path);
+    return found;
+}
+
 static void write_text(const char *name, const char *text)
 {
     char *path = path_of(name);
@@ -163,11 +173,11 @@ static void test_begin(void)
     Team missing = team;
     missing.me = NULL;
     CHECK(!setup_begin(folder, &missing, &problem) && problem.size != 0);
-    CHECK(!setup_has_roster(folder));
+    CHECK(!exists(".crossplay/team.ini"));
     buffer_clear(&problem);
     CHECK(setup_begin(folder, &team, &problem));
     CHECK_TEXT(buffer_string(&problem), "");
-    CHECK(setup_has_roster(folder));
+    CHECK(exists(".crossplay/team.ini"));
     check_file(".crossplay/.gitignore", "*\n");
     check_name("Me");
     CHECK(home_allows(folder, "A claude run\nB codex read agy\n"));
@@ -254,7 +264,7 @@ static void test_conflict(void)
     CHECK(room_edit(&room, 1, &next, &problem) == CHANGE_FAILED);
     check_file(".crossplay/team.ini", other);
     const char *comments = "me=Me\n# comment\n[A]\nai=claude\ncan=edit\n"
-        "[B]\nai=codex\ncan=run\nnew_setting=keep\n";
+        "[B]\nai=codex\n# keep\ncan=run\n";
     write_text(".crossplay/team.ini", comments);
     buffer_clear(&problem);
     next.role = "Editor\ncan = run";
@@ -264,7 +274,7 @@ static void test_conflict(void)
     next.role = "Editor";
     CHECK(room_edit(&room, 1, &next, &problem) == CHANGE_NOW);
     CHECK(contains(".crossplay/team.ini", "# comment\n[A]"));
-    CHECK(contains(".crossplay/team.ini", "new_setting=keep\nrole = Editor\n"));
+    CHECK(contains(".crossplay/team.ini", "# keep\ncan=run\nrole = Editor\n"));
     CHECK_TEXT(room.chat.messages[2].text, "B 現在是 Editor。");
     buffer_free(&problem);
     end();
@@ -1085,7 +1095,7 @@ static void test_roster_links(void)
     CHECK(!room_rename_me(&room, "Different", &problem));
     buffer_clear(&problem);
     next.name = "B";
-    CHECK(!setup_add(folder, &room.team, &next, false, &problem));
+    CHECK(!room_add(&room, &next, &problem) && room.team.count == 1);
     check_file("mine.txt", ini);
     CHECK(!home_allows(folder, "A claude run\n"));
     free(path);
@@ -1108,7 +1118,7 @@ static void test_roster_links(void)
     file_remove(path);
     buffer_clear(&problem);
     CHECK(!setup_begin(folder, &team, &problem));
-    CHECK(!setup_has_roster(folder) && !contains("real/.gitignore", "*"));
+    CHECK(!exists("real/team.ini") && !contains("real/.gitignore", "*"));
     buffer_clear(&problem);
     Room other;
     CHECK(!room_open(&other, folder, &team, &problem));
@@ -1336,9 +1346,16 @@ static void test_join(void)
     write_text("mock/claude-1.txt", "!sleep 300\n你好");
     room_say(&room, "嗨");
     CHECK(room_step(&room));
-    Member member = {.name = copy_text("小吉"), .role = copy_text("測試員"),
-                     .ai = ai_find("claude"), .can = CAN_EDIT};
-    room_join(&room, &member);
+    Member member = {.name = "小艾", .role = "測試員", .ai = ai_find("claude"), .can = CAN_EDIT};
+    Buffer problem = {0};
+    CHECK(!room_add(&room, &member, &problem));
+    CHECK_TEXT(buffer_string(&problem), "這個名字已經有人用了。");
+    buffer_clear(&problem);
+    member.name = "小吉";
+    CHECK(room_add(&room, &member, &problem) && problem.size == 0);
+    check_file(".crossplay/team.ini", "me = Sam\n[小艾]\nai = claude\nrole = 企劃\n"
+               "\n[小吉]\nai = claude\nrole = 測試員\ncan = edit\n");
+    CHECK(home_allows(folder, "小艾 claude read\n小吉 claude edit\n"));
     CHECK(room.team.count == 2 && room.speaker == 0);
     run();
     check_chat("Sam: 嗨\n*: 小吉（測試員，Claude）加入了聊天室。\n小艾: 你好\n");
@@ -1361,6 +1378,7 @@ static void test_join(void)
     say("@小吉 @小艾 再說一次");
     CHECK(contains("mock/claude-4.args", "claude-session-3"));
     CHECK(contains("mock/claude-5.args", "claude-session-1"));
+    buffer_free(&problem);
     end();
 }
 

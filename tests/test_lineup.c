@@ -39,7 +39,7 @@ static void check_member_fits(const Member *member, bool english)
     CHECK(member->name != NULL && team_name_problem(member->name) == NULL);
     CHECK(member->role != NULL && *member->role != '\0');
     CHECK(member->persona != NULL && *member->persona != '\0');
-    CHECK(text_width(member->persona, strlen(member->persona)) <= 24);
+    CHECK(text_width(member->persona, strlen(member->persona)) <= 48);
     CHECK(member->can == CAN_RUN);
     CHECK_TEXT(member->effort, "medium");
     if (english) {

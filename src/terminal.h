@@ -20,9 +20,6 @@ bool terminal_colors(int stream);
 Colors terminal_palette(void);
 void terminal_size(int *width, int *height);
 
-/* Prints a question and reads one line. Returns false when there is no answer. */
-bool terminal_ask(const char *question, Buffer *answer);
-
 /* Enters the other screen, turns off line wrap, turns on mouse and bracketed paste,
    and delivers every key at once without echo. Restores everything on exit or crash. */
 bool terminal_start(void);

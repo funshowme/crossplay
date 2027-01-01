@@ -34,14 +34,15 @@ typedef struct {
    explanation for the human. */
 bool team_parse(Team *team, const char *text, Buffer *problem);
 void team_free(Team *team);
+Member member_copy(const Member *member);
 void member_free(Member *member);
 
 /* Adds the start of a new team.ini: the settings and what they mean, but no member. */
 void team_template(Buffer *out, const char *me);
 /* Adds the part of team.ini that is about one member. */
 void team_write(Buffer *out, const Member *member);
-/* Checks both versions of the roster. Keeps the original lines for everything that did
-   not change, including comments and settings meant for other versions of the program. */
+/* Adds the text of team.ini after a change. Everything that did not change keeps its line, and
+   comments stay too. Fails when the text is not about the team "before". */
 bool team_patch(Buffer *out, const Buffer *ini, const Team *before, const Team *after,
                 Buffer *problem);
 
@@ -52,6 +53,8 @@ bool team_has(const Team *team, const char *name);
 
 /* What the member may do, as a short phrase. */
 const char *team_can(const Member *member);
+/* What can be chosen for that. "alone" makes it clear without the other choices next to it. */
+const char *team_choice(Can can, bool alone);
 
 /* Who is meant by the "@..." at the start of the text: the index of a member or one of these.
    "before" is the character in front of it, because "me@codex.com" is an address. */

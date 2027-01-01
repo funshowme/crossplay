@@ -1,7 +1,6 @@
 #include "terminal.h"
 #include "process.h"
 #include "text.h"
-#include "win_utf.h"
 
 #include <limits.h>
 #include <stdio.h>
@@ -107,25 +106,6 @@ void terminal_size(int *width, int *height)
         *width = info.srWindow.Right - info.srWindow.Left + 1;
         *height = info.srWindow.Bottom - info.srWindow.Top + 1;
     }
-}
-
-bool terminal_ask(const char *question, Buffer *answer)
-{
-    terminal_write(TO_OUTPUT, question, strlen(question));
-    wchar_t line[512];
-    DWORD count;
-    if (!ReadConsoleW(GetStdHandle(STD_INPUT_HANDLE), line, 511, &count, NULL) || count == 0) {
-        return false;
-    }
-    line[count] = L'\0';
-    line[wcscspn(line, L"\r\n")] = L'\0';
-    char *text = win_to_utf8(line);
-    if (text == NULL) {
-        return false;
-    }
-    buffer_text(answer, text);
-    free(text);
-    return true;
 }
 
 /* Prints a symbol on the empty alternate screen, looks how far the cursor moved and clears it. */

@@ -40,7 +40,8 @@ void menu_draw(const Menu *menu, Screen *screen, int x, int top, int bottom, int
 
 /* Whether the whole text is a command. Anything else that starts with "/" is a message. */
 bool menu_is_command(const char *text);
-/* Returns what follows after a command and a space, or NULL when it is another command. */
+/* Returns what follows after a command and a space, or NULL when it is another command or has
+   more than one line. */
 const char *menu_rest(const char *text, const char *command);
 
 #endif

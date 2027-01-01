@@ -4,7 +4,6 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
@@ -70,17 +69,6 @@ void terminal_size(int *width, int *height)
         *width = size.ws_col;
         *height = size.ws_row;
     }
-}
-
-bool terminal_ask(const char *question, Buffer *answer)
-{
-    terminal_write(TO_OUTPUT, question, strlen(question));
-    char line[1024];
-    if (fgets(line, sizeof(line), stdin) == NULL) {
-        return false;
-    }
-    buffer_add(answer, line, strcspn(line, "\r\n"));
-    return true;
 }
 
 void terminal_wake(void)

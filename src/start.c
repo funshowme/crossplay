@@ -19,23 +19,6 @@ static int width_of(const char *text)
     return text_width(text, strlen(text));
 }
 
-/* Invisible or bidirectional codepoints that could hide or reorder text in an untrusted roster. */
-static bool is_hidden(uint32_t code)
-{
-    return code == 0x00ad || code == 0x034f || code == 0x061c
-        || (code >= 0x180b && code <= 0x180f)
-        || (code >= 0x200b && code <= 0x200f)
-        || (code >= 0x2028 && code <= 0x202e)
-        || (code >= 0x2060 && code <= 0x206f)
-        || (code >= 0xfe00 && code <= 0xfe0f)
-        || code == 0xfeff
-        || code == 0x115f || code == 0x1160 || code == 0x3164 || code == 0xffa0
-        || (code >= 0xfff9 && code <= 0xfffb)
-        || (code >= 0x1f3fb && code <= 0x1f3ff)
-        /* Some of these look like nothing, but an AI can read them as letters. */
-        || (code >= 0xe0000 && code <= 0xe0fff);
-}
-
 /* Makes control codes, invisible marks and broken UTF-8 visible as \xNN or \uXXXX. */
 static void escape_visible(Buffer *out, const char *text)
 {
@@ -62,7 +45,7 @@ static void escape_visible(Buffer *out, const char *text)
             p++;
             continue;
         }
-        if ((glyph.code >= 0x80 && glyph.code < 0xa0) || is_hidden(glyph.code)) {
+        if ((glyph.code >= 0x80 && glyph.code < 0xa0) || text_hidden(glyph.code)) {
             if (glyph.code <= 0xffff) {
                 buffer_format(out, "\\u%04x", (unsigned)glyph.code);
             } else {
@@ -560,7 +543,7 @@ void start_draw(Start *start, Screen *screen, const Team *team, const char *fold
     int bx = x0;
     bx = draw_button(screen, bx, y, T("用這一隊開始", "Use this team"), COLOR_SOFT,
                      !start->on_cards && start->button == 0, DO_ITEM + 0);
-    bx = draw_button(screen, bx + 2, y, T("改一下", "Change"), COLOR_SOFT,
+    bx = draw_button(screen, bx + 2, y, T("改一下", "Change it"), COLOR_SOFT,
                      !start->on_cards && start->button == 1, DO_ITEM + 1);
     draw_button(screen, bx + 2, y, T("自己從頭創", "Make my own"), COLOR_SOFT,
                 !start->on_cards && start->button == 2, DO_ITEM + 2);
@@ -568,16 +551,16 @@ void start_draw(Start *start, Screen *screen, const Team *team, const char *fold
 
     if (start->on_cards) {
         const KeyHint hints[] = {
-            {"Enter", T("改這個", "Change"), -1},
-            {wide ? "← →" : "↑ ↓", T("換一個", "Switch"), -1},
-            {"Esc", T("回按鈕", "Back"), DO_ITEM + 3}
+            {"Enter", T("改這個", "change this one"), -1},
+            {wide ? "← →" : "↑ ↓", T("換一個", "switch"), -1},
+            {"Esc", T("回按鈕", "back"), DO_ITEM + 3}
         };
         draw_keys(screen, x0, y, x0 + block_w, hints, sizeof(hints) / sizeof(*hints));
     } else {
         const KeyHint hints[] = {
-            {"Enter", T("選這個", "Choose"), -1},
-            {"← →", T("換一個", "Switch"), -1},
-            {"Esc", T("離開，什麼都不會存", "Leave without saving"), DO_ITEM + 3}
+            {"Enter", T("選這個", "choose"), -1},
+            {"← →", T("換一個", "switch"), -1},
+            {"Esc", T("離開，什麼都不會存", "leave without saving"), DO_ITEM + 3}
         };
         draw_keys(screen, x0, y, x0 + block_w, hints, sizeof(hints) / sizeof(*hints));
     }
@@ -768,8 +751,12 @@ static int draw_agree_body(Screen *screen, int x, int y0, int width, const Team 
         int can_look = custom ? COLOR_WARN | LOOK_BOLD
             : member->can == CAN_RUN ? COLOR_BAD | LOOK_BOLD
             : member->can == CAN_EDIT ? COLOR_WARN : COLOR_SOFT;
-        y += draw_agree_field(screen, x + 2, y, width - 2, T("權限", "Rights"), COLOR_DIM,
-                              team_can(member), can_look, false);
+        /* Nobody checks what this program does, so do not make it sound harmless. */
+        const char *can = custom ? T("會直接執行下面的指令，Crossplay 管不到它做什麼",
+                                     "runs the command below, and Crossplay cannot limit what it "
+                                     "does") : team_can(member);
+        y += draw_agree_field(screen, x + 2, y, width - 2, T("權限", "Rights"), COLOR_DIM, can,
+                              can_look, false);
 
         if (member->backup != NULL) {
             Buffer backup = {0};
@@ -922,18 +909,18 @@ void agree_draw(Agree *agree, Screen *screen, const Team *team, const char *fold
 
     if (max_top > 0) {
         const KeyHint hints[] = {
-            {"↑ ↓", T("捲動", "Scroll"), -1},
-            {"← →", T("換按鈕", "Switch"), -1},
-            {"Enter", T("確認", "Confirm"), -1},
-            {"Esc", T("離開", "Leave"), DO_ITEM + 2},
-            {"PgUp/PgDn", T("換頁", "Page"), -1}
+            {"↑ ↓", T("捲動", "scroll"), -1},
+            {"← →", T("換按鈕", "switch"), -1},
+            {"Enter", T("確認", "confirm"), -1},
+            {"Esc", T("離開", "leave"), DO_ITEM + 2},
+            {"PgUp PgDn", T("換頁", "page"), -1}
         };
         draw_keys(screen, x0, fy, x0 + block_w, hints, sizeof(hints) / sizeof(*hints));
     } else {
         const KeyHint hints[] = {
-            {"← →", T("換按鈕", "Switch"), -1},
-            {"Enter", T("確認", "Confirm"), -1},
-            {"Esc", T("離開", "Leave"), DO_ITEM + 2}
+            {"← →", T("換按鈕", "switch"), -1},
+            {"Enter", T("確認", "confirm"), -1},
+            {"Esc", T("離開", "leave"), DO_ITEM + 2}
         };
         draw_keys(screen, x0, fy, x0 + block_w, hints, sizeof(hints) / sizeof(*hints));
     }

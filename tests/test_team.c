@@ -152,9 +152,9 @@ static void check_patch(const char *ini, const Team *before, const Team *after, 
 static void test_patch(void)
 {
     static const char ini[] =
-        "\xef\xbb\xbf# team\r\n\tme = Me \t\r\nfuture = abc\r\n\r\n"
+        "\xef\xbb\xbf# team\r\n\tme = Me \t\r\n# future = abc\r\n\r\n"
         "  [ 甲 ] \r\n  ai = Claude   old \t\r\ncan=run\r\n# can=run\r\n"
-        "can \t= READ  \r\nother= x=y\r\n; for the next one\r\n\r\n"
+        "can \t= READ  \r\n; for the next one\r\n\r\n"
         "[乙]\rai=agy\rrole = 乙的工作\r"
         "\n# next\n[丙]\nai = codex\nrole = C";
     Team before;
@@ -165,9 +165,9 @@ static void test_patch(void)
     check_patch(ini, &before, &after, ini);
     after.members[0].name = "新";
     check_patch(ini, &before, &after,
-        "\xef\xbb\xbf# team\r\n\tme = Me \t\r\nfuture = abc\r\n\r\n"
+        "\xef\xbb\xbf# team\r\n\tme = Me \t\r\n# future = abc\r\n\r\n"
         "  [ 新 ] \r\n  ai = Claude   old \t\r\ncan=run\r\n# can=run\r\n"
-        "can \t= READ  \r\nother= x=y\r\n; for the next one\r\n\r\n"
+        "can \t= READ  \r\n; for the next one\r\n\r\n"
         "[乙]\rai=agy\rrole = 乙的工作\r"
         "\n# next\n[丙]\nai = codex\nrole = C");
     after = before;
@@ -180,9 +180,9 @@ static void test_patch(void)
     after.members[1].role = "設計師";
     after.members[2].effort = "high";
     check_patch(ini, &before, &after,
-        "\xef\xbb\xbf# team\r\n\tme = New \t\r\nfuture = abc\r\n\r\n"
+        "\xef\xbb\xbf# team\r\n\tme = New \t\r\n# future = abc\r\n\r\n"
         "  [ 甲 ] \r\n  ai = claude new \t\r\ncan=run\r\n# can=run\r\n"
-        "can \t= edit  \r\nother= x=y\r\npersona = a = b # c\r\nbackup = codex other\r\n"
+        "can \t= edit  \r\npersona = a = b # c\r\nbackup = codex other\r\n"
         "; for the next one\r\n\r\n[乙]\rai=agy\rrole = 設計師\r\n"
         "# next\n[丙]\nai = codex\nrole = C\neffort = high");
     after = before;
@@ -190,15 +190,15 @@ static void test_patch(void)
     after.members[1] = before.members[2];
     after.count--;
     check_patch(ini, &before, &after,
-        "\xef\xbb\xbf# team\r\n\tme = Me \t\r\nfuture = abc\r\n\r\n"
+        "\xef\xbb\xbf# team\r\n\tme = Me \t\r\n# future = abc\r\n\r\n"
         "; for the next one\r\n\r\n[乙]\rai=agy\rrole = 乙的工作\r\n"
         "# next\n[丙]\nai = codex\nrole = C");
     after = before;
     after.members[0] = (Member){.name = "甲", .ai = ai_find("custom"), .role = USUAL_ROLE,
                                 .command = "echo hi"};
     check_patch(ini, &before, &after,
-        "\xef\xbb\xbf# team\r\n\tme = Me \t\r\nfuture = abc\r\n\r\n"
-        "  [ 甲 ] \r\n  ai = custom \t\r\n# can=run\r\nother= x=y\r\ncommand = echo hi\r\n"
+        "\xef\xbb\xbf# team\r\n\tme = Me \t\r\n# future = abc\r\n\r\n"
+        "  [ 甲 ] \r\n  ai = custom \t\r\n# can=run\r\ncommand = echo hi\r\n"
         "; for the next one\r\n\r\n[乙]\rai=agy\rrole = 乙的工作\r\n"
         "# next\n[丙]\nai = codex\nrole = C");
     team_free(&before);

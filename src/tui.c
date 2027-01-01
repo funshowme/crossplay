@@ -1,11 +1,14 @@
 #include "tui.h"
-#include "create.h"
+#include "allow.h"
 #include "draw.h"
 #include "editor.h"
+#include "form.h"
 #include "lang.h"
+#include "lineup.h"
 #include "menu.h"
 #include "setup.h"
 #include "side.h"
+#include "start.h"
 #include "talk.h"
 #include "terminal.h"
 #include "text.h"
@@ -30,7 +33,7 @@ enum {
 static const char help_chinese[] =
     "說話\n"
     "  Enter       送出。輸入框上會寫這句話要傳給誰\n"
-    "  Tab         換一個人回答，也可以用滑鼠點名字\n"
+    "  Tab         換一個人回答，Shift+Tab 換回來，也可以用滑鼠點名字\n"
     "  @名字       指定誰回答，可以一次找好幾位；@大家 會請每一位都回答\n"
     "  Alt+Enter   換行，也可以按 Ctrl+J\n"
     "  ↑ ↓         找以前說過的話\n"
@@ -44,6 +47,9 @@ static const char help_chinese[] =
     "  /copy       複製上一則回答\n"
     "  /who        看聊天室裡有誰，這次聊天各回答了幾次、用了多少 token\n"
     "  /add        再加一個角色，馬上就能一起聊\n"
+    "  /edit       改角色的設定，或讓角色離開，例如 /edit 小艾\n"
+    "  /permission 調整每個角色能做什麼\n"
+    "  /name       改大家怎麼叫你\n"
     "  /new        收起現在的對話，重新開始\n"
     "  /stop       和 Esc 一樣\n"
     "  /quit       離開。對話會留著，下次接著聊\n";
@@ -51,7 +57,7 @@ static const char help_chinese[] =
 static const char help_english[] =
     "Talking\n"
     "  Enter       send. Above the input it says who will get it\n"
-    "  Tab         write to somebody else. Clicking on a name does the same\n"
+    "  Tab         write to somebody else, like Shift+Tab or a click on a name\n"
     "  @name       choose who answers, also several. @everyone asks all\n"
     "  Alt+Enter   new line, like Ctrl+J\n"
     "  ↑ ↓         look for something you said before\n"
@@ -65,15 +71,22 @@ static const char help_english[] =
     "  /copy       copy the last answer\n"
     "  /who        who is here, with answers and tokens in this chat\n"
     "  /add        make another character, who can join at once\n"
+    "  /edit       change or remove a character, for example /edit Kay\n"
+    "  /permission choose what everybody may do\n"
+    "  /name       change what everybody calls you\n"
     "  /new        put this conversation away and start a new one\n"
     "  /stop       the same as Esc\n"
     "  /quit       leave. The conversation stays and goes on next time\n";
 
+/* The chat room, and what can come before it. */
+typedef enum { PAGE_CHAT, PAGE_START, PAGE_AGREE } Page;
+
 /* What covers the chat until it is closed. */
-typedef enum { POPUP_NONE, POPUP_HELP, POPUP_WHO } Popup;
+typedef enum { POPUP_NONE, POPUP_HELP, POPUP_WHO, POPUP_FORM, POPUP_ALLOW } Popup;
 
 typedef struct {
-    Room *room;
+    Page page;
+    Room *room;             /* before the chat room only the folder and the team count */
     Screen screen;
     int width;
     int height;
@@ -84,6 +97,10 @@ typedef struct {
     Talk talk;
     Menu menu;
     Editor editor;
+    Start start;
+    Team nobody;            /* only the settings, for the human who wants to make their own team */
+    Agree agree;
+    bool done;              /* the page before the chat room got its answer */
     size_t idea;            /* the chosen one, while nobody has said anything yet */
     int target;             /* who gets the message. -1 leaves it to the room */
     bool chosen;            /* the human has chosen who gets it */
@@ -91,32 +108,35 @@ typedef struct {
     char bytes[8192];       /* typed, but not handled yet */
     size_t count;
     bool pasting;
-    KeyKind last;           /* the key before this one */
+    bool pasted_enter;      /* the key before this one was a pasted Enter */
     size_t history;         /* the old message in the editor. SIZE_MAX means a new one */
     char *draft;            /* the new message while looking at old ones */
     Popup popup;
     int popup_top;          /* rows above the visible part */
     int popup_rows;         /* rows of everything in it */
     int popup_height;       /* rows that are visible */
-    bool creating;          /* what is typed answers the questions about a new character */
-    Create create;
-    Buffer problem;         /* why the last answer does not work */
-    Buffer warning;         /* what the human has to know about the new character */
+    Form form;
+    Allow allow;
+    Buffer problem;         /* why the chat room cannot begin */
     uint64_t said;          /* when the human last spoke */
     uint64_t interrupt;     /* when Ctrl+C was pressed the first time */
     bool quit;
 } Tui;
 
-/* Without members there is no chat room yet, only the questions about the first character. */
-static bool is_first(const Tui *tui)
-{
-    return tui->room->team.count == 0;
-}
-
 static void set_hint(Tui *tui, const char *text)
 {
     buffer_clear(&tui->hint);
     buffer_text(&tui->hint, text);
+}
+
+/* A hint about somebody. "format" has one %s for the name. */
+static void set_hint_about(Tui *tui, const char *format, const char *name)
+{
+    Buffer text = {0};
+    buffer_format(&text, format, name);
+    buffer_clear(&tui->hint);
+    text_space(&tui->hint, text.data);
+    buffer_free(&text);
 }
 
 enum { IDEA_COUNT = 3 };
@@ -167,11 +187,13 @@ static void choose_receiver(Tui *tui, size_t member)
     size_t found[MAX_MEMBERS];
     size_t count = team_mentions(team, text, MENTION_NOBODY, found);
     size_t length = 0;
-    if (count == 1 && team_mention(team, text, text + strlen(text), ' ', &length) >= 0) {
-        /* The message starts with a name, so that is what has to change. */
+    if (count == 1 && team_mention(team, text, text + strlen(text), ' ', &length) >= 0
+        && team_mentions(team, text + length, MENTION_NOBODY, found) == 0) {
+        /* The message starts with the only name in it, so that is what has to change. */
         Buffer name = {0};
         size_t caret = tui->editor.caret;
-        buffer_format(&name, "@%s", team->members[member].name);
+        buffer_format(&name, "@%s%s", team->members[member].name,
+                      text_is_letter(text[length]) ? " " : "");
         editor_replace(&tui->editor, 0, length, name.data);
         tui->editor.caret = caret < length ? name.size : caret - length + name.size;
         buffer_free(&name);
@@ -243,11 +265,17 @@ static void draw_receivers(Tui *tui, int x, int y, int end)
     size_t found[MAX_MEMBERS];
     size_t count = find_receivers(tui, found);
     x = screen_text(&tui->screen, x, y, T(" 傳給 ", " To "), COLOR_SOFT);
-    for (size_t i = 0; i < count && x < end - 2; i++) {
-        if (i != 0) {
-            x = screen_text(&tui->screen, x, y, T("、", ", "), COLOR_SOFT);
+    for (size_t i = 0; i < count; i++) {
+        const char *between = i == 0 ? "" : T("、", ", ");
+        const char *name = team->members[found[i]].name;
+        int width = text_width(between, strlen(between)) + text_width(name, strlen(name));
+        /* When there are more names, "…" still needs a column. */
+        if (i != 0 && x + width + (i + 1 < count) > end - 1) {
+            x = screen_text(&tui->screen, x, y, "…", COLOR_SOFT);
+            break;
         }
-        x = draw_fit(&tui->screen, x, y, end - 1 - x, team->members[found[i]].name,
+        x = screen_text(&tui->screen, x, y, between, COLOR_SOFT);
+        x = draw_fit(&tui->screen, x, y, end - 1 - x, name,
                      (COLOR_MEMBER + (int)found[i]) | LOOK_BOLD);
     }
     screen_text(&tui->screen, x, y, " ", COLOR_SOFT);
@@ -294,19 +322,27 @@ static void draw_ideas(Tui *tui, Area area)
 {
     Screen *screen = &tui->screen;
     const Team *team = &tui->room->team;
+    bool roomy = area.height >= IDEA_COUNT + 5;
     int y = area.y + (area.height > 16 ? (area.height - 8) / 2 : area.height > 8 ? 1 : 0);
     int widest = 0;
     Buffer title = {0};
+    Buffer spaced = {0};
     if (team->count > 1) {
         buffer_text(&title, T("大家到齊了。想做什麼？", "Everybody is here. What would you like to do?"));
     } else {
         buffer_format(&title, T("%s準備好了。想做什麼？", "%s is ready. What would you like to do?"),
                       team->members[0].name);
     }
-    draw_fit(screen, area.x, y, area.width, title.data, COLOR_TEXT | LOOK_BOLD);
+    text_space(&spaced, title.data);
+    draw_fit(screen, area.x, y++, area.width, spaced.data, COLOR_TEXT | LOOK_BOLD);
     buffer_free(&title);
-    draw_fit(screen, area.x, y + 1, area.width,
-             T("直接打字，或選一個開始：", "Just type, or choose something to begin with:"), COLOR_DIM);
+    buffer_free(&spaced);
+    if (roomy) {
+        draw_fit(screen, area.x, y, area.width,
+                 T("直接打字，或選一個開始：", "Just type, or choose something to begin with:"),
+                 COLOR_DIM);
+        y += 2;
+    }
     for (size_t i = 0; i < IDEA_COUNT; i++) {
         int width = text_width(idea(tui, i), strlen(idea(tui, i)));
         widest = width > widest ? width : widest;
@@ -314,7 +350,7 @@ static void draw_ideas(Tui *tui, Area area)
     int width = widest + 4 < 50 ? 50 : widest + 4;
     for (size_t i = 0; i < IDEA_COUNT; i++) {
         bool picked = tui->idea == i;
-        Area line = {area.x - 1, y + 3 + (int)i, width < area.width + 2 ? width : area.width + 2, 1};
+        Area line = {area.x - 1, y++, width < area.width + 2 ? width : area.width + 2, 1};
         if (picked) {
             screen_fill(screen, line, COLOR_PICKED);
         }
@@ -322,7 +358,7 @@ static void draw_ideas(Tui *tui, Area area)
                  picked ? COLOR_ACCENT | LOOK_BOLD : COLOR_SOFT);
         screen_zone(screen, line, DO_ITEM + (int)i);
     }
-    draw_fit(screen, area.x, y + 4 + IDEA_COUNT, area.width,
+    draw_fit(screen, area.x, y + roomy, area.width,
              T("↑ ↓ 選擇，Enter 放進輸入框", "↑ ↓ choose, Enter puts it into the input"), COLOR_DIM);
 }
 
@@ -383,14 +419,36 @@ static int draw_help(Screen *screen, int x, int y, int width)
     return y - top;
 }
 
+/* Everybody has some rows, with an empty one in between. */
+static int draw_who(Screen *screen, int x, int y, int width, const Room *room)
+{
+    int top = y;
+    for (size_t i = 0; i < room->team.count; i++) {
+        const Member *member = &room->team.members[i];
+        y += i != 0;
+        if (screen != NULL) {
+            int look = (COLOR_MEMBER + (int)i) | LOOK_BOLD;
+            screen_text(screen, x, y, draw_dot(), look);
+            int after = draw_fit(screen, x + 2, y, width - 2, member->name, look);
+            draw_fit(screen, after + 2, y, x + width - after - 2, member->role, COLOR_SOFT);
+        }
+        y++;
+        Buffer text = {0};
+        view_player(&text, member);
+        y += draw_words(screen, x + 2, y, width - 2, text.data, COLOR_TEXT);
+        buffer_clear(&text);
+        view_usage(&text, &room->team, &room->chat, i);
+        y += draw_words(screen, x + 2, y, width - 2, text.data, COLOR_DIM);
+        buffer_free(&text);
+    }
+    return y - top;
+}
+
 /* Draws what is inside of the popup and returns how many rows it has. */
 static int draw_page(const Tui *tui, Screen *screen, int x, int y, int width)
 {
-    const Room *room = tui->room;
-    if (tui->popup == POPUP_HELP) {
-        return draw_help(screen, x, y, width);
-    }
-    return view_draw_who(screen, x, y, width, &room->team, &room->chat);
+    return tui->popup == POPUP_HELP ? draw_help(screen, x, y, width)
+        : draw_who(screen, x, y, width, tui->room);
 }
 
 static void draw_open_popup(Tui *tui)
@@ -414,84 +472,34 @@ static void draw_open_popup(Tui *tui)
     KeyHint hints[2];
     size_t count = 0;
     if (rows > shown) {
-        hints[count++] = (KeyHint){"↑ ↓", T("往下看", "scroll"), -1};
+        hints[count++] = (KeyHint){"↑ ↓", T("捲動", "scroll"), -1};
     }
     hints[count++] = (KeyHint){"Esc", T("關閉", "close"), DO_CLOSE};
     draw_keys(screen, inside.x, box.y + box.height - 2, inside.x + inside.width, hints, count);
 }
 
-/* The questions about a new character. */
-static void draw_questions(Tui *tui)
-{
-    Screen *screen = &tui->screen;
-    int width = tui->width - 4 < POPUP_WIDTH ? tui->width - 4 : POPUP_WIDTH;
-    int x = (tui->width - width) / 2;
-    int y = 1;
-    Buffer lines = {0};
-    Buffer title = {0};
-    Buffer details = {0};
-    screen_text(screen, x, y, "Crossplay", COLOR_ACCENT | LOOK_BOLD);
-    y += 2;
-    y += view_draw_text(screen, x, y, width, is_first(tui)
-                        ? T("這個資料夾還沒有角色。先創一個，創好就能開始聊天。",
-                            "This folder has no characters yet. Make one, and the chat can start.")
-                        : T("新角色", "New character"), COLOR_SOFT);
-    for (int i = tui->create.first; i < (int)tui->create.question; i++) {
-        create_line(&lines, &tui->create, (Question)i);
-    }
-    y += view_draw_text(screen, x, y, width, buffer_string(&lines), COLOR_TEXT) + 1;
-    if (tui->warning.size != 0) {
-        const KeyHint go_on = {"Enter", T("知道了", "I understand"), -1};
-        y += view_draw_text(screen, x, y, width, tui->warning.data, COLOR_WARN) + 1;
-        draw_keys(screen, x, y, x + width, &go_on, 1);
-        buffer_free(&lines);
-        return;
-    }
-    create_ask(&title, &details, &tui->create);
-    if (tui->problem.size != 0) {
-        y += view_draw_text(screen, x, y, width, tui->problem.data, COLOR_WARN);
-    }
-    y += view_draw_text(screen, x, y, width, buffer_string(&title), COLOR_TEXT | LOOK_BOLD);
-    y += view_draw_text(screen, x, y, width, buffer_string(&details), COLOR_DIM);
-    buffer_free(&lines);
-    buffer_free(&title);
-    buffer_free(&details);
-
-    int first;
-    int rows = input_rows(&tui->editor, width - 4, 3, &first);
-    y = y > tui->height - rows - 3 ? tui->height - rows - 3 : y;
-    Area box = {x, y, width, rows + 2};
-    screen_fill(screen, box, COLOR_BASE);
-    screen_box(screen, box, COLOR_LINE);
-    draw_editor(screen, &tui->editor, (Area){x + 2, y + 1, width - 4, rows}, first);
-    bool own = tui->create.question == ASK_NAME && tui->create.can_change_me;
-    const KeyHint hints[] = {
-        {"Enter", T("下一題", "next"), -1},
-        {is_first(tui) ? "Ctrl+C" : "Esc", is_first(tui) ? T("離開，不會存", "leave without saving")
-         : T("取消，不會存", "cancel without saving"), -1},
-        {"Esc", T("改自己名字", "your name"), -1}
-    };
-    if (tui->hint.size != 0) {
-        draw_fit(screen, x + 2, y + rows + 2, width - 4, tui->hint.data, COLOR_WARN);
-    } else {
-        draw_keys(screen, x + 2, y + rows + 2, x + width, hints, own ? 3 : 2);
-    }
-}
-
 static void draw(Tui *tui)
 {
     Screen *screen = &tui->screen;
+    bool usable = tui->width >= LEAST_WIDTH && tui->height >= LEAST_HEIGHT;
     screen_clear(screen, tui->width, tui->height);
-    if (tui->width < LEAST_WIDTH || tui->height < LEAST_HEIGHT) {
+    if (!usable) {
         view_draw_text(screen, 0, 0, tui->width, T("視窗太小了，請拉大一點。",
                        "This window is too small. Please make it bigger."), COLOR_TEXT);
-    } else if (tui->creating) {
-        draw_questions(tui);
+    } else if (tui->page == PAGE_START) {
+        start_draw(&tui->start, screen, &tui->room->team, tui->room->folder,
+                   tui->problem.size == 0 ? NULL : tui->problem.data);
+    } else if (tui->page == PAGE_AGREE) {
+        agree_draw(&tui->agree, screen, &tui->room->team, tui->room->folder);
     } else {
         draw_chat(tui);
-        if (tui->popup != POPUP_NONE) {
-            draw_open_popup(tui);
-        }
+    }
+    if (usable && tui->popup == POPUP_FORM) {
+        form_draw(&tui->form, screen, tui->room->folder);
+    } else if (usable && tui->popup == POPUP_ALLOW) {
+        allow_draw(&tui->allow, screen, tui->room);
+    } else if (usable && tui->popup != POPUP_NONE) {
+        draw_open_popup(tui);
     }
     Buffer out = {0};
     screen_send(screen, &out);
@@ -516,69 +524,169 @@ static void open_popup(Tui *tui, Popup popup)
     tui->popup_top = 0;
 }
 
-static void start_create(Tui *tui)
+/* Opens the table for a new character, which has sensible values already. */
+static void open_new(Tui *tui, const Team *team, const char *name)
 {
-    bool can_change_me = is_first(tui) && !setup_has_roster(tui->room->folder);
-    if (tui->room->team.count == MAX_MEMBERS) {
+    Member member;
+    if (team->count == MAX_MEMBERS) {
         buffer_format(&tui->hint, T("已經有 %d 個角色了，不能再加",
-                                       "There are %d characters already, which is the most"),
+                                    "There are already %d characters, and no room for more"),
                       MAX_MEMBERS);
-    } else if (!create_start(&tui->create, &tui->room->team, can_change_me)) {
+        return;
+    }
+    if (!lineup_member(&member, team)) {
         set_hint(tui, T("這台電腦找不到可以用的 AI，安裝方式請看 README",
                         "There is no AI on this computer. The README explains how to install one"));
+        return;
+    }
+    if (*name != '\0') {
+        free(member.name);
+        member.name = copy_text(name);
+    }
+    form_free(&tui->form);
+    form_open(&tui->form, FORM_NEW, team, 0, &member);
+    member_free(&member);
+    open_popup(tui, POPUP_FORM);
+}
+
+static void open_change(Tui *tui, size_t index)
+{
+    const Member *member = room_member(tui->room, index);
+    if (member == NULL) {
+        set_hint(tui, T("這個角色說完就會離開，不能再改",
+                        "This character leaves after the answer and cannot be changed"));
+        return;
+    }
+    form_free(&tui->form);
+    form_open(&tui->form, FORM_CHANGE, &tui->room->team, index, member);
+    open_popup(tui, POPUP_FORM);
+}
+
+static void open_name(Tui *tui)
+{
+    form_free(&tui->form);
+    form_open(&tui->form, FORM_ME, &tui->room->team, 0, NULL);
+    open_popup(tui, POPUP_FORM);
+}
+
+/* When somebody leaves the room, the others get another number. */
+static void follow_members(Tui *tui)
+{
+    const Room *room = tui->room;
+    Form *form = &tui->form;
+    for (size_t i = 0; tui->popup == POPUP_FORM && form->kind == FORM_CHANGE
+         && i < room->team.count; i++) {
+        const Member *member = room_member(room, i);
+        if (member != NULL && strcmp(member->name, form->member.name) == 0) {
+            form->index = i;
+        }
+    }
+    if (tui->popup == POPUP_ALLOW && tui->allow.count != room->team.count) {
+        allow_open(&tui->allow, room);
+    }
+}
+
+/* Before the chat room, nothing is saved until the human begins. */
+static void change_proposal(Tui *tui, Member *member)
+{
+    Team *team = &tui->room->team;
+    member_free(&team->members[tui->form.index]);
+    team->members[tui->form.index] = *member;
+    *member = (Member){0};
+}
+
+/* The human does not want the proposed characters, but this one. */
+static bool begin_alone(Tui *tui, Member *member)
+{
+    Team *team = &tui->room->team;
+    Team alone = tui->nobody;
+    alone.members[alone.count++] = *member;
+    if (!setup_begin(tui->room->folder, &alone, &tui->form.problem)) {
+        return false;
+    }
+    while (team->count != 0) {
+        member_free(&team->members[--team->count]);
+    }
+    team->members[team->count++] = *member;
+    *member = (Member){0};
+    tui->done = tui->quit = true;
+    return true;
+}
+
+static void finish_change(Tui *tui, Change change, const char *name)
+{
+    if (change == CHANGE_FAILED) {
+        return;
+    }
+    if (change == CHANGE_AFTER_REPLY) {
+        set_hint_about(tui, T("存好了，等%s說完這一次就會生效",
+                              "Saved. It counts when %s has finished this answer"), name);
+    }
+    tui->popup = POPUP_NONE;
+}
+
+static void save_form(Tui *tui)
+{
+    Form *form = &tui->form;
+    Room *room = tui->room;
+    Member member;
+    Change change = CHANGE_NOW;
+    if (!form_finish(form, &member)) {
+        return;
+    }
+    if (form->kind == FORM_ME) {
+        change = room_rename_me(room, member.name, &form->problem) ? CHANGE_NOW : CHANGE_FAILED;
+    } else if (tui->page == PAGE_START && form->kind == FORM_CHANGE) {
+        change_proposal(tui, &member);
+    } else if (tui->page == PAGE_START) {
+        change = begin_alone(tui, &member) ? CHANGE_NOW : CHANGE_FAILED;
+    } else if (form->kind == FORM_NEW) {
+        change = room_add(room, &member, &form->problem) ? CHANGE_NOW : CHANGE_FAILED;
     } else {
-        tui->creating = true;
+        change = room_edit(room, form->index, &member, &form->problem);
     }
+    finish_change(tui, change, form->member.name);
+    member_free(&member);
 }
 
-/* Leaves the questions. Nothing was saved yet, so there is nothing to undo. */
-static void cancel_create(Tui *tui)
-{
-    if (is_first(tui)) {
-        tui->quit = true;
-        return;
-    }
-    create_free(&tui->create);
-    buffer_clear(&tui->problem);
-    tui->creating = false;
-    set_editor(tui, "");
-    set_hint(tui, T("取消了，沒有加角色", "Canceled, nobody was added"));
-}
-
-/* The new character is saved. */
-static void finish_create(Tui *tui)
-{
-    buffer_clear(&tui->warning);
-    if (is_first(tui)) {
-        tui->quit = true;               /* the chat room can open now */
-        return;
-    }
-    room_join(tui->room, &tui->create.member);
-    tui->create.member = (Member){0};
-    tui->creating = false;
-}
-
-static void answer_question(Tui *tui)
+static void remove_member(Tui *tui)
 {
     Room *room = tui->room;
-    Create *create = &tui->create;
-    Question question = create->question;
-    buffer_clear(&tui->problem);
-    bool good = create_answer(create, buffer_string(&tui->editor.text), &tui->problem);
-    bool done = create->question == ASK_DONE;
-    if (done && !setup_add(room->folder, &room->team, &create->member,
-                           create->new_me, &tui->problem)) {
-        create->question = question;    /* so that the human can try again */
-        good = false;
+    Team *team = &room->team;
+    size_t index = tui->form.index;
+    Change change = CHANGE_NOW;
+    if (tui->page == PAGE_CHAT) {
+        change = room_remove(room, index, &tui->form.problem);
+        tui->target = -1;
+        tui->chosen = false;
+    } else {
+        member_free(&team->members[index]);
+        team->count--;
+        memmove(team->members + index, team->members + index + 1,
+                (team->count - index) * sizeof(Member));
     }
-    if (good || question == ASK_AI || question == ASK_CAN) {
-        set_editor(tui, "");            /* a wrong name stays, because it can be corrected */
+    finish_change(tui, change, tui->form.member.name);
+}
+
+static void use_form(Tui *tui, FormChoice choice)
+{
+    if (choice == FORM_SAVE) {
+        save_form(tui);
+    } else if (choice == FORM_REMOVE) {
+        remove_member(tui);
+    } else if (choice == FORM_CANCEL) {
+        tui->popup = POPUP_NONE;
     }
-    if (good && done) {
-        create_warning(&tui->warning, create);
-        if (tui->warning.size == 0) {
-            finish_create(tui);
-        }
+}
+
+static void use_allow(Tui *tui, AllowChoice choice)
+{
+    Room *room = tui->room;
+    if (choice == ALLOW_SAVE) {
+        const char *name = room->speaker < 0 ? "" : room->team.members[room->speaker].name;
+        finish_change(tui, room_allow(room, tui->allow.can, &tui->allow.problem), name);
+    } else if (choice == ALLOW_CANCEL) {
+        tui->popup = POPUP_NONE;
     }
 }
 
@@ -591,17 +699,37 @@ static void copy_answer(Tui *tui)
         const Message *message = &chat->messages[i];
         if (message->ai != NULL) {
             terminal_copy(message->text, strlen(message->text));
-            buffer_clear(&tui->hint);
-            buffer_format(&tui->hint, T("複製了%s的回答。貼不出來的話，代表這個終端機不支援",
-                                        "Copied the answer of %s, if this terminal allows it"),
-                          message->name);
+            set_hint_about(tui, T("複製了%s的回答。貼不出來的話，代表這個終端機不支援",
+                                  "Copied %s's answer, if this terminal allows it"), message->name);
             return;
         }
     }
     set_hint(tui, T("還沒有可以複製的回答", "There is no answer to copy yet"));
 }
 
-/* Returns false when there is no such command. */
+/* Opens the table for somebody, or without a name for the one who gets the next message. */
+static bool change_member(Tui *tui, const char *name)
+{
+    const Room *room = tui->room;
+    size_t found[MAX_MEMBERS];
+    if (name == NULL || *name == '\0') {
+        find_receivers(tui, found);
+        open_change(tui, found[0]);
+        return true;
+    }
+    for (size_t i = 0; i < room->team.count; i++) {
+        const Member *member = room_member(room, i);
+        if (member != NULL && strlen(member->name) == strlen(name)
+            && text_same(member->name, name, strlen(name))) {
+            open_change(tui, i);
+            return true;
+        }
+    }
+    set_hint(tui, T("這裡沒有叫這個名字的角色", "There is no character with this name"));
+    return false;
+}
+
+/* Returns false when it does not work like this, and the human can correct it. */
 static bool run_command(Tui *tui, const char *command)
 {
     Room *room = tui->room;
@@ -612,16 +740,22 @@ static bool run_command(Tui *tui, const char *command)
     } else if (strcmp(command, "/copy") == 0) {
         copy_answer(tui);
     } else if (strcmp(command, "/add") == 0 || menu_rest(command, "/add") != NULL) {
-        start_create(tui);
-        if (tui->creating) {
-            set_editor(tui, command + 4 + strspn(command + 4, " "));
-        }
+        const char *name = menu_rest(command, "/add");
+        open_new(tui, &room->team, name == NULL ? "" : name);
+    } else if (strcmp(command, "/edit") == 0 || menu_rest(command, "/edit") != NULL) {
+        return change_member(tui, menu_rest(command, "/edit"));
+    } else if (strcmp(command, "/permission") == 0) {
+        allow_open(&tui->allow, room);
+        open_popup(tui, POPUP_ALLOW);
+    } else if (strcmp(command, "/name") == 0) {
+        open_name(tui);
     } else if (strcmp(command, "/new") == 0) {
         if (room->speaker >= 0) {
             set_hint(tui, T("還有人在回答，請先按 Esc 停止",
                             "Somebody is still answering. Press Esc first"));
         } else if (room_restart(room)) {
             talk_restart(&tui->talk);
+            side_free(&tui->side);
             set_hint(tui, T("新的對話。之前的對話收在 .crossplay/old",
                             "New conversation. The old one is in .crossplay/old"));
         } else {
@@ -640,6 +774,12 @@ static bool run_command(Tui *tui, const char *command)
     return true;
 }
 
+static bool starts_with_code(const char *text)
+{
+    Fence fence = {0};
+    return text_fence(&fence, text, text + strcspn(text, "\n"));
+}
+
 /* Sends a message to the one whose name stands above the input. */
 static void say(Tui *tui, const char *text)
 {
@@ -651,7 +791,7 @@ static void say(Tui *tui, const char *text)
         /* The room would choose somebody else. With a name in the message, everybody who reads
            it later also knows who was meant. A code block has to start on a line of its own. */
         buffer_format(&message, "@%s%s", room->team.members[tui->target].name,
-                      strncmp(text, "```", 3) == 0 ? "\n" : " ");
+                      starts_with_code(text) ? "\n" : " ");
     }
     buffer_text(&message, text);
     room_say(room, message.data);
@@ -664,10 +804,6 @@ static void say(Tui *tui, const char *text)
 
 static void submit(Tui *tui)
 {
-    if (tui->creating) {
-        answer_question(tui);
-        return;
-    }
     char *text = copy_text(buffer_string(&tui->editor.text));
     set_editor(tui, "");
     if (menu_is_command(text)) {
@@ -685,11 +821,14 @@ static void submit(Tui *tui)
     free(text);
 }
 
-/* Takes the line that was chosen in the menu. A command begins at once. */
+/* Takes the line that was chosen in the menu. A command begins at once, unless it still needs
+   a name. */
 static void choose_item(Tui *tui)
 {
     menu_complete(&tui->menu, &tui->editor);
-    if (menu_is_command(buffer_string(&tui->editor.text))) {
+    const char *text = buffer_string(&tui->editor.text);
+    const char *who = menu_rest(text, "/edit");
+    if (menu_is_command(text) && (who == NULL || *who != '\0')) {
         submit(tui);
     }
 }
@@ -703,8 +842,11 @@ static bool menu_key(Tui *tui, KeyKind kind)
     }
     switch (kind) {
     case KEY_UP:
+    case KEY_BACKTAB:
+        menu_move(menu, -1);
+        return true;
     case KEY_DOWN:
-        menu_move(menu, kind == KEY_UP ? -1 : 1);
+        menu_move(menu, 1);
         return true;
     case KEY_TAB:
         menu_complete(menu, &tui->editor);
@@ -747,11 +889,7 @@ static void browse_history(Tui *tui, bool older)
 static void interrupt(Tui *tui)
 {
     uint64_t now = process_now_ms();
-    if (tui->creating) {
-        cancel_create(tui);
-    } else if (tui->popup != POPUP_NONE) {
-        tui->popup = POPUP_NONE;
-    } else if (tui->editor.text.size != 0) {
+    if (tui->editor.text.size != 0) {
         set_editor(tui, "");
     } else if (tui->interrupt != 0 && now - tui->interrupt < CONFIRM_MS) {
         tui->quit = true;
@@ -759,22 +897,6 @@ static void interrupt(Tui *tui)
         room_stop(tui->room);
         tui->interrupt = now;
         set_hint(tui, T("再按一次 Ctrl+C 就會離開", "Press Ctrl+C again to leave"));
-    }
-}
-
-static void escape(Tui *tui)
-{
-    if (!tui->creating) {
-        room_stop(tui->room);
-    } else if (tui->create.can_change_me && tui->create.question == ASK_NAME) {
-        create_back(&tui->create);
-        buffer_clear(&tui->problem);
-        set_editor(tui, tui->room->team.me == NULL ? "" : tui->room->team.me);
-    } else if (is_first(tui)) {
-        set_hint(tui, T("按 Ctrl+C 可以離開，不會存任何東西",
-                        "Press Ctrl+C to leave. Nothing will be saved"));
-    } else {
-        cancel_create(tui);
     }
 }
 
@@ -796,8 +918,13 @@ static void click(Tui *tui, int what)
     }
     switch (what) {
     case DO_ADD:
-        set_editor(tui, "");
-        start_create(tui);
+        open_new(tui, &tui->room->team, "");
+        break;
+    case DO_EDIT:
+        change_member(tui, NULL);
+        break;
+    case DO_NAME:
+        open_name(tui);
         break;
     case DO_NEXT:
         choose_next(tui, true);
@@ -859,12 +986,76 @@ static void popup_key(Tui *tui, const Key *key, int what)
     }
 }
 
+/* The human has chosen something on the first page. */
+static void begin(Tui *tui, StartChoice choice)
+{
+    Room *room = tui->room;
+    buffer_clear(&tui->problem);
+    switch (choice) {
+    case START_BEGIN:
+        tui->done = tui->quit = setup_begin(room->folder, &room->team, &tui->problem);
+        break;
+    case START_CHANGE:
+        open_change(tui, tui->start.member);
+        break;
+    case START_OWN:
+        tui->nobody = room->team;
+        tui->nobody.count = 0;
+        open_new(tui, &tui->nobody, "");
+        break;
+    case START_LEAVE:
+        tui->quit = true;
+        break;
+    default:
+        break;
+    }
+}
+
+static void page_key(Tui *tui, const Key *key)
+{
+    int what = key->kind == KEY_CLICK ? screen_touched(&tui->screen, key->x, key->y) : -1;
+    if (key->kind == KEY_REDRAW) {
+        screen_forget(&tui->screen);
+    } else if (key->kind == KEY_INTERRUPT || key->kind == KEY_CLOSE) {
+        tui->quit = true;
+    } else if (tui->page == PAGE_START) {
+        begin(tui, what >= 0 ? start_click(&tui->start, what) : start_key(&tui->start, key));
+    } else {
+        AgreeChoice choice = what >= 0 ? agree_click(&tui->agree, what)
+            : agree_key(&tui->agree, key);
+        tui->quit = choice != AGREE_NOTHING;
+        tui->done = choice == AGREE_YES;
+    }
+}
+
+/* Returns whether this key is for a table that is open. */
+static bool table_key(Tui *tui, const Key *key, bool pasted)
+{
+    int what = key->kind == KEY_CLICK ? screen_touched(&tui->screen, key->x, key->y) : -1;
+    if (tui->popup == POPUP_FORM) {
+        use_form(tui, key->kind == KEY_CLICK ? form_click(&tui->form, what)
+                 : form_key(&tui->form, key, pasted));
+        return true;
+    }
+    if (tui->popup == POPUP_ALLOW) {
+        use_allow(tui, key->kind == KEY_CLICK ? allow_click(&tui->allow, tui->room, what)
+                  : allow_key(&tui->allow, tui->room, key->kind));
+        return true;
+    }
+    return false;
+}
+
 static int input_width(const Tui *tui)
 {
-    if (tui->creating) {
-        return (tui->width - 4 < POPUP_WIDTH ? tui->width - 4 : POPUP_WIDTH) - 4;
-    }
     return layout_of(tui).width - 2;
+}
+
+/* There is no menu while text is being pasted, and the next Enter sends the message. */
+static void set_pasting(Tui *tui, bool pasting)
+{
+    tui->pasting = pasting;
+    menu_update(&tui->menu, &tui->room->team, &tui->editor);
+    menu_close(&tui->menu);
 }
 
 static void handle_key(Tui *tui, const Key *key, bool more)
@@ -874,10 +1065,24 @@ static void handle_key(Tui *tui, const Key *key, bool more)
     }
     tui->dirty = true;
     buffer_clear(&tui->hint);
-    if (tui->warning.size != 0) {
-        if (key->kind == KEY_ENTER || key->kind == KEY_ESCAPE || key->kind == KEY_INTERRUPT) {
-            finish_create(tui);
-        }
+    if (key->kind == KEY_PASTE || key->kind == KEY_PASTE_END) {
+        set_pasting(tui, key->kind == KEY_PASTE);
+        return;
+    }
+    if (key->kind == KEY_REDRAW) {
+        screen_forget(&tui->screen);
+        return;
+    }
+    /* Some terminals do not say that text is pasted, but then it arrives in one piece. Only
+       these two keys can be a part of it. */
+    bool pasted = (tui->pasting || more) && (key->kind == KEY_ENTER || key->kind == KEY_TAB);
+    bool after_enter = tui->pasted_enter;
+    tui->pasted_enter = pasted && key->kind == KEY_ENTER;
+    if (table_key(tui, key, pasted && (tui->pasting || key->kind == KEY_ENTER))) {
+        return;
+    }
+    if (tui->page != PAGE_CHAT) {
+        page_key(tui, key);
         return;
     }
     int what = key->kind == KEY_CLICK ? screen_touched(&tui->screen, key->x, key->y) : -1;
@@ -885,25 +1090,18 @@ static void handle_key(Tui *tui, const Key *key, bool more)
         popup_key(tui, key, what);
         return;
     }
-    /* Pasted text arrives in one piece. Only these two keys can be a part of it. */
-    bool pasted = (tui->pasting || more) && (key->kind == KEY_ENTER || key->kind == KEY_TAB);
-    if (!tui->creating && !pasted && menu_key(tui, key->kind)) {
+    if (!pasted && menu_key(tui, key->kind)) {
         menu_update(&tui->menu, &tui->room->team, &tui->editor);
         keep_receiver(tui);
-        tui->last = key->kind;
         return;
     }
     switch (key->kind) {
     case KEY_TEXT:
         editor_insert(&tui->editor, key->text, key->length);
         break;
-    case KEY_PASTE:
-    case KEY_PASTE_END:
-        tui->pasting = key->kind == KEY_PASTE;
-        break;
     case KEY_NEW_LINE:
         /* Text from Windows has two characters at the end of a line. One is enough. */
-        if (!tui->pasting || tui->last != KEY_ENTER) {
+        if (!after_enter) {
             editor_insert(&tui->editor, "\n", 1);
         }
         break;
@@ -917,37 +1115,28 @@ static void handle_key(Tui *tui, const Key *key, bool more)
     case KEY_TAB:
         if (pasted) {
             editor_insert(&tui->editor, "\t", 1);
-        } else if (!tui->creating) {
+        } else {
             choose_next(tui, true);
         }
         break;
     case KEY_BACKTAB:
-        if (!tui->creating) {
-            choose_next(tui, false);
-        }
+        choose_next(tui, false);
         break;
     case KEY_ESCAPE:
-        escape(tui);
+        room_stop(tui->room);
         break;
     case KEY_INTERRUPT:
         interrupt(tui);
         break;
     case KEY_CLOSE:
-        if (tui->editor.text.size == 0 && tui->creating) {
-            cancel_create(tui);
-        } else if (tui->editor.text.size == 0) {
+        if (tui->editor.text.size == 0) {
             tui->quit = true;
         } else {
             editor_key(&tui->editor, KEY_DELETE, input_width(tui));
         }
         break;
-    case KEY_REDRAW:
-        screen_forget(&tui->screen);
-        break;
     case KEY_HELP:
-        if (!tui->creating) {
-            open_popup(tui, POPUP_HELP);
-        }
+        open_popup(tui, POPUP_HELP);
         break;
     case KEY_CLICK:
         click(tui, what);
@@ -962,9 +1151,9 @@ static void handle_key(Tui *tui, const Key *key, bool more)
         break;
     case KEY_UP:
     case KEY_DOWN:
-        if (!tui->creating && has_ideas(tui)) {
+        if (has_ideas(tui)) {
             tui->idea = (tui->idea + (key->kind == KEY_UP ? IDEA_COUNT - 1 : 1)) % IDEA_COUNT;
-        } else if (!editor_key(&tui->editor, key->kind, input_width(tui)) && !tui->creating) {
+        } else if (!editor_key(&tui->editor, key->kind, input_width(tui))) {
             browse_history(tui, key->kind == KEY_UP);
         }
         break;
@@ -972,9 +1161,8 @@ static void handle_key(Tui *tui, const Key *key, bool more)
         editor_key(&tui->editor, key->kind, input_width(tui));
         break;
     }
-    tui->last = key->kind;
-    if (!tui->creating) {
-        keep_receiver(tui);
+    keep_receiver(tui);
+    if (!tui->pasting) {
         menu_update(&tui->menu, &tui->room->team, &tui->editor);
     }
 }
@@ -1015,30 +1203,40 @@ static void check_size(Tui *tui)
     tui->height = height;
 }
 
+static bool is_open;            /* the terminal belongs to the window */
+
 static bool open_window(Tui *tui)
 {
     tui->history = SIZE_MAX;
     tui->target = -1;
-    if (!terminal_start()) {
+    if (!is_open && !terminal_start()) {
         return false;
     }
+    is_open = true;
     screen_start(&tui->screen, terminal_palette());
     check_size(tui);
     tui->dirty = true;
     return true;
 }
 
-static void close_window(Tui *tui)
+void tui_close(void)
 {
-    terminal_stop();
+    if (is_open) {
+        terminal_stop();
+        is_open = false;
+    }
+}
+
+static void free_window(Tui *tui)
+{
     screen_free(&tui->screen);
     side_free(&tui->side);
     talk_free(&tui->talk);
     menu_free(&tui->menu);
     editor_free(&tui->editor);
-    create_free(&tui->create);
+    form_free(&tui->form);
+    allow_free(&tui->allow);
     buffer_free(&tui->problem);
-    buffer_free(&tui->warning);
     buffer_free(&tui->hint);
     free(tui->draft);
 }
@@ -1049,13 +1247,16 @@ static void run_window(Tui *tui, bool (*interrupted)(void))
     bool active = false;
     bool saved = true;
     while (!tui->quit && !interrupted()) {
-        tui->dirty |= room_step(room);
+        if (room_step(room)) {
+            tui->dirty = true;
+            follow_members(tui);
+        }
         uint64_t now = process_now_ms();
         if (active && !room_active(room) && now - tui->said >= BELL_MS) {
             terminal_write(TO_OUTPUT, "\a", 1);
         }
         active = room_active(room);
-        if (saved && !room->chat.saved && !is_first(tui)) {
+        if (saved && !room->chat.saved && tui->page == PAGE_CHAT) {
             saved = false;
             tui->dirty = true;
             set_hint(tui, T("對話沒辦法寫進 .crossplay/chat.jsonl，離開後會消失",
@@ -1077,20 +1278,35 @@ static void run_window(Tui *tui, bool (*interrupted)(void))
     }
 }
 
-TuiResult tui_create(const char *folder, Team *team, bool (*interrupted)(void))
+static TuiResult run_page(Tui *tui, bool (*interrupted)(void))
 {
-    /* A room without members and without a chat. Nobody can speak in it. */
-    Room room = {.folder = copy_text(folder), .team = *team, .speaker = -1};
-    Tui tui = {.room = &room};
-    TuiResult result = TUI_UNUSABLE;
-    if (open_window(&tui)) {
-        start_create(&tui);
-        tui.quit = !tui.creating;
-        run_window(&tui, interrupted);
-        result = tui.create.question == ASK_DONE ? TUI_DONE : TUI_CANCELED;
-        close_window(&tui);
+    if (!open_window(tui)) {
+        return TUI_UNUSABLE;
     }
-    *team = room.team;      /* it may have the name of the human now */
+    run_window(tui, interrupted);
+    free_window(tui);
+    return tui->done ? TUI_DONE : TUI_CANCELED;
+}
+
+TuiResult tui_agree(const char *folder, const Team *team, bool (*interrupted)(void))
+{
+    Room room = {.folder = copy_text(folder), .team = *team, .speaker = -1};
+    Tui tui = {.page = PAGE_AGREE, .room = &room};
+    TuiResult result = run_page(&tui, interrupted);
+    free(room.folder);
+    return result;
+}
+
+TuiResult tui_start(const char *folder, Team *team, bool (*interrupted)(void))
+{
+    if (team->me == NULL) {
+        team->me = lineup_me();
+    }
+    lineup_make(team);
+    Room room = {.folder = copy_text(folder), .team = *team, .speaker = -1};
+    Tui tui = {.page = PAGE_START, .room = &room};
+    TuiResult result = run_page(&tui, interrupted);
+    *team = room.team;      /* the human may have changed it */
     free(room.folder);
     return result;
 }
@@ -1112,6 +1328,6 @@ TuiResult tui_run(Room *room, bool (*interrupted)(void))
         room_step(room);
         process_sleep(20);
     }
-    close_window(&tui);
+    free_window(&tui);
     return TUI_DONE;
 }

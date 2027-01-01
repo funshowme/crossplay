@@ -217,6 +217,14 @@ static void erase_at(FakeCell *cell, FakeLook look)
     *cell = blank(look);
 }
 
+/* Real terminals do not agree about these, and some of them hide or move other characters. */
+static bool hidden(uint32_t code)
+{
+    return (code >= 0x200b && code <= 0x200f) || (code >= 0x202a && code <= 0x202e)
+        || (code >= 0x2060 && code <= 0x206f) || (code >= 0xfe00 && code <= 0xfe0f)
+        || (code >= 0xe0000 && code <= 0xe0fff);
+}
+
 static void put(FakeTerminal *t, const char *text, Glyph glyph)
 {
     if (glyph.width == 0) {
@@ -384,13 +392,13 @@ static bool csi(FakeTerminal *t, const char *text, size_t length, char letter)
         return set_look(&t->look, args, count);
     }
     if ((letter == 'H' || letter == 'f') && count <= 2) {
-        move_cursor(t, count < 2 ? 0 : args[1] - 1, count == 0 ? 0 : args[0] - 1);
+        move_cursor(t, args[1] == 0 ? 0 : args[1] - 1, args[0] == 0 ? 0 : args[0] - 1);
         return true;
     }
     if (count > 1) {
         return false;
     }
-    int64_t n = count == 0 ? 1 : args[0];
+    int64_t n = args[0] == 0 ? 1 : args[0];
     if (letter == 'A' || letter == 'B') {
         move_cursor(t, t->cursor_x, t->cursor_y + (letter == 'A' ? -n : n));
     } else if (letter == 'C' || letter == 'D') {
@@ -558,7 +566,7 @@ void fake_write(FakeTerminal *t, const char *bytes, size_t length)
             Glyph glyph = text_glyph(text);
             if (glyph.code == 0xfffd && glyph.bytes == 1) {
                 problem(t, "Bad UTF-8 starting with byte %u", (unsigned)c);
-            } else if (glyph.code >= 128 && glyph.code < 160) {
+            } else if ((glyph.code >= 128 && glyph.code < 160) || hidden(glyph.code)) {
                 problem(t, "Unexpected control U+%04x", (unsigned)glyph.code);
             } else {
                 put(t, text, glyph);

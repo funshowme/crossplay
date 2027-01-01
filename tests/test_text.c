@@ -74,6 +74,9 @@ static void test_text(void)
 
     CHECK(text_width("ab中文", strlen("ab中文")) == 6);
     CHECK(text_width("e\xcc\x81", 3) == 1);
+    /* A soft hyphen, a mark for the direction, a joiner, an empty letter, and two that only an
+       AI can read. */
+    CHECK(text_width("\xc2\xad\xd8\x9c\xe2\x80\x8d\xe3\x85\xa4\xf3\xa0\x81\x81\xf3\xa0\x80\x81", 18) == 0);
     CHECK(text_width("😀", strlen("😀")) == 2);
     CHECK(text_width("─●…", strlen("─●…")) == 3);
     text_wide_symbols(true);

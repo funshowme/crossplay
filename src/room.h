@@ -51,19 +51,19 @@ bool room_open(Room *room, const char *folder, Team *team, Buffer *problem);
 void room_close(Room *room);
 
 void room_say(Room *room, const char *text);
-/* Lets a new member join the conversation. The team must have a free place, and the room
-   takes over the strings of the member. */
-void room_join(Room *room, const Member *member);
+
 typedef enum { CHANGE_FAILED, CHANGE_NOW, CHANGE_AFTER_REPLY } Change;
 
-/* These save the changes now. A speaker finishes the entire reply with the old settings.
-   Indices are those of room->team, even while the speaker is about to leave. */
+/* These save a change at once. Whoever is speaking finishes the whole reply with the old
+   settings. Indices are those of room->team, even while the speaker is about to leave. On
+   failure they add an explanation. */
+bool room_add(Room *room, const Member *member, Buffer *problem);
 Change room_edit(Room *room, size_t index, const Member *next, Buffer *problem);
 Change room_allow(Room *room, const Can can[MAX_MEMBERS], Buffer *problem);
 Change room_remove(Room *room, size_t index, Buffer *problem);
-/* What the form should show. NULL when this member has already been removed. */
-const Member *room_member(const Room *room, size_t index);
 bool room_rename_me(Room *room, const char *name, Buffer *problem);
+/* The member as it was saved the last time. NULL when it is about to leave. */
+const Member *room_member(const Room *room, size_t index);
 
 /* Does whatever is possible without waiting. Returns whether anything changed. */
 bool room_step(Room *room);

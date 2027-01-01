@@ -13,24 +13,24 @@ typedef struct {
     const char *persona[2];
 } Preset;
 
-/* Every persona fits on one 24-column card line in both languages. */
+/* Every persona fits on two lines of a card in both languages. */
 static const Preset presets[] = {
     {{"小艾", "Kay"}, {"產品經理", "Product manager"},
-     {"先想清楚，再請大家動手", "Plans first, delegates"}},
+     {"先想清楚，再請大家動手", "Thinks first, then asks the others"}},
     {{"阿德", "Ade"}, {"工程師", "Engineer"},
-     {"寫程式，先說打算怎麼做", "Shares plan, then codes"}},
+     {"寫程式，先說打算怎麼做", "Says the plan first, then writes the code"}},
     {{"小吉", "Gigi"}, {"測試員", "Tester"},
-     {"實際試用，找出問題", "Runs it and finds bugs"}},
+     {"實際試用，找出問題", "Tries things out and finds problems"}},
     {{"阿碼", "Ama"}, {"設計師", "Designer"},
-     {"把畫面和流程整理清楚", "Keeps the layout clear"}},
+     {"把畫面和流程整理清楚", "Makes screens easy to understand"}},
     {{"小歐", "Olly"}, {"審查員", "Reviewer"},
-     {"檢查細節，挑出風險", "Spots risks and flaws"}},
+     {"檢查細節，挑出風險", "Checks the details and points out risks"}},
     {{"小敏", "Mina"}, {"研究員", "Researcher"},
-     {"查資料，比較不同做法", "Compares options fast"}},
+     {"查資料，比較不同做法", "Looks things up and compares the options"}},
     {{"阿倫", "Leo"}, {"架構師", "Architect"},
-     {"看全局，保持程式簡單", "Keeps the design simple"}},
+     {"看全局，保持程式簡單", "Sees the whole and keeps the code simple"}},
     {{"小文", "Wen"}, {"文件員", "Writer"},
-     {"把用法寫得容易看懂", "Writes clear docs"}}
+     {"把用法寫得容易看懂", "Writes instructions that are easy to follow"}}
 };
 
 static const char *const extra_names[][2] = {

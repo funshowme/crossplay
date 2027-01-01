@@ -140,7 +140,8 @@ static int add_note(Buffer *out, const Room *room, size_t index)
 
 static const char *sign_of(const Room *room, size_t member, unsigned step)
 {
-    return (int)member == room->speaker ? draw_busy(step) : in_trouble(room, member) ? "!" : "●";
+    return (int)member == room->speaker ? draw_busy(step)
+        : in_trouble(room, member) ? "!" : draw_dot();
 }
 
 /* How many rows every member gets: with an empty one in between when there is enough room. */
@@ -223,6 +224,33 @@ static void draw_files(const Side *side, Screen *screen, Area area, const Room *
     }
 }
 
+/* The ways to a new character, and to the settings of the one who gets the message. */
+static void draw_links(Screen *screen, int x, int y, int end, const Room *room,
+                       const bool chosen[MAX_MEMBERS])
+{
+    if (room->team.count < MAX_MEMBERS) {
+        int after = screen_text(screen, x, y, T("＋ 新角色", "+ New character"), COLOR_ACCENT);
+        screen_zone(screen, (Area){x - 2, y, after - x + 2, 1}, DO_ADD);
+        x = after + 2;
+    }
+    size_t index = 0;
+    while (index + 1 < room->team.count && !chosen[index]) {
+        index++;
+    }
+    Buffer text = {0};
+    Buffer spaced = {0};
+    Buffer label = {0};
+    buffer_format(&text, T("改%s", "Edit %s"), room->team.members[index].name);
+    text_space(&spaced, text.data);
+    text_fit(&label, spaced.data, end - x);
+    int width = text_width(label.data, label.size);
+    screen_right(screen, end, y, label.data, COLOR_DIM);
+    screen_zone(screen, (Area){end - width, y, width, 1}, DO_EDIT);
+    buffer_free(&text);
+    buffer_free(&spaced);
+    buffer_free(&label);
+}
+
 void side_draw(Side *side, Screen *screen, Area area, const Room *room,
                const bool chosen[MAX_MEMBERS], unsigned step)
 {
@@ -250,11 +278,7 @@ void side_draw(Side *side, Screen *screen, Area area, const Room *room,
                     step);
         y += rows;
     }
-    if (room->team.count < MAX_MEMBERS) {
-        const char *text = T("＋ 新角色", "+ New character");
-        screen_text(screen, x, y, text, COLOR_ACCENT);
-        screen_zone(screen, (Area){area.x, y, area.width, 1}, DO_ADD);
-    }
+    draw_links(screen, x, y, x + inside, room, chosen);
     y += rows;
     find_files(side, room);
     draw_files(side, screen, (Area){area.x, y, area.width, bottom - FOOT_ROWS - y}, room);
@@ -317,7 +341,8 @@ void side_draw_line(Screen *screen, Area area, const Room *room,
     for (size_t i = 0; i <= last; i++) {
         used += widths[i];
     }
-    while (first < last && area.x + 1 + used > end) {
+    int more = last + 1 < team->count ? 2 : 0;      /* columns for "…" */
+    while (first < last && area.x + 1 + used + more > end) {
         used -= widths[first++];
     }
     int x = area.x + 1;
@@ -325,7 +350,8 @@ void side_draw_line(Screen *screen, Area area, const Room *room,
         int look = COLOR_MEMBER + (int)i;
         int width = widths[i] - 1 < end - x ? widths[i] - 1 : end - x;
         Area place = {x, area.y, width, 1};
-        if (i > last && width < widths[i] - 1) {
+        more = i + 1 < team->count ? 2 : 0;
+        if (i > last && x + widths[i] - 1 + more > end) {
             screen_text(screen, x, area.y, "…", COLOR_DIM);     /* there are more */
             break;
         }

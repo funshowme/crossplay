@@ -2,6 +2,7 @@
 #include "home.h"
 #include "lang.h"
 #include "text.h"
+#include "view.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -23,6 +24,15 @@ int draw_fit(Screen *screen, int x, int y, int columns, const char *text, int lo
     return x;
 }
 
+int draw_words(Screen *screen, int x, int y, int columns, const char *text, int look)
+{
+    Buffer spaced = {0};
+    text_space(&spaced, text);
+    int rows = view_draw_text(screen, x, y, columns, buffer_string(&spaced), look);
+    buffer_free(&spaced);
+    return rows;
+}
+
 int draw_button(Screen *screen, int x, int y, const char *label, int look, bool picked, int what)
 {
     Area area = {x, y, width_of(label) + 4, 1};
@@ -35,6 +45,44 @@ int draw_button(Screen *screen, int x, int y, const char *label, int look, bool 
     screen_text(screen, x + 2, y, label, picked ? COLOR_BASE | LOOK_BOLD : look);
     screen_zone(screen, area, what);
     return x + area.width;
+}
+
+static void draw_choice(Screen *screen, int x, int y, int width, const char *label, bool picked,
+                        int what)
+{
+    Area area = {x, y, width, 1};
+    if (picked) {
+        screen_fill(screen, area, COLOR_ACCENT);
+    }
+    draw_fit(screen, x + 1, y, width - 2, label, picked ? COLOR_BASE | LOOK_BOLD : COLOR_SOFT);
+    screen_zone(screen, area, what);
+}
+
+void draw_choices(Screen *screen, int x, int y, int end, const char *const *labels, size_t count,
+                  size_t picked, int what)
+{
+    int needed = 0;
+    for (size_t i = 0; i < count; i++) {
+        needed += width_of(labels[i]) + 2;
+    }
+    if (needed + (int)count - 1 <= end - x) {
+        for (size_t i = 0; i < count; i++) {
+            int width = width_of(labels[i]) + 2;
+            draw_choice(screen, x, y, width, labels[i], i == picked, what + (int)i);
+            x += width + 1;
+        }
+        return;
+    }
+    int width = width_of(labels[picked]) + 2;
+    width = width < end - x - 4 ? width : end - x - 4;
+    bool none = picked == count;
+    if (picked != 0) {
+        draw_choice(screen, x, y, 3, "<", false, what + (none ? 0 : (int)picked - 1));
+    }
+    draw_choice(screen, x + 2, y, width, labels[picked], !none, what + (int)picked);
+    if (none || picked + 1 < count) {
+        draw_choice(screen, x + 1 + width, y, 3, ">", false, what + (int)(none ? count - 1 : picked + 1));
+    }
 }
 
 void draw_keys(Screen *screen, int x, int y, int end, const KeyHint *hints, size_t count)
@@ -79,6 +127,29 @@ const char *draw_bar(void)
     return width_of("│") == 1 ? "│" : "|";
 }
 
+const char *draw_dot(void)
+{
+    return width_of("●") == 1 ? "●" : "*";
+}
+
+/* Whether the path starts with this. Windows has two kinds of slashes, and does not care about
+   capital letters. */
+static bool path_starts(const char *path, const char *start, size_t length)
+{
+#ifdef _WIN32
+    for (size_t i = 0; i < length; i++) {
+        bool slash = strchr("/\\", start[i]) != NULL;
+        if (path[i] == '\0' || (slash ? strchr("/\\", path[i]) == NULL
+                                : !text_same(path + i, start + i, 1))) {
+            return false;
+        }
+    }
+    return true;
+#else
+    return strncmp(path, start, length) == 0;
+#endif
+}
+
 /* The length of the home folder at the start of a path, or 0. */
 static size_t home_length(const char *path)
 {
@@ -87,7 +158,7 @@ static size_t home_length(const char *path)
     while (length != 0 && strchr("/\\", home[length - 1]) != NULL) {
         length--;
     }
-    bool inside = length != 0 && strncmp(path, home, length) == 0
+    bool inside = length != 0 && path_starts(path, home, length)
         && strchr("/\\", path[length]) != NULL;
     free(home);
     return inside ? length : 0;
@@ -95,13 +166,17 @@ static size_t home_length(const char *path)
 
 void draw_path(Buffer *out, const char *path, int columns)
 {
+    if (columns <= 0) {
+        return;
+    }
     Buffer whole = {0};
     size_t home = home_length(path);
     buffer_format(&whole, "%s%s", home != 0 ? "~" : "", path + home);
     const char *text = whole.data;
     if (width_of(text) > columns) {
         int room = columns - width_of("…");
-        while (*text != '\0' && width_of(text) > room) {
+        /* A mark that belongs to a letter before it goes with that letter. */
+        while (*text != '\0' && (width_of(text) > room || text_glyph(text).width == 0)) {
             text += text_glyph(text).bytes;
         }
         buffer_text(out, "…");

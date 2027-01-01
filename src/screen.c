@@ -131,17 +131,6 @@ static Glyph read_glyph(const char *text, size_t left)
     return text_glyph(last);
 }
 
-/* Keep the same column count even on terminals that join emoji or choose another symbol
-   when they see a variation selector. Direction marks can also hide the real order of words. */
-static bool invisible(uint32_t code)
-{
-    return code == 0x61c || (code >= 0x180b && code <= 0x180f)
-        || (code >= 0x200b && code <= 0x200f) || (code >= 0x202a && code <= 0x202e)
-        || (code >= 0x2060 && code <= 0x206f) || (code >= 0xfe00 && code <= 0xfe0f)
-        || code == 0xfeff || (code >= 0x1f3fb && code <= 0x1f3ff)
-        || (code >= 0xe0100 && code <= 0xe01ef);
-}
-
 static void join_mark(ScreenCell *row, int x, int left, const char *text, size_t length)
 {
     int at = x - 1;
@@ -174,7 +163,7 @@ int screen_part(Screen *screen, int x, int y, const char *text, size_t length, i
         uint32_t code = glyph.code;
         if (code == '\n' || code == '\t') {
             part = " ";
-        } else if (code < 32 || (code >= 127 && code < 160) || invisible(code)) {
+        } else if (code < 32 || (code >= 127 && code < 160) || text_hidden(code)) {
             continue;
         } else if (code == 0xfffd) {
             part = "\xef\xbf\xbd";

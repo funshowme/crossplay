@@ -84,12 +84,12 @@ static int draw_message(Screen *screen, Area area, int y, const Room *room, cons
         int look = index >= 0 ? COLOR_MEMBER + index : COLOR_SOFT;
         if (human) {
             int rows = 1 + view_draw_words(NULL, 0, 0, inside.width, team, message->text);
+            screen_fill(screen, (Area){area.x - 1, y, area.width + 2, rows}, COLOR_RAISED);
             if (screen->colors == COLORS_NONE) {
                 screen_text(screen, area.x, y, "›", COLOR_SOFT);
             }
-            screen_fill(screen, (Area){area.x - 1, y, area.width + 2, rows}, COLOR_RAISED);
         } else {
-            screen_text(screen, area.x, y, "●", look | LOOK_BOLD);
+            screen_text(screen, area.x, y, draw_dot(), look | LOOK_BOLD);
             buffer_text(&role, index >= 0 ? team->members[index].role : "");
             if (ai != NULL && index >= 0 && ai != team->members[index].ai) {
                 buffer_format(&role, T(" · %s 代打", " · played by %s"), ai_name(ai));
@@ -134,18 +134,16 @@ static int draw_speaker(Screen *screen, Area area, int y, const Room *room, unsi
 /* Counts the rows of messages that are new, or of all of them after the width changed. */
 static void measure(Talk *talk, Area area, const Room *room)
 {
-    size_t first = 0;
-    long rest = 0;
-    bool between = false;       /* the empty row after the message is at the top */
     bool other_width = talk->width != area.width;
-    if (other_width && talk->away) {
-        /* Find the message at the top, so that it can stay there. */
-        long rows = 0;
-        while (first < talk->count && rows + talk->rows[first] + 1 <= talk->top) {
-            rows += talk->rows[first++] + 1;
+    bool keep = other_width && talk->away;
+    size_t first = 0;           /* the message at the top, which should stay there */
+    long above = keep ? talk->top : 0;      /* its rows that are above the top */
+    long rows = 1;              /* and all of its rows */
+    if (keep) {
+        while (first < talk->count && above > talk->rows[first]) {
+            above -= talk->rows[first++] + 1;
         }
-        rest = talk->top - rows;
-        between = first < talk->count && rest == talk->rows[first];
+        rows = first < talk->count ? talk->rows[first] : talk->all - talk->top + above;
     }
     if (other_width || talk->count > room->chat.count) {
         talk->count = 0;
@@ -157,15 +155,16 @@ static void measure(Talk *talk, Area area, const Room *room)
                                                &room->chat.messages[talk->count]);
         talk->count++;
     }
+    /* Somebody who is answering comes after all the messages. */
+    talk->rows[talk->count] = room->speaker >= 0 ? draw_speaker(NULL, area, 0, room, 0) : -1;
     talk->all = 0;
-    for (size_t i = 0; i < talk->count; i++) {
-        if (other_width && talk->away && i == first) {
-            talk->top = talk->all + (between ? talk->rows[i] : rest < talk->rows[i] ? rest
-                                     : talk->rows[i] - 1);
+    for (size_t i = 0; i <= talk->count; i++) {
+        if (keep && i == first) {
+            /* When it has twice as many rows now, there are also twice as many above the top. */
+            talk->top = talk->all + above * talk->rows[i] / rows;
         }
         talk->all += talk->rows[i] + 1;
     }
-    talk->all += room->speaker >= 0 ? draw_speaker(NULL, area, 0, room, 0) + 1 : 0;
     talk->all -= talk->all != 0;    /* no empty row after the last one */
 }
 

@@ -12,10 +12,13 @@ static const struct {
     const char *english;
 } commands[] = {
     {"/add", "加一個角色", "Add a character"},
+    {"/edit", "改角色的設定，或讓角色離開", "Change or remove a character"},
+    {"/permission", "調整每個角色能做什麼", "Choose what everybody may do"},
     {"/who", "看誰在這裡，用了多少 token", "See who is here and the tokens used"},
     {"/new", "收起對話，重新開始", "Put this chat away and start again"},
     {"/copy", "複製上一則回答", "Copy the last answer"},
     {"/stop", "請正在回答的人停下來", "Stop whoever is answering"},
+    {"/name", "改大家怎麼叫你", "Change what everybody calls you"},
     {"/help", "看按鍵和指令的說明", "See all the keys and commands"},
     {"/quit", "離開，對話會留著", "Leave. The chat stays"}
 };
@@ -38,7 +41,7 @@ bool menu_is_command(const char *text)
 const char *menu_rest(const char *text, const char *command)
 {
     size_t length = strlen(command);
-    if (strncmp(text, command, length) != 0 || text[length] != ' ') {
+    if (strncmp(text, command, length) != 0 || text[length] != ' ' || strchr(text, '\n') != NULL) {
         return NULL;
     }
     return text + length + strspn(text + length, " ");
@@ -66,12 +69,6 @@ static void add_members(Menu *menu, const Team *team, const char *typed)
             add_item(menu, member->name, member->role, (int)i);
         }
     }
-}
-
-static bool is_letter(char letter)
-{
-    return (letter >= '0' && letter <= '9') || (letter >= 'a' && letter <= 'z')
-        || (letter >= 'A' && letter <= 'Z');
 }
 
 static void find_items(Menu *menu, const Team *team, const char *text, size_t caret)
@@ -105,7 +102,8 @@ static void find_items(Menu *menu, const Team *team, const char *text, size_t ca
         return;
     }
     menu->from = start - (text[start - 1] == '@' ? 1 : 3);
-    if (menu->from > 0 && is_letter(text[menu->from - 1])) {
+    char before = menu->from == 0 ? ' ' : text[menu->from - 1];
+    if (text_is_letter(before) || before == '.') {
         return;                 /* an e-mail address */
     }
     char *typed = copy_bytes(text + start, caret - start);
@@ -199,6 +197,7 @@ void menu_draw(const Menu *menu, Screen *screen, int x, int top, int bottom, int
     Area box = {x, bottom - rows - 2, wanted < width ? wanted : width, rows + 2};
     screen_fill(screen, box, COLOR_SIDE);
     screen_box(screen, box, COLOR_LINE);
+    screen_zone(screen, box, -1);       /* not for what is behind it */
     for (int i = 0; i < rows; i++) {
         const Item *item = &menu->items[first + i];
         bool picked = first + i == (int)menu->picked;
@@ -211,7 +210,7 @@ void menu_draw(const Menu *menu, Screen *screen, int x, int top, int bottom, int
         }
         if (item->member >= 0) {
             int look = COLOR_MEMBER + item->member;
-            screen_text(screen, left, y, "●", look | LOOK_BOLD);
+            screen_text(screen, left, y, draw_dot(), look | LOOK_BOLD);
             draw_fit(screen, left + 2, y, end - left - 2, item->name, look | LOOK_BOLD);
         } else {
             draw_fit(screen, left, y, end - left, item->name,

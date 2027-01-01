@@ -27,7 +27,7 @@ add_library(crossplay_core STATIC
     # The terminal
     src/terminal.c src/keys.c src/editor.c src/screen.c src/draw.c src/view.c
     # What is in the window
-    src/side.c src/talk.c src/menu.c src/start.c src/create.c src/setup.c src/tui.c)
+    src/side.c src/talk.c src/menu.c src/start.c src/form.c src/allow.c src/setup.c src/tui.c)
 target_include_directories(crossplay_core PUBLIC src)
 if(WIN32)
     target_sources(crossplay_core PRIVATE
@@ -55,12 +55,12 @@ if(BUILD_TESTING)
     set_tests_properties(clean PROPERTIES FIXTURES_SETUP empty)
     set_tests_properties(create PROPERTIES FIXTURES_REQUIRED empty FIXTURES_SETUP files)
 
-    foreach(name text keys terminal screen start files lang team create lineup ai process room tui)
+    foreach(name text keys terminal screen start form allow files lang team lineup ai process room tui)
         add_executable(test_${name} tests/test_${name}.c)
         target_link_libraries(test_${name} PRIVATE crossplay_core)
     endforeach()
     # These look at what a terminal would show.
-    foreach(name terminal screen start tui)
+    foreach(name terminal screen start form allow tui)
         target_sources(test_${name} PRIVATE tests/fake_terminal.c)
     endforeach()
     add_executable(mock_ai tests/mock_ai.c)
@@ -74,10 +74,11 @@ if(BUILD_TESTING)
     add_test(NAME terminal COMMAND test_terminal)
     add_test(NAME screen COMMAND test_screen)
     add_test(NAME start COMMAND test_start)
+    add_test(NAME form COMMAND test_form "$<TARGET_FILE:mock_ai>")
+    add_test(NAME allow COMMAND test_allow)
     add_test(NAME files COMMAND test_files "${work}/files")
     add_test(NAME lang COMMAND test_lang)
     add_test(NAME team COMMAND test_team)
-    add_test(NAME create_character COMMAND test_create "$<TARGET_FILE:mock_ai>")
     add_test(NAME lineup COMMAND test_lineup "$<TARGET_FILE:mock_ai>" "${work}/lineup")
     add_test(NAME ai COMMAND test_ai "${CMAKE_CURRENT_SOURCE_DIR}/tests/events")
     add_test(NAME process COMMAND test_process "$<TARGET_FILE:test_process>" "${work}/process")

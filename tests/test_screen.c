@@ -111,8 +111,9 @@ static void test_bad_output(void)
         "\xcc\x81", "\x1b[\x01", "\x1b[?25m", "\x1b[1;2C", "\x1b[1:2m", "\x1b[6n",
         "\x1b[;;;;;;;;;;;;;;;;;;;;;;;;m", "\x1b]52;c;####\a", "\x1b]52;c;QUJD\x1bX",
         "\x1bZ", "\x1b[?3000h", "\x1b[77m", "\x1b[48;5;256m", "\x1b[38;2;42m",
-        "\x1b[1;9H", "\x1b[0;1H", "\x1b[3;1H", "\x1b[999999999999C", "\x1b[1;8H中",
+        "\x1b[1;9H", "\x1b[3;1H", "\x1b[999999999999C", "\x1b[1;8H中",
         "\x1b]0;title\a", "\x1b]52;c;xyz\a", "\x1b]52;c;AA=A\a", "\xc2\x9b", "\xff", "\x01",
+        "a\xe2\x80\x8b", "a\xf3\xa0\x81\x81",
         "\xe4!", "\xf0!"
     };
     FakeTerminal t;
@@ -336,7 +337,7 @@ static void test_characters(void)
     /* Neither the tone, the joiner, the variation selectors nor the direction marks may
        change how the terminal counts columns. */
     CHECK(screen_text(&s, 0, 2, "👍🏽\xe2\x80\x8d😀\xef\xb8\x8f\xf3\xa0\x84\x80"
-                      "\xe2\x80\xae\xe2\x81\xa6\xd8\x9c!", COLOR_TEXT) == 5);
+                      "\xe2\x80\xae\xe2\x81\xa6\xd8\x9c\xf3\xa0\x81\x81!", COLOR_TEXT) == 5);
     static const char controls[] = "a\r\x01\x07\x08\x1b\x7f\xc2\x80\xc2\x9f\0b\tc\nd";
     CHECK(screen_part(&s, 0, 3, controls, sizeof(controls) - 1, COLOR_TEXT) == 6);
     /* This part has no terminating NUL and ends with a broken character. */

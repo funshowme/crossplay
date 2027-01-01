@@ -127,9 +127,9 @@ static void test_start_sizes_and_languages(void)
         "[小吉]\nai = agy\nrole = 測試員\npersona = 實際試用，找出問題\ncan = run\n");
     Team en_team = make_team(
         "me = Sam\n"
-        "[Kay]\nai = claude\nrole = Product manager\npersona = Plans first, delegates\ncan = run\n"
-        "[Ade]\nai = codex\nrole = Engineer\npersona = Shares plan, then codes\ncan = run\n"
-        "[Gigi]\nai = agy\nrole = Tester\npersona = Runs it and finds bugs\ncan = run\n");
+        "[Kay]\nai = claude\nrole = Product manager\npersona = Thinks first, then asks the others\ncan = run\n"
+        "[Ade]\nai = codex\nrole = Engineer\npersona = Says the plan first, then writes the code\ncan = run\n"
+        "[Gigi]\nai = agy\nrole = Tester\npersona = Tries things out and finds problems\ncan = run\n");
 
     for (int en = 0; en < 2; en++) {
         lang_english = en != 0;

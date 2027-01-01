@@ -544,6 +544,28 @@ static void add_usage(Buffer *out, const Usage *usage)
     }
 }
 
+void view_player(Buffer *out, const Member *member)
+{
+    buffer_text(out, ai_name(member->ai));
+    if (member->model != NULL) {
+        buffer_format(out, " %s", member->model);
+    }
+    if (member->command != NULL) {
+        buffer_format(out, T("：%s", ": %s"), member->command);
+    }
+    buffer_format(out, T("，%s", ", %s"), team_can(member));
+    if (member->backup != NULL) {
+        buffer_format(out, T("（%s 代打）", " (backup: %s)"), ai_name(member->backup));
+    }
+}
+
+void view_usage(Buffer *out, const Team *team, const Chat *chat, size_t index)
+{
+    Usage usage[MAX_MEMBERS] = {0};
+    count_replies(usage, team, chat);
+    add_usage(out, &usage[index]);
+}
+
 static void put_members(Target *target, const Team *team, const Chat *chat)
 {
     Usage usage[MAX_MEMBERS] = {0};
@@ -568,17 +590,7 @@ static void put_members(Target *target, const Team *team, const Chat *chat)
     for (size_t i = 0; i < team->count; i++) {
         const Member *member = &team->members[i];
         Buffer text = {0};
-        buffer_text(&text, ai_name(member->ai));
-        if (member->model != NULL) {
-            buffer_format(&text, " %s", member->model);
-        }
-        if (member->command != NULL) {
-            buffer_format(&text, T("：%s", ": %s"), member->command);
-        }
-        buffer_format(&text, T("，%s", ", %s"), team_can(member));
-        if (member->backup != NULL) {
-            buffer_format(&text, T("（%s 代打）", " (backup: %s)"), ai_name(member->backup));
-        }
+        view_player(&text, member);
         Letters letters = {0};
         add_column(&letters, member->name, names, MEMBER * ((int)i + 1));
         add_column(&letters, buffer_string(&jobs[i]), roles, 0);
@@ -607,9 +619,3 @@ void view_who(Buffer *out, const Team *team, const Chat *chat, View view)
     put_members(&target, team, chat);
 }
 
-int view_draw_who(Screen *screen, int x, int y, int width, const Team *team, const Chat *chat)
-{
-    Target target = {.screen = screen, .x = x, .y = y, .width = width, .look = COLOR_TEXT};
-    put_members(&target, team, chat);
-    return target.y - y;
-}

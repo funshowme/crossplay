@@ -25,7 +25,7 @@ char *copy_bytes(const char *data, size_t length)
 
 char *copy_text(const char *text)
 {
-    return copy_bytes(text, strlen(text));
+    return text == NULL ? NULL : copy_bytes(text, strlen(text));
 }
 
 static void reserve(Buffer *buffer, size_t extra)

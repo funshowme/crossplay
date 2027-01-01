@@ -4,7 +4,6 @@
 #include "lang.h"
 #include "terminal.h"
 #include "text.h"
-#include "view.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -33,52 +32,28 @@ static char *list_rights(const Team *team)
 
 /* A project from the internet can bring its own team.ini, and an AI that may edit files
    could give itself more rights. So the human has to agree to every change. */
-static bool confirm(const Team *team, bool ask)
-{
-    if (!ask) {
-        terminal_print(TO_ERROR, T("你還沒有同意過這份名單裡的程式和權限。"
-                       "請先執行一次 crossplay，看過名單再決定要不要使用。\n",
-                       "You have not agreed to the programs and rights of this team yet.\n"
-                       "Please run crossplay once, look at the team and decide whether to use "
-                       "it.\n"));
-        return false;
-    }
-    int width, height;
-    terminal_size(&width, &height);
-    View view = {.width = width > 1 ? width - 1 : 1};
-    Buffer out = {0};
-    view_text(&out, T("這份名單裡的程式或權限，你還沒有同意過：\n\n",
-                        "You have not agreed to the programs or rights of this team yet:\n\n"), view);
-    view_members(&out, team, view);
-    view_text(&out, T("\n同意後，它們就能照上面寫的權限，讀寫這個資料夾或執行指令。\n",
-                        "\nIf you agree, they can read and write this folder or run commands, as "
-                        "far as it says above.\n"), view);
-    terminal_write(TO_OUTPUT, out.data, out.size);
-    buffer_free(&out);
-    Buffer answer = {0};
-    bool yes = terminal_ask(T("要使用這份名單嗎？要的話請輸入 y：", "Use this team? Type y for yes: "),
-                            &answer)
-        && (strcmp(buffer_string(&answer), "y") == 0 || strcmp(buffer_string(&answer), "Y") == 0);
-    buffer_free(&answer);
-    return yes;
-}
-
-static bool agree(const char *folder, const Team *team, bool ask)
+static bool agreed(const char *folder, const Team *team)
 {
     char *rights = list_rights(team);
-    bool agreed = home_allows(folder, rights);
-    if (!agreed && confirm(team, ask)) {
-        home_allow(folder, rights);
-        agreed = true;
-    }
+    /* Without members there are no rights. */
+    bool known = rights != NULL && home_allows(folder, rights);
     free(rights);
-    return agreed;
+    return known;
+}
+
+void setup_agree(const char *folder, const Team *team)
+{
+    if (team->count != 0 && !agreed(folder, team)) {
+        char *rights = list_rights(team);
+        home_allow(folder, rights);
+        free(rights);
+    }
 }
 
 /* Whether the human can make a character now. */
-static bool can_create(bool ask)
+static bool can_create(bool chat)
 {
-    if (!ask) {
+    if (!chat) {
         terminal_print(TO_ERROR, T("這個資料夾還沒有角色。請先執行 crossplay 創一個。\n",
                                    "This folder has no characters yet. Please run crossplay to make "
                                    "one.\n"));
@@ -97,17 +72,6 @@ static bool can_create(bool ask)
     return false;
 }
 
-/* The name from an earlier project. Returns NULL when there is none that still works. */
-static char *known_name(void)
-{
-    char *name = home_name();
-    if (name != NULL && team_name_problem(name) != NULL) {
-        free(name);
-        return NULL;
-    }
-    return name;
-}
-
 static char *data_path(const char *folder, const char *name)
 {
     Buffer path = {0};
@@ -115,17 +79,7 @@ static char *data_path(const char *folder, const char *name)
     return path.data;
 }
 
-bool setup_has_roster(const char *folder)
-{
-    char *roster = data_path(folder, "/team.ini");
-    Buffer text = {0};
-    bool exists = file_is_link(roster) || file_read(roster, &text) != FILE_MISSING;
-    buffer_free(&text);
-    free(roster);
-    return exists;
-}
-
-Setup setup_project(const char *folder, bool ask, Team *team)
+Setup setup_project(const char *folder, bool chat, Team *team)
 {
     char *roster = data_path(folder, "/team.ini");
     Buffer text = {0};
@@ -139,11 +93,15 @@ Setup setup_project(const char *folder, bool ask, Team *team)
     } else if (result == FILE_OK && !team_parse(team, buffer_string(&text), &problem)) {
         terminal_print(TO_ERROR, ".crossplay/team.ini %s\n", problem.data);
     } else if (team->count != 0) {
-        setup = agree(folder, team, ask) ? SETUP_READY : SETUP_REFUSED;
-    } else if (can_create(ask)) {
-        if (result == FILE_MISSING) {
-            team->me = known_name();
+        setup = agreed(folder, team) ? SETUP_READY : chat ? SETUP_UNKNOWN : SETUP_REFUSED;
+        if (setup == SETUP_REFUSED) {
+            terminal_print(TO_ERROR, T("你還沒有同意過這份名單裡的程式和權限。"
+                           "請先執行一次 crossplay，看過名單再決定要不要使用。\n",
+                           "You have not agreed to the programs and rights of this team yet.\n"
+                           "Please run crossplay once, look at the team and decide whether to "
+                           "use it.\n"));
         }
+    } else if (can_create(chat)) {
         setup = SETUP_EMPTY;
     }
     buffer_free(&text);
@@ -164,21 +122,11 @@ static bool write_new(const char *folder, const char *roster, const Buffer *text
     return ok;
 }
 
-/* Only the team the human saw and agreed to can grant rights. Somebody else may have
-   changed the file while the human was deciding. */
-static void allow(const char *folder, const Team *team)
-{
-    char *rights = list_rights(team);
-    if (rights != NULL && !home_allows(folder, rights)) {
-        home_allow(folder, rights);
-    }
-    free(rights);
-}
-
+/* New projects call the human the same as the first one, until they choose another name. */
 static void remember_name(const char *me)
 {
-    char *known = known_name();
-    if (known == NULL || strcmp(known, me) != 0) {
+    char *known = home_name();
+    if (known == NULL) {
         home_save_name(me);
     }
     free(known);
@@ -216,7 +164,7 @@ bool setup_save(const char *folder, const Team *before, const Team *after, Buffe
         ok = (old.size == changed.size && strcmp(buffer_string(&old), buffer_string(&changed)) == 0)
             || file_replace(roster, buffer_string(&changed), changed.size);
         if (ok) {
-            allow(folder, after);
+            setup_agree(folder, after);
         } else {
             save_problem(problem);
         }
@@ -257,7 +205,7 @@ bool setup_begin(const char *folder, const Team *team, Buffer *problem)
             ok = result == FILE_MISSING ? write_new(folder, roster, &changed)
                 : file_replace(roster, changed.data, changed.size);
             if (ok) {
-                allow(folder, team);
+                setup_agree(folder, team);
                 remember_name(team->me);
             } else {
                 save_problem(problem);
@@ -267,57 +215,6 @@ bool setup_begin(const char *folder, const Team *team, Buffer *problem)
     team_free(&empty);
     buffer_free(&old);
     buffer_free(&changed);
-    free(roster);
-    return ok;
-}
-
-bool setup_add(const char *folder, const Team *team, const Member *member, bool new_name,
-               Buffer *problem)
-{
-    char *roster = data_path(folder, "/team.ini");
-    if (team->count >= MAX_MEMBERS || linked(folder, roster)) {
-        free(roster);
-        return save_problem(problem);
-    }
-    Buffer old = {0};
-    Buffer added = {0};
-    Team changed;
-    bool ok = false;
-    FileResult result = file_read(roster, &old);
-    if (result == FILE_MISSING) {
-        team_template(&added, team->me);
-    } else if (old.size != 0 && old.data[old.size - 1] != '\n') {
-        buffer_text(&added, "\n");
-    }
-    team_write(&added, member);
-    buffer_add(&old, added.data, added.size);
-    buffer_text(problem, ".crossplay/team.ini ");
-    if (result == FILE_ERROR) {
-        buffer_text(problem, T("讀不到，所以沒辦法存。", "cannot be read, so nothing was saved."));
-    } else if (team_parse(&changed, old.data, problem)) {
-        bool other_name = team->count == 0 && strcmp(changed.me, team->me) != 0;
-        team_free(&changed);
-        /* A file that is there already only gets longer, so no change of the human is lost. */
-        ok = other_name ? false : result == FILE_MISSING ? write_new(folder, roster, &added)
-            : file_append(roster, added.data, added.size);
-        buffer_text(problem, other_name
-                    ? T("剛剛被改了，裡面有你的另一個名字。請離開，再重新執行 crossplay。",
-                        "was changed just now and has another name for you. Please leave and "
-                        "start crossplay again.")
-                    : T("沒辦法存，請確認你可以在這個資料夾裡建立檔案。",
-                               "cannot be saved. Please check that you can create files in this folder."));
-    }
-    if (ok) {
-        buffer_clear(problem);
-        Team after = *team;
-        after.members[after.count++] = *member;
-        allow(folder, &after);
-        if (new_name) {
-            remember_name(team->me);
-        }
-    }
-    buffer_free(&old);
-    buffer_free(&added);
     free(roster);
     return ok;
 }

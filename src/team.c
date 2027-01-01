@@ -120,12 +120,6 @@ static const char *set_number(unsigned *field, const char *value, unsigned most)
     return NULL;
 }
 
-static bool team_key(const char *key)
-{
-    return strcmp(key, "me") == 0 || strcmp(key, "max_turns") == 0
-        || strcmp(key, "timeout_minutes") == 0;
-}
-
 static const char *set_member(Member *member, const char *key, const char *value)
 {
     if (strcmp(key, "ai") == 0) {
@@ -160,11 +154,7 @@ static const char *set_member(Member *member, const char *key, const char *value
         }
         return T("can 只能寫 read、edit 或 run", "can has to be read, edit or run");
     }
-    /* Leave settings from newer versions alone. Still report a known key in the wrong place. */
-    if (*key == '\0' || team_key(key)) {
-        return T("不認識這個設定，請檢查拼字", "This setting is not known. Please check the spelling");
-    }
-    return NULL;
+    return T("不認識這個設定，請檢查拼字", "This setting is not known. Please check the spelling");
 }
 
 static const char *set_team(Team *team, const char *key, const char *value)
@@ -179,13 +169,8 @@ static const char *set_team(Team *team, const char *key, const char *value)
     if (strcmp(key, "timeout_minutes") == 0) {
         return set_number(&team->timeout_minutes, value, 600);
     }
-    for (size_t i = 0; i < MEMBER_KEYS; i++) {
-        if (*key == '\0' || strcmp(key, member_keys[i]) == 0) {
-            return T("不認識這個設定。角色的設定要寫在 [名字] 下面",
-                     "This setting is not known. Settings of a character belong below its [name]");
-        }
-    }
-    return NULL;
+    return T("不認識這個設定。角色的設定要寫在 [名字] 下面",
+             "This setting is not known. Settings of a character belong below its [name]");
 }
 
 static const char *add_member(Team *team, const char *name)
@@ -265,8 +250,6 @@ static bool parse(Team *team, const char *text, Buffer *problem, Section *sectio
     const char *wrong = NULL;
     unsigned line_number = 0;
     unsigned section_line = 0;
-    unsigned unknown_line = 0;
-    bool settings = false;
     bool can_was_set = false;
     while (wrong == NULL && *text != '\0') {
         /* A lone carriage return ends a line too. Inside of a value it would become a line
@@ -309,11 +292,6 @@ static bool parse(Team *team, const char *text, Buffer *problem, Section *sectio
             const char *value = equals + 1 + strspn(equals + 1, " \t");
             if (team->count == 0) {
                 wrong = set_team(team, key, value);
-                if (team_key(key)) {
-                    settings = true;
-                } else if (unknown_line == 0) {
-                    unknown_line = line_number;
-                }
             } else {
                 wrong = set_member(&team->members[team->count - 1], key, value);
                 can_was_set |= strcmp(key, "can") == 0;
@@ -332,11 +310,6 @@ static bool parse(Team *team, const char *text, Buffer *problem, Section *sectio
     if (wrong == NULL && team->count != 0) {
         wrong = check_member(&team->members[team->count - 1], can_was_set);
         line_number = wrong == NULL ? line_number : section_line;
-    }
-    /* Do not mistake a file with only unfamiliar settings for an empty roster. */
-    if (wrong == NULL && team->count == 0 && !settings && unknown_line != 0) {
-        line_number = unknown_line;
-        wrong = T("不認識這個設定，請檢查拼字", "This setting is not known. Please check the spelling");
     }
     if (team->me == NULL) {
         team->me = copy_text(T("使用者", "User"));
@@ -357,6 +330,19 @@ static bool parse(Team *team, const char *text, Buffer *problem, Section *sectio
 bool team_parse(Team *team, const char *text, Buffer *problem)
 {
     return parse(team, text, problem, NULL);
+}
+
+Member member_copy(const Member *member)
+{
+    Member copy = *member;
+    copy.name = copy_text(member->name);
+    copy.role = copy_text(member->role);
+    copy.persona = copy_text(member->persona);
+    copy.model = copy_text(member->model);
+    copy.backup_model = copy_text(member->backup_model);
+    copy.effort = copy_text(member->effort);
+    copy.command = copy_text(member->command);
+    return copy;
 }
 
 void member_free(Member *member)
@@ -394,6 +380,17 @@ const char *team_can(const Member *member)
     }
     return member->can == CAN_EDIT ? T("可以改檔案", "can change files")
         : T("可以改檔案，也能執行指令", "can change files and run commands");
+}
+
+const char *team_choice(Can can, bool alone)
+{
+    switch (can) {
+    case CAN_READ: return alone ? T("只能看檔案", "only read files") : T("只能看檔案", "only read");
+    case CAN_EDIT: return T("可以改檔案", "change files");
+    case CAN_RUN: break;
+    }
+    return alone ? T("可以改檔案和執行指令", "change files and run commands")
+        : T("可以改檔案和執行指令", "also run commands");
 }
 
 void team_template(Buffer *out, const char *me)
@@ -720,11 +717,6 @@ static size_t at_sign(const char *text)
     return *text == '@' ? 1 : strncmp(text, "＠", 3) == 0 ? 3 : 0;
 }
 
-static bool is_letter(char c)
-{
-    return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_';
-}
-
 int team_mention(const Team *team, const char *text, const char *end, char before,
                  size_t *length)
 {
@@ -732,7 +724,7 @@ int team_mention(const Team *team, const char *text, const char *end, char befor
     size_t at = at_sign(text);
     int found = MENTION_NOBODY;
     size_t longest = 0;
-    if (at == 0 || at > limit || is_letter(before) || before == '.') {
+    if (at == 0 || at > limit || text_is_letter(before) || before == '.') {
         return found;
     }
     /* Members come first, so their names win over the names of the AIs. */
@@ -759,7 +751,7 @@ int team_mention(const Team *team, const char *text, const char *end, char befor
         size_t size = strlen(name);
         /* "@Bob" is not in "@Bobby". Chinese text has no spaces, so there the name just ends. */
         if (size > longest && at + size <= limit && text_same(text + at, name, size)
-            && !(is_letter(name[size - 1]) && at + size < limit && is_letter(text[at + size]))) {
+            && !(text_is_letter(name[size - 1]) && at + size < limit && text_is_letter(text[at + size]))) {
             longest = size;
             found = who;
         }

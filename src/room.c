@@ -404,15 +404,6 @@ static void add_notice(Room *room, Buffer *text, int about, bool with_work)
     buffer_free(text);
 }
 
-void room_join(Room *room, const Member *member)
-{
-    Buffer text = {0};
-    room->team.members[room->team.count++] = *member;
-    buffer_format(&text, T("%s（%s，%s）加入了聊天室。", "%s (%s, %s) joined the chat room."),
-                  member->name, member->role, ai_name(member->ai));
-    add_notice(room, &text, -1, false);
-}
-
 const Member *room_member(const Room *room, size_t index)
 {
     if (index >= room->team.count) {
@@ -453,24 +444,6 @@ static Team saved_team(const Room *room)
 static size_t saved_index(const Room *room, size_t index)
 {
     return room->removing && index > (size_t)room->speaker ? index - 1 : index;
-}
-
-static char *copy_optional(const char *text)
-{
-    return text == NULL ? NULL : copy_text(text);
-}
-
-static Member copy_member(const Member *member)
-{
-    Member copy = *member;
-    copy.name = copy_text(member->name);
-    copy.role = copy_text(member->role);
-    copy.persona = copy_optional(member->persona);
-    copy.model = copy_optional(member->model);
-    copy.backup_model = copy_optional(member->backup_model);
-    copy.effort = copy_optional(member->effort);
-    copy.command = copy_optional(member->command);
-    return copy;
 }
 
 static bool different(const char *a, const char *b)
@@ -582,7 +555,10 @@ static Change missing_member(Buffer *problem)
     return CHANGE_FAILED;
 }
 
-/* A name must be free both now and after the reply. The parser checks the latter. */
+enum { NOBODY = -1, THE_HUMAN = -2 };
+
+/* A name must be free both now and after the reply. The parser checks the latter. "except" is
+   the member who gets this name, or one of the two words above. */
 static bool free_name(const Room *room, const char *name, int except, Buffer *problem)
 {
     const char *wrong = team_name_problem(name == NULL ? "" : name);
@@ -591,15 +567,38 @@ static bool free_name(const Room *room, const char *name, int except, Buffer *pr
         return false;
     }
     Team others = room->team;
-    if (except < 0) {
+    if (except == THE_HUMAN) {
         others.me = NULL;
-    } else {
+    } else if (except != NOBODY) {
         take_out(&others, (size_t)except);
     }
     if (team_has(&others, name)) {
         buffer_text(problem, T("這個名字已經有人用了。", "Somebody already has this name."));
         return false;
     }
+    return true;
+}
+
+bool room_add(Room *room, const Member *member, Buffer *problem)
+{
+    Team before = saved_team(room);
+    Team after = before;
+    if (room->team.count == MAX_MEMBERS) {
+        buffer_format(problem, T("已經有 %d 個角色了，不能再加。",
+                                 "There are %d characters already, which is the most."),
+                      MAX_MEMBERS);
+        return false;
+    }
+    after.members[after.count++] = *member;
+    if (!free_name(room, member->name, NOBODY, problem)
+        || !setup_save(room->folder, &before, &after, problem)) {
+        return false;
+    }
+    Buffer text = {0};
+    room->team.members[room->team.count++] = member_copy(member);
+    buffer_format(&text, T("%s（%s，%s）加入了聊天室。", "%s (%s, %s) joined the chat room."),
+                  member->name, member->role, ai_name(member->ai));
+    add_notice(room, &text, -1, false);
     return true;
 }
 
@@ -618,7 +617,7 @@ Change room_edit(Room *room, size_t index, const Member *next, Buffer *problem)
         return CHANGE_FAILED;
     }
     /* The caller may have borrowed some of the old strings from room_member. */
-    Member copy = copy_member(next);
+    Member copy = member_copy(next);
     if ((int)index == room->speaker) {
         member_free(&room->pending);
         room->pending = copy;
@@ -649,7 +648,7 @@ Change room_allow(Room *room, const Can can[MAX_MEMBERS], Buffer *problem)
         }
         if ((int)i == room->speaker) {
             if (room->pending.name == NULL) {
-                room->pending = copy_member(member);
+                room->pending = member_copy(member);
             }
             room->pending.can = can[i];
             result = CHANGE_AFTER_REPLY;
@@ -689,7 +688,7 @@ Change room_remove(Room *room, size_t index, Buffer *problem)
 
 bool room_rename_me(Room *room, const char *name, Buffer *problem)
 {
-    if (!free_name(room, name, -1, problem)) {
+    if (!free_name(room, name, THE_HUMAN, problem)) {
         return false;
     }
     Team before = saved_team(room);

@@ -314,24 +314,36 @@ static int explain_end(TuiResult result)
 }
 
 /* Makes sure that there is somebody to talk to, and that the human agreed to what they may do.
+   The chat room uses exactly the team that they have seen, also when the file changes later.
    Returns 0 when the chat room can open, and otherwise the exit code. */
 static int prepare(const char *folder, bool chat, Team *team)
 {
-    Setup setup = setup_project(folder, chat, team);
-    if (setup == SETUP_EMPTY) {
-        TuiResult result = tui_create(folder, team, interrupted);
-        team_free(team);
-        if (result != TUI_DONE) {
-            return explain_end(result);
+    int code = 0;
+    TuiResult result = TUI_DONE;
+    switch (setup_project(folder, chat, team)) {
+    case SETUP_EMPTY:
+        result = tui_start(folder, team, interrupted);
+        break;
+    case SETUP_UNKNOWN:
+        result = tui_agree(folder, team, interrupted);
+        if (result == TUI_DONE) {
+            setup_agree(folder, team);
         }
-        /* The questions take a while. Look again, in case somebody else changed the file. */
-        setup = setup_project(folder, chat, team);
+        break;
+    case SETUP_REFUSED:
+        code = EXIT_USAGE;
+        break;
+    case SETUP_READY:
+        break;
     }
-    if (setup != SETUP_READY) {
+    if (result != TUI_DONE) {
+        tui_close();
+        code = explain_end(result);
+    }
+    if (code != 0) {
         team_free(team);
-        return EXIT_USAGE;
     }
-    return 0;
+    return code;
 }
 
 static int run(const char *command, const char *text, const char *cwd)
@@ -369,6 +381,7 @@ static int run(const char *command, const char *text, const char *cwd)
         return result;
     }
     if (!room_open(&room, folder, &team, &problem)) {
+        tui_close();
         team_free(&team);
         terminal_print(TO_ERROR, "%s\n", problem.data);
         buffer_free(&problem);
@@ -379,6 +392,7 @@ static int run(const char *command, const char *text, const char *cwd)
     free(folder);
     if (chat) {
         TuiResult end = tui_run(&room, interrupted);
+        tui_close();
         result = explain_end(end);
         if (end == TUI_DONE) {
             say_goodbye(&room, cwd);
