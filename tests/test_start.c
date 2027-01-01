@@ -498,6 +498,64 @@ static void test_agree_malicious_roster(void)
     team_free(&bad);
 }
 
+/* In a small window the buttons have short names, and each one can still be clicked. */
+static void test_start_small(void)
+{
+    Team team = make_team("me = Sam\n[Kay]\nai = claude\nrole = Lead\ncan = run\n"
+                          "[Ade]\nai = codex\nrole = Builder\ncan = run\n");
+    for (int language = 0; language < 2; language++) {
+        lang_english = language != 0;
+        Screen screen;
+        FakeTerminal t;
+        Start start = {0};
+        screen_start(&screen, COLORS_RGB);
+        fake_start(&t, 40, 12);
+        render_start(&start, &screen, &t, 40, 12, &team, "/tmp/demo", NULL);
+        CHECK(!fake_find(&t, T("用這一隊開始", "Use this team"), NULL, NULL));
+        CHECK(!fake_find(&t, T("自己從頭創", "Make my own"), NULL, NULL));
+        CHECK(start_click(&start, fake_button(&t, &screen, T("開始", "Start"))) == START_BEGIN);
+        CHECK(start_click(&start, fake_button(&t, &screen, T("自己創", "My own"))) == START_OWN);
+        CHECK(!start.on_cards);
+        CHECK(start_click(&start, fake_button(&t, &screen, T("改一下", "Change")))
+              == START_NOTHING);
+        CHECK(start.on_cards);
+        fake_free(&t);
+        screen_free(&screen);
+    }
+    lang_english = false;
+    team_free(&team);
+}
+
+/* A path of 400 letters must not push the buttons out of a small window. */
+static void test_agree_path(void)
+{
+    Team team = make_team("me = Sam\n[Kay]\nai = claude\nrole = Lead\ncan = read\n");
+    Screen screen;
+    FakeTerminal t;
+    Agree agree = {0};
+    Buffer path = {0};
+    for (int i = 0; i < 20; i++) {
+        buffer_text(&path, "/abcdefghijklmnopqrs");
+    }
+    buffer_text(&path, "/the-end");
+    screen_start(&screen, COLORS_RGB);
+    fake_start(&t, 40, 12);
+    render_agree(&agree, &screen, &t, 40, 12, &team, path.data);
+    CHECK(fake_button(&t, &screen, "離開") >= 0);
+    CHECK(fake_button(&t, &screen, "同意，開始聊") >= 0);
+    CHECK(fake_find(&t, "（前面省略）", NULL, NULL));
+    CHECK(fake_find(&t, "/the-end", NULL, NULL));
+
+    render_agree(&agree, &screen, &t, 120, 34, &team, "/tmp/demo");
+    CHECK(fake_button(&t, &screen, "同意，開始聊") >= 0);
+    CHECK(!fake_find(&t, "（前面省略）", NULL, NULL));
+    CHECK(fake_find(&t, "/tmp/demo", NULL, NULL));
+    buffer_free(&path);
+    fake_free(&t);
+    screen_free(&screen);
+    team_free(&team);
+}
+
 int main(void)
 {
     test_start_sizes_and_languages();
@@ -505,5 +563,7 @@ int main(void)
     test_start_keys_and_clicks();
     test_agree_scroll_resize_and_languages();
     test_agree_malicious_roster();
+    test_start_small();
+    test_agree_path();
     return check_failures != 0;
 }

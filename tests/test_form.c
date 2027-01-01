@@ -1,6 +1,7 @@
 /* Checks the table that makes or changes a character, through a fake terminal. */
 
 #include "check.h"
+#include "fake_path.h"
 #include "fake_terminal.h"
 #include "form.h"
 #include "lang.h"
@@ -115,6 +116,207 @@ static FormChoice click(const char *text)
     return choice;
 }
 
+/* Opens the table for somebody of the team that the test made. */
+static void open_member(size_t index, const char *installed)
+{
+    install(installed);
+    fake_start(&window, 100, 30);
+    screen_start(&screen, COLORS_RGB);
+    form_open(&form, FORM_CHANGE, &team, index, &team.members[index]);
+    look();
+}
+
+static void set_three(void)
+{
+    team = (Team){.me = "Sam", .count = 3, .members = {
+        {.name = "甲", .role = "一", .ai = ai_find("claude"), .can = CAN_READ},
+        {.name = "乙", .role = "二", .ai = ai_find("agy"), .can = CAN_EDIT},
+        {.name = "丙", .role = "三", .ai = ai_find("codex"), .can = CAN_RUN}
+    }};
+}
+
+/* Starts a new custom character and leaves the form on its command line. */
+static void begin_custom(void)
+{
+    begin(FORM_NEW, 100, 30);
+    go_to(LINE_AI);
+    while (form.member.ai != ai_find("custom")) {
+        CHECK(press(KEY_RIGHT) == FORM_NOTHING);
+    }
+    Member member;
+    CHECK(!form_finish(&form, &member));
+    look();
+    CHECK(form.line == LINE_COMMAND);
+}
+
+/* A backup that is not installed here stays, and it is still in the list. */
+static void test_missing_backup(void)
+{
+    team = (Team){.me = "Sam", .count = 1, .members = {
+        {.name = "阿德", .role = "工程師", .ai = ai_find("claude"),
+         .backup = ai_find("codex"), .can = CAN_READ}
+    }};
+    open_member(0, "claude agy opencode");
+    go_to(LINE_BACKUP);
+    CHECK(visible("Codex"));
+    type(" ");
+    CHECK(form.listing);
+    CHECK(visible("Codex"));
+    CHECK(press(KEY_ESCAPE) == FORM_NOTHING && !form.listing);
+    Member member;
+    CHECK(form_finish(&form, &member));
+    CHECK(member.backup == ai_find("codex"));
+    member_free(&member);
+    end();
+}
+
+/* Somebody else is gone while the table is open. */
+static void test_left(void)
+{
+    set_three();
+    open_member(2, "claude codex agy opencode");
+    CHECK(form.index == 2);
+    team.members[0] = team.members[1];
+    team.members[1] = team.members[2];
+    team.count = 2;
+    form_left(&form, 0);
+    CHECK(form.index == 1);
+    end();
+
+    begin(FORM_CHANGE, 100, 30);
+    go_to(LINE_BUTTONS);
+    CHECK(press(KEY_RIGHT) == FORM_NOTHING);
+    CHECK(press(KEY_RIGHT) == FORM_NOTHING);
+    CHECK(form.button == 2);
+    team.members[0] = team.members[1];
+    team.count = 1;
+    form_left(&form, 0);
+    look();
+    CHECK(form.button == 1);
+    CHECK(!visible("移除"));
+    CHECK(press(KEY_ENTER) == FORM_CANCEL);
+    end();
+
+    set_three();
+    open_member(2, "claude codex agy opencode");
+    go_to(LINE_BUTTONS);
+    CHECK(press(KEY_RIGHT) == FORM_NOTHING);
+    CHECK(press(KEY_ENTER) == FORM_NOTHING && form.sure);
+    CHECK(visible("確定移除"));
+    team.members[0] = team.members[1];
+    team.members[1] = team.members[2];
+    team.count = 2;
+    form_left(&form, 0);
+    look();
+    CHECK(!form.sure && !visible("確定移除") && visible("移除"));
+    end();
+}
+
+/* A command keeps its spaces. Letters that nobody can see are only kept where emoji need them. */
+static void test_clean(void)
+{
+    Member member;
+    begin_custom();
+    type("  ./bot  --say  'a  b'  ");
+    CHECK(form_finish(&form, &member));
+    CHECK_TEXT(member.command, "./bot  --say  'a  b'");
+    CHECK(member.backup == NULL);
+    member_free(&member);
+    end();
+
+    begin_custom();
+    type("echo\xe2\x80\x8b hi");
+    CHECK(form_finish(&form, &member));
+    CHECK_TEXT(member.command, "echo hi");
+    member_free(&member);
+    end();
+
+    begin(FORM_NEW, 100, 30);
+    press(KEY_DELETE_BEFORE);
+    type("小\xe2\x80\x8b" "華");
+    go_to(LINE_PERSONA);
+    press(KEY_DELETE_BEFORE);
+    type("a\xe2\x80\x8d" "b");
+    CHECK(form_finish(&form, &member));
+    CHECK_TEXT(member.name, "小華");
+    CHECK_TEXT(member.persona, "a\xe2\x80\x8d" "b");
+    member_free(&member);
+    end();
+}
+
+/* A pasted line break must not choose something from the list. */
+static void test_pasted_list(void)
+{
+    begin(FORM_NEW, 100, 30);
+    go_to(LINE_AI);
+    type(" ");
+    press(KEY_DOWN);
+    CHECK(form.listing);
+    CHECK(form_key(&form, &(Key){.kind = KEY_ENTER}, true) == FORM_NOTHING);
+    CHECK(form.member.ai == ai_find("claude"));
+    look();
+    CHECK(form.listing && visible("打字可以找一家"));
+    CHECK(press(KEY_ENTER) == FORM_NOTHING);
+    CHECK(!form.listing && !visible("打字可以找一家"));
+    CHECK(visible("Codex"));
+    Member member;
+    CHECK(form_finish(&form, &member));
+    CHECK(member.ai == ai_find("codex"));
+    member_free(&member);
+    end();
+}
+
+static bool button(const char *text)
+{
+    return fake_button(&window, &screen, text) >= 0;
+}
+
+/* The smallest window, with an AI that needs a warning. */
+static void check_small(FormKind kind)
+{
+    static const char *const zh[] = {"名字", "職務", "AI", "模型", "個性", "權限", "代打"};
+    static const char *const en[] = {
+        "Name", "Job", "AI", "Model", "Style", "Rights", "Backup"
+    };
+    begin(kind, 40, 12);
+    go_to(LINE_AI);
+    while (form.member.ai != ai_find("opencode")) {
+        CHECK(press(KEY_RIGHT) == FORM_NOTHING);
+    }
+    go_to(LINE_CAN);
+    while (form.member.can != CAN_RUN) {
+        CHECK(press(KEY_RIGHT) == FORM_NOTHING);
+    }
+    int left = 0, top = 0, right = 0, bottom = 0;
+    CHECK(fake_box(&window, &left, &top, &right, &bottom));
+    CHECK(button(T("存檔", "Save")) && button(T("取消", "Cancel")));
+    CHECK(kind == FORM_NEW || button(T("移除", "Remove")));
+    int fields = 0;
+    for (int i = 0; i < 7; i++) {
+        int x = 0;
+        fields += fake_find(&window, T(zh[i], en[i]), &x, NULL) && x == left + 3;
+    }
+    CHECK(fields >= 3);
+    CHECK(!lang_english || !fake_has_chinese(&window));
+    if (kind == FORM_CHANGE) {
+        CHECK(click(T("移除", "Remove")) == FORM_NOTHING && form.sure);
+        CHECK(fake_box(&window, &left, &top, &right, &bottom));
+        CHECK(button(T("存檔", "Save")) && button(T("取消", "Cancel")));
+        CHECK(button(T("確定", "Yes")) && !visible(T("確定移除", "Yes, remove")));
+    }
+    end();
+}
+
+static void test_small(void)
+{
+    for (int language = 0; language < 2; language++) {
+        lang_english = language != 0;
+        check_small(FORM_NEW);
+        check_small(FORM_CHANGE);
+    }
+    lang_english = false;
+}
+
 static void test_new(void)
 {
     begin(FORM_NEW, 100, 30);
@@ -216,10 +418,9 @@ static void test_other(void)
 {
     begin(FORM_NEW, 100, 30);
     go_to(LINE_AI);
-    for (int i = 0; i < 6 && form.member.ai != ai_find("custom"); i++) {
+    while (form.member.ai != ai_find("custom")) {
         CHECK(press(KEY_RIGHT) == FORM_NOTHING);
     }
-    CHECK(form.member.ai == ai_find("custom"));
     CHECK(visible("指令") && !visible("權限"));
     Member member;
     CHECK(!form_finish(&form, &member));
@@ -445,10 +646,11 @@ static void test_sizes(void)
 /* test_form MOCK */
 int main(int argc, char **argv)
 {
-    if (argc != 2) {
+    if (argc != 3) {
         return 2;
     }
     mock = argv[1];
+    fake_path(argv[2]);
     lang_english = false;
     test_new();
     test_typing();
@@ -464,5 +666,10 @@ int main(int argc, char **argv)
     test_long();
     test_paste();
     test_sizes();
+    test_missing_backup();
+    test_left();
+    test_clean();
+    test_pasted_list();
+    test_small();
     return check_failures != 0;
 }

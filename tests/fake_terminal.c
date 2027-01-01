@@ -149,27 +149,74 @@ void fake_text(const FakeTerminal *t, Buffer *out)
     }
 }
 
-bool fake_find(const FakeTerminal *t, const char *text, int *x, int *y)
+static bool find_in_row(const FakeTerminal *t, const char *text, int y, int *x)
 {
     Buffer row = {0};
+    fake_row(t, y, &row);
+    const char *start = buffer_string(&row);
+    const char *found = strstr(start, text);
+    if (found != NULL && x != NULL) {
+        *x = text_width(start, (size_t)(found - start));
+    }
+    buffer_free(&row);
+    return found != NULL;
+}
+
+bool fake_find(const FakeTerminal *t, const char *text, int *x, int *y)
+{
     for (int i = 0; i < t->height; i++) {
-        buffer_clear(&row);
-        fake_row(t, i, &row);
-        const char *start = buffer_string(&row);
-        const char *found = strstr(start, text);
-        if (found != NULL) {
-            if (x != NULL) {
-                *x = text_width(start, (size_t)(found - start));
-            }
+        if (find_in_row(t, text, i, x)) {
             if (y != NULL) {
                 *y = i;
             }
-            buffer_free(&row);
             return true;
         }
     }
-    buffer_free(&row);
     return false;
+}
+
+int fake_button(const FakeTerminal *t, const Screen *screen, const char *text)
+{
+    for (int y = 0; y < t->height; y++) {
+        int x = 0;
+        if (find_in_row(t, text, y, &x) && screen_touched(screen, x, y) >= 0) {
+            return screen_touched(screen, x, y);
+        }
+    }
+    return -1;
+}
+
+static bool shows(const FakeTerminal *t, int x, int y, const char *text)
+{
+    return strcmp(t->cells[row_start(t, y) + (size_t)x].text, text) == 0;
+}
+
+bool fake_box(const FakeTerminal *t, int *left, int *top, int *right, int *bottom)
+{
+    int x = 0;
+    int y = 0;
+    if (!fake_find(t, "╭", left, top) || !fake_find(t, "╮", right, &y) || y != *top
+        || !fake_find(t, "╰", &x, bottom) || x != *left
+        || !fake_find(t, "╯", &x, &y) || x != *right || y != *bottom) {
+        return false;
+    }
+    for (y = 0; y < t->height; y++) {
+        for (x = 0; x < t->width; x++) {
+            const char *expected = NULL;
+            if (x < *left || x > *right || y < *top || y > *bottom) {
+                expected = " ";
+            } else if (y > *top && y < *bottom && (x == *left || x == *right)) {
+                expected = "│";
+            } else if (y == *bottom && x > *left && x < *right) {
+                expected = "─";
+            }
+            if (expected != NULL && !shows(t, x, y, expected)) {
+                return false;
+            }
+        }
+    }
+    /* The title is in the line at the top. */
+    return shows(t, *left + 1, *top, "─") && shows(t, *right - 1, *top, "─");
 }
 
 FakeLook fake_look(const FakeTerminal *t, int x, int y)

@@ -196,6 +196,108 @@ static void test_sizes(void)
     lang_english = false;
 }
 
+/* Whoever is answering already has the new name here, although it counts only later. */
+static void test_speaker_name(void)
+{
+    begin(100, 30);
+    room.speaker = 0;
+    room.pending = room.team.members[0];
+    room.pending.name = "名字很長很長的小愛";
+    look();
+    CHECK(visible("名字很長很長的小愛"));
+    end();
+}
+
+/* Crossplay cannot limit programs of the user's own, so there is nothing to choose. */
+static void test_custom_only(void)
+{
+    begin(100, 30);
+    for (int i = 0; i < 4; i++) {
+        room.team.members[i].ai = ai_find("custom");
+        room.team.members[i].command = "echo hi";
+        room.team.members[i].can = CAN_READ;
+    }
+    allow_open(&allow, &room);
+    look();
+    for (int line = 0; line <= 4; line++) {
+        CHECK(visible("由各自的指令決定") && visible("由它的指令決定"));
+        CHECK(press(KEY_RIGHT) == ALLOW_NOTHING && press(KEY_LEFT) == ALLOW_NOTHING);
+        CHECK(press(KEY_RIGHT) == ALLOW_NOTHING);
+        for (int i = 0; i < 4; i++) {
+            CHECK(allow.can[i] == CAN_READ);
+        }
+        CHECK(press(KEY_DOWN) == ALLOW_NOTHING);
+    }
+    end();
+}
+
+static bool button(const char *text)
+{
+    return fake_button(&window, &screen, text) >= 0;
+}
+
+static bool find_member(const char *name, int *x, int *y)
+{
+    Buffer text = {0};
+    buffer_format(&text, "● %s", name);
+    bool found = fake_find(&window, text.data, x, y);
+    buffer_free(&text);
+    return found;
+}
+
+/* Everything that always has to be there, also when the window is too small for all of it. */
+static void check_eight(void)
+{
+    int left = 0, top = 0, right = 0, bottom = 0;
+    CHECK(fake_box(&window, &left, &top, &right, &bottom));
+    CHECK(visible(T("每個角色的權限", "What everybody may do")));
+    CHECK(button(T("存檔", "Save")) && button(T("取消", "Cancel")));
+    CHECK(!lang_english || !fake_has_chinese(&window));
+    int lines = visible(T("全部的人", "Everybody"));
+    for (size_t i = 0; i < room.team.count; i++) {
+        lines += find_member(room.team.members[i].name, NULL, NULL);
+    }
+    CHECK(lines >= 3);
+}
+
+/* The largest team in the smallest window. */
+static void test_eight(void)
+{
+    static char *const zh[] = {
+        "小艾", "阿德", "小吉", "阿碼", "小明", "小華", "小美", "小強"
+    };
+    static char *const en[] = {"Kay", "Ade", "Gigi", "Ama", "Ming", "Hua", "May", "Jon"};
+    for (int language = 0; language < 2; language++) {
+        lang_english = language != 0;
+        begin(40, 12);
+        room.team.count = 8;
+        for (int i = 0; i < 8; i++) {
+            room.team.members[i] = (Member){.name = lang_english ? en[i] : zh[i],
+                                            .ai = ai_find("claude"), .can = CAN_RUN};
+        }
+        allow_open(&allow, &room);
+        look();
+        check_eight();
+        for (int i = 0; i < 8; i++) {
+            CHECK(press(KEY_DOWN) == ALLOW_NOTHING);
+            check_eight();
+            int x = 0;
+            int y = 0;
+            CHECK(find_member(room.team.members[i].name, &x, &y));
+            CHECK(fake_look(&window, x + 2, y).bg != fake_look(&window, x + 2, 0).bg);
+        }
+        for (int i = 0; i < 8; i++) {
+            room.team.members[i].ai = ai_find("opencode");
+        }
+        allow_open(&allow, &room);
+        look();
+        check_eight();
+        CHECK(visible(T("提醒", "Careful")));
+        end();
+    }
+    lang_english = false;
+}
+
 int main(void)
 {
     lang_english = false;
@@ -206,5 +308,8 @@ int main(void)
     test_mouse();
     test_warning();
     test_sizes();
+    test_speaker_name();
+    test_custom_only();
+    test_eight();
     return check_failures != 0;
 }

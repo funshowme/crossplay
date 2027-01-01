@@ -45,7 +45,6 @@ endif()
 
 add_executable(crossplay src/main.c)
 target_link_libraries(crossplay PRIVATE crossplay_core ${unicode_main})
-target_compile_definitions(crossplay PRIVATE CROSSPLAY_VERSION="${PROJECT_VERSION}")
 install(TARGETS crossplay RUNTIME DESTINATION bin)
 
 include(CTest)
@@ -66,14 +65,12 @@ if(BUILD_TESTING)
         target_sources(test_${name} PRIVATE tests/fake_terminal.c)
     endforeach()
     # These look for programs in a folder of their own.
-    foreach(name lineup tui)
+    foreach(name lineup form tui)
         target_sources(test_${name} PRIVATE tests/fake_path.c)
     endforeach()
     add_executable(mock_ai tests/mock_ai.c)
     target_link_libraries(mock_ai PRIVATE crossplay_core ${unicode_main})
     target_link_libraries(test_process PRIVATE ${unicode_main})
-    # This one also contains main.c.
-    target_compile_definitions(test_tui PRIVATE CROSSPLAY_VERSION="${PROJECT_VERSION}")
 
     add_test(NAME text COMMAND test_text)
     add_test(NAME keys COMMAND test_keys)
@@ -81,7 +78,7 @@ if(BUILD_TESTING)
     add_test(NAME screen COMMAND test_screen)
     add_test(NAME draw COMMAND test_draw)
     add_test(NAME start COMMAND test_start)
-    add_test(NAME form COMMAND test_form "$<TARGET_FILE:mock_ai>")
+    add_test(NAME form COMMAND test_form "$<TARGET_FILE:mock_ai>" "${work}/form")
     add_test(NAME allow COMMAND test_allow)
     add_test(NAME files COMMAND test_files "${work}/files")
     add_test(NAME lang COMMAND test_lang)
@@ -93,7 +90,7 @@ if(BUILD_TESTING)
     add_test(NAME turn COMMAND test_turn "$<TARGET_FILE:mock_ai>" "${work}/turn")
     add_test(NAME room COMMAND test_room "$<TARGET_FILE:mock_ai>" "${work}/room")
     add_test(NAME tui COMMAND test_tui "$<TARGET_FILE:mock_ai>" "${work}/tui")
-    set_tests_properties(files lineup process turn room tui
+    set_tests_properties(files lineup form process turn room tui
         PROPERTIES FIXTURES_REQUIRED files TIMEOUT 60)
     # This one starts the whole program, which would use the language of the computer.
     set_tests_properties(tui PROPERTIES ENVIRONMENT "CROSSPLAY_LANG=zh")

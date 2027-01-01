@@ -74,6 +74,8 @@ static void test_parse(void)
 static void test_names(void)
 {
     CHECK(team_name_problem("小艾") == NULL);
+    CHECK(team_name_problem("Zo\xc3\xab") == NULL);
+    CHECK(team_name_problem("阿德2") == NULL);
     CHECK(team_name_problem("Mary-Ann_2.0") == NULL);
     CHECK(team_name_problem("一二三四五六七八九十一二三四五六") == NULL);
     CHECK_TEXT(team_name_problem("一二三四五六七八九十一二三四五六七"), "名字太長了，最多 16 個中文字");
@@ -84,6 +86,16 @@ static void test_names(void)
     for (size_t i = 0; i < sizeof(unusable) / sizeof(*unusable); i++) {
         CHECK_TEXT(team_name_problem(unusable[i]),
                    "名字裡不能有空格或換行，也不能有 @ [ ] / \" ` 這些符號");
+    }
+    static const char *const invisible[] = {
+        "小\xe2\x80\x8b" "艾",
+        "小\xe2\x80\xae" "艾",
+        "\xef\xbb\xbf" "小艾",
+        "小\xc2\x85" "艾"
+    };
+    for (size_t i = 0; i < sizeof(invisible) / sizeof(*invisible); i++) {
+        CHECK_TEXT(team_name_problem(invisible[i]),
+                   "名字裡有看不見的字，請重新打一次");
     }
 
     Team team;
