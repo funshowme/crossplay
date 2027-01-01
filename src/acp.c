@@ -172,13 +172,30 @@ void acp_free(Acp *acp)
     *acp = (Acp){0};
 }
 
-/* Normalizes a path by collapsing "." and ".." without touching the disk. */
+static bool has_drive(const char *path)
+{
+    return ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z'))
+        && path[1] == ':';
+}
+
+/* Normalizes a path by collapsing "." and ".." without touching the disk. Windows also knows
+   \\server\folder, and for long paths \\?\C:\folder and \\?\UNC\server\folder. */
 static bool normalize_path(Buffer *out, const char *path, bool windows)
 {
     char prefix[4] = "";
     size_t root_len = 0;
-    if (windows && ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z'))
-        && path[1] == ':' && (path[2] == '/' || path[2] == '\\' || path[2] == '\0')) {
+    size_t fixed = 0;           /* so many parts that ".." cannot leave */
+    bool is_long = windows && strncmp(path, "\\\\?\\", 4) == 0;
+    path += is_long ? 4 : 0;
+    bool server = is_long ? strlen(path) >= 4 && text_same(path, "UNC\\", 4)
+        : windows && (path[0] == '/' || path[0] == '\\') && (path[1] == '/' || path[1] == '\\');
+    if (server) {
+        memcpy(prefix, "//", 2);
+        root_len = 2;
+        fixed = 2;
+        path += is_long ? 4 : 2;
+    } else if (windows && has_drive(path)
+               && (path[2] == '/' || path[2] == '\\' || path[2] == '\0')) {
         prefix[0] = path[0] >= 'A' && path[0] <= 'Z' ? (char)(path[0] + 32) : path[0];
         prefix[1] = ':';
         prefix[2] = '/';
@@ -211,7 +228,7 @@ static bool normalize_path(Buffer *out, const char *path, bool windows)
             continue;
         }
         if (len == 2 && start[0] == '.' && start[1] == '.') {
-            if (depth > 0) {
+            if (depth > fixed) {
                 depth--;
             }
             continue;
@@ -240,18 +257,14 @@ static bool path_is_windows(const char *path)
     (void)path;
     return true;
 #else
-    return ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z'))
-        && path[1] == ':' && (path[2] == '\\' || path[2] == '/');
+    return (has_drive(path) && (path[2] == '\\' || path[2] == '/'))
+        || (path[0] == '\\' && path[1] == '\\');
 #endif
 }
 
 static bool path_is_absolute(const char *path, bool windows)
 {
-    if (path[0] == '/' || (windows && path[0] == '\\')) {
-        return true;
-    }
-    return windows && ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z'))
-        && path[1] == ':';
+    return path[0] == '/' || (windows && (path[0] == '\\' || has_drive(path)));
 }
 
 /* Returns the path in a file:// address, or NULL when it is not a plain one. */
@@ -271,9 +284,12 @@ static const char *skip_file_scheme(const char *path, bool windows)
    to something that is not there, because writing to it would make a file somewhere else. */
 static char *follow_links(const char *path)
 {
-    size_t root = path[0] != '/' && path[0] != '\0' && path[1] == ':' ? 2 : 0;
-    for (size_t end = strlen(path); end > root; end--) {
-        if (path[end] != '\0' && path[end] != '/' && path[end] != '\\') {
+    /* A whole drive can lead somewhere else, too. */
+    size_t least = has_drive(path) ? 3 : 2;
+    for (size_t end = strlen(path); end >= least; end--) {
+        bool whole = path[end] == '\0' || path[end] == '/' || path[end] == '\\'
+            || (has_drive(path) && end == least);
+        if (!whole) {
             continue;
         }
         char *part = copy_bytes(path, end);
@@ -293,17 +309,24 @@ static char *follow_links(const char *path)
     return copy_text(path);
 }
 
-static bool leads_inside(const Buffer *base, const char *path, bool windows)
+/* Both have to be normalized. */
+static bool begins_with(const Buffer *path, const Buffer *folder, bool windows)
+{
+    if (path->size < folder->size) {
+        return false;
+    }
+    bool same = windows ? text_same(path->data, folder->data, folder->size)
+        : memcmp(path->data, folder->data, folder->size) == 0;
+    return same && (path->size == folder->size || folder->data[folder->size - 1] == '/'
+                    || path->data[folder->size] == '/');
+}
+
+static bool leads_inside(const Buffer *folder, const char *path, bool windows)
 {
     char *real = follow_links(path);
     Buffer full = {0};
-    bool inside = false;
-    if (real != NULL && normalize_path(&full, real, windows) && full.size >= base->size) {
-        bool same = windows ? text_same(full.data, base->data, base->size)
-            : memcmp(full.data, base->data, base->size) == 0;
-        inside = same && (full.size == base->size || base->data[base->size - 1] == '/'
-                          || full.data[base->size] == '/');
-    }
+    bool inside = real != NULL && normalize_path(&full, real, windows)
+        && begins_with(&full, folder, windows);
     free(real);
     buffer_free(&full);
     return inside;
@@ -329,13 +352,19 @@ static bool path_inside_folder(const char *folder, const char *path)
     }
     buffer_text(&full, path);
     char *real = follow_links(folder);
-    Buffer base = {0};
+    Buffer given = {0};         /* the folder as it is written */
+    Buffer base = {0};          /* the folder without links */
     Buffer tidy = {0};
+    /* Windows logs in to another computer just to look at a path there. So the text has to fit
+       before anything is opened. */
+    bool inside = real != NULL && normalize_path(&given, folder, windows)
+        && normalize_path(&base, real, windows) && normalize_path(&tidy, full.data, windows)
+        && (begins_with(&tidy, &given, windows) || begins_with(&tidy, &base, windows));
     /* Some programs follow a link before "..", and others the other way round. */
-    bool inside = real != NULL && normalize_path(&base, real, windows)
-        && normalize_path(&tidy, full.data, windows)
-        && leads_inside(&base, full.data, windows) && leads_inside(&base, tidy.data, windows);
+    inside = inside && leads_inside(&base, full.data, windows)
+        && leads_inside(&base, tidy.data, windows);
     free(real);
+    buffer_free(&given);
     buffer_free(&base);
     buffer_free(&full);
     buffer_free(&tidy);
