@@ -64,9 +64,10 @@ static void read_line(Chat *chat, const char *line)
         .text = clean_string(json_member(json, "text")),
         .about = clean_string(json_member(json, "about")),
         .ai = json_string(json_member(json, "ai")),
-        .session = ai_session(json_member(json, "session")),
         .seen = json_number(json_member(json, "seen"))
     };
+    const Ai *ai = message.ai == NULL ? NULL : ai_find(message.ai);
+    message.session = ai_session(ai, json_member(json, "session"));
     read_list(&message.changed, json_member(json, "changed"));
     read_list(&message.ran, json_member(json, "ran"));
     if (message.text == NULL) {

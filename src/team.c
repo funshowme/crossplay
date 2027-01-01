@@ -374,6 +374,11 @@ void team_free(Team *team)
     *team = (Team){0};
 }
 
+const char *team_can_word(Can can)
+{
+    return can_words[can];
+}
+
 const char *team_can(const Member *member)
 {
     if (!ai_can_work(member->ai)) {

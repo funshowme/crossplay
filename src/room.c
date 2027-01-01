@@ -24,6 +24,38 @@ int room_find(const Room *room, const char *name)
     return -1;
 }
 
+/* A program that speaks ACP may stay in its mode for reading. So a conversation with it only
+   goes on with the same rights, and they are saved in front of its id, as in "read:id". */
+static void add_mark(Buffer *out, const Ai *ai, Can can)
+{
+    if (ai->acp != NULL) {
+        buffer_format(out, "%s:", team_can_word(can));
+    }
+}
+
+static char *saved_session(const Ai *ai, Can can, const char *session)
+{
+    if (session == NULL) {
+        return NULL;
+    }
+    Buffer saved = {0};
+    add_mark(&saved, ai, can);
+    buffer_text(&saved, session);
+    return saved.data;
+}
+
+/* Returns NULL when that conversation cannot go on. */
+static const char *known_session(const Memory *memory, const Ai *ai, Can can)
+{
+    Buffer mark = {0};
+    add_mark(&mark, ai, can);
+    bool fits = memory->session != NULL
+        && strncmp(memory->session, buffer_string(&mark), mark.size) == 0;
+    const char *session = fits ? memory->session + mark.size : NULL;
+    buffer_free(&mark);
+    return session;
+}
+
 static void set_memory(Memory *memory, const char *session, size_t seen)
 {
     char *copy = session == NULL ? NULL : copy_text(session);
@@ -232,22 +264,23 @@ static void begin(Room *room, bool by_backup)
     }
     const Member *member = &team.members[index];
     const Ai *ai = by_backup ? member->backup : member->ai;
+    const char *session = known_session(memory, ai, member->can);
     Buffer prompt = {0};
     if (room->silent) {
         buffer_text(&prompt, prompt_silent());
-    } else if (memory->session == NULL) {
+    } else if (session == NULL) {
         prompt_first(&prompt, &team, index, &room->chat);
     } else {
         prompt_next(&prompt, &team, index, &room->chat, memory->seen, ai);
     }
     room->by_backup = by_backup;
-    room->resumed = memory->session != NULL;
+    room->resumed = session != NULL;
     if (!room->silent) {
         room->read = room->chat.count;
     }
     Ask ask = {
         .prompt = prompt.data,
-        .session = memory->session,
+        .session = session,
         .model = by_backup ? member->backup_model : member->model,
         .effort = member->effort,
         .command = member->command,
@@ -334,13 +367,14 @@ static void add_reply(Room *room)
     Reply *reply = &room->turn.reply;
     char *text = own_words(room, member, reply->text.size != 0 ? reply->text.data
                            : T("（沒有留下文字）", "(no reply)"));
-    set_memory(&room->memory[index][room->by_backup], reply->session, room->read);
+    char *session = saved_session(room->turn.ai, member->can, reply->session);
+    set_memory(&room->memory[index][room->by_backup], session, room->read);
     room->trouble[index] = (Trouble){0};
     chat_add(&room->chat, (Message){
         .name = copy_text(member->name),
         .text = text,
         .ai = copy_text(room->turn.ai->id),
-        .session = reply->session == NULL ? NULL : copy_text(reply->session),
+        .session = session,
         .seen = room->read,
         .tokens = used_tokens(room),
         .changed = take_list(&reply->changed),
@@ -364,13 +398,16 @@ static bool is_changing(const Room *room)
    what happened, so ask for it once. */
 static bool ask_for_words(Room *room)
 {
+    size_t index = (size_t)room->speaker;
     Reply *reply = &room->turn.reply;
     if (reply->text.size != 0 || reply->session == NULL || room->silent || is_changing(room)) {
         return false;
     }
     List changed = take_list(&reply->changed);
     List ran = take_list(&reply->ran);
-    set_memory(&room->memory[room->speaker][room->by_backup], reply->session, room->read);
+    char *session = saved_session(room->turn.ai, room->team.members[index].can, reply->session);
+    set_memory(&room->memory[index][room->by_backup], session, room->read);
+    free(session);
     room->silent = true;
     room->silent_tokens = reply->tokens;
     begin(room, room->by_backup);
@@ -525,20 +562,8 @@ static void announce_change(Room *room, const Member *old, const Member *next)
     }
 }
 
-/* Takes over the new strings. All built-in AIs receive the current permissions on every
-   call, including when they resume a conversation. */
-/* A program that speaks ACP may stay in its mode for reading. So with other rights it starts a
-   new conversation. */
-static void forget_mode(Room *room, size_t index, const Member *member)
-{
-    for (int backup = 0; backup < 2; backup++) {
-        const Ai *ai = backup ? member->backup : member->ai;
-        if (ai != NULL && ai->acp != NULL) {
-            set_memory(&room->memory[index][backup], NULL, 0);
-        }
-    }
-}
-
+/* Takes over the new strings. Every call tells the AI what it may do now, also when it goes on
+   with a conversation. */
 static void apply_edit(Room *room, size_t index, Member next)
 {
     Member *old = &room->team.members[index];
@@ -554,9 +579,6 @@ static void apply_edit(Room *room, size_t index, Member next)
         if (old->backup != NULL && room->trouble[index].ai == old->backup) {
             room->trouble[index] = (Trouble){0};
         }
-    }
-    if (old->can != next.can) {
-        forget_mode(room, index, &next);
     }
     announce_change(room, old, &next);
     member_free(old);
@@ -701,7 +723,6 @@ Change room_allow(Room *room, const Can can[MAX_MEMBERS], Buffer *problem)
         } else {
             Member old = *member;
             room->team.members[i].can = can[i];
-            forget_mode(room, i, member);
             announce_change(room, &old, member);
         }
     }

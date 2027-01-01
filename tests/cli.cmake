@@ -226,6 +226,12 @@ elseif(CASE STREQUAL "check")
     file(READ "${mock}/agy-1.args" arguments)
     expect_text(arguments "write_file(*)")
     expect_no_file("${project}/.crossplay/chat.jsonl")
+    # An AI that says nothing at all cannot be used.
+    file(WRITE "${mock}/claude.txt" "")
+    file(WRITE "${mock}/codex.txt" "OK")
+    crossplay(check)
+    expect(1)
+    expect_text(output "不能用 Claude：已連線，但沒有收到回答" "可以用 Codex")
 
 elseif(CASE STREQUAL "home")
     set(ENV{HOME} "${project}")

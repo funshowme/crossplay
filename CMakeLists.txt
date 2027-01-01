@@ -65,7 +65,7 @@ if(BUILD_TESTING)
         target_sources(test_${name} PRIVATE tests/fake_terminal.c)
     endforeach()
     # These look for programs in a folder of their own.
-    foreach(name start lineup form tui)
+    foreach(name start lineup form room tui)
         target_sources(test_${name} PRIVATE tests/fake_path.c)
     endforeach()
     add_executable(mock_ai tests/mock_ai.c)

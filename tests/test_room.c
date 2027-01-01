@@ -2,6 +2,7 @@
    when an AI fails. See mock_ai.c for the "!" lines in the answers. */
 
 #include "check.h"
+#include "fake_path.h"
 #include "home.h"
 #include "prompt.h"
 #include "room.h"
@@ -1516,35 +1517,84 @@ static void test_join(void)
     end();
 }
 
-/* Any program that reads text and prints an answer can join, for example a local model. */
-/* A program that speaks ACP may stay in its mode for reading, so it starts a new conversation
-   after other rights. The others just go on. */
+static void reopen(void)
+{
+    end();
+    open_room();
+}
+
+/* A program that speaks ACP may stay in its mode for reading, so after other rights it starts a
+   new conversation, and hears about the old one. The others just go on. */
 static void test_new_rights(const char *mock)
 {
-    Buffer roster = {0};
-    buffer_format(&roster, "me = Sam\n[小波]\nai = acp\ncommand = \"%s\" --acp\n"
-                  "[小克]\nai = claude\n", mock);
-    begin("new-rights", roster.data);
-    write_text("mock/acp-1.txt", "!resume\n收到。\n");
+    begin("new-rights", "me = Sam\n[小波]\nai = gemini\n[小克]\nai = claude\nbackup = gemini\n");
+    Buffer bin = {0};
+    buffer_format(&bin, "%s/bin", folder);
+    fake_path(bin.data);
+    CHECK(fake_install("gemini", mock));
+    write_text("mock/acp.txt", "!resume\n收到。");
     say("@大家 嗨");
-    CHECK(room.memory[0][0].session != NULL && room.memory[1][0].session != NULL);
     Buffer problem = {0};
+    Member next = *room_member(&room, 0);
+    next.role = "測試員";
+    CHECK(room_edit(&room, 0, &next, &problem) == CHANGE_NOW);
+    reopen();
+    say("@大家 在嗎");
+    CHECK(contains("mock/acp-2.input", "\"session/resume\"")
+          && contains("mock/acp-2.input", "acp-session-1"));
+    CHECK(contains("mock/claude-2.args", "claude-session-1"));
+
+    /* Nobody says anything between the change and the end. */
     for (size_t i = 0; i < 2; i++) {
-        Member next = *room_member(&room, i);
-        next.role = "測試員";
-        CHECK(room_edit(&room, i, &next, &problem) == CHANGE_NOW);
-        CHECK(room.memory[i][0].session != NULL);
         next = *room_member(&room, i);
         next.can = CAN_RUN;
         CHECK(room_edit(&room, i, &next, &problem) == CHANGE_NOW);
     }
-    CHECK(room.memory[0][0].session == NULL && room.memory[0][0].seen == 0);
-    CHECK(room.memory[1][0].session != NULL);
+    reopen();
+    say("@大家 還在嗎");
+    CHECK(contains("mock/acp-3.input", "\"session/new\"")
+          && contains("mock/acp-3.input", "@大家 在嗎"));
+    CHECK(contains("mock/claude-3.args", "claude-session-1"));
+    say("@小波 好");
+    CHECK(contains("mock/acp-4.input", "\"session/resume\"")
+          && contains("mock/acp-4.input", "acp-session-3"));
+
+    /* The same is true for a backup, and when somebody changes the file. */
+    write_text("mock/claude.txt", "!fail You've hit your limit");
+    say("@小克 嗨");
+    say("@小克 在嗎");
+    CHECK(contains("mock/acp-5.input", "\"session/new\"")
+          && contains("mock/acp-6.input", "acp-session-5"));
+    write_text(".crossplay/team.ini", "me = Sam\n[小克]\nai = claude\nbackup = gemini\ncan = edit\n");
+    reopen();
+    say("@小克 還在嗎");
+    CHECK(contains("mock/acp-7.input", "\"session/new\""));
     end();
-    buffer_free(&roster);
+    buffer_free(&bin);
     buffer_free(&problem);
 }
 
+/* In ACP this can be any text. The other programs get it as an argument. */
+static void test_acp_sessions(const char *mock)
+{
+    begin("acp-sessions", "me = Sam\n[小波]\nai = gemini\n");
+    end();
+    write_text(".crossplay/chat.jsonl", "{\"from\":\"小波\",\"ai\":\"gemini\","
+               "\"session\":\"read:a1.7:\\\"b\\\"\",\"seen\":0,\"text\":\"早\"}\n");
+    open_room();
+    Buffer bin = {0};
+    buffer_format(&bin, "%s/bin", folder);
+    fake_path(bin.data);
+    CHECK(fake_install("gemini", mock));
+    write_text("mock/acp.txt", "!resume\n收到。");
+    say("嗨");
+    CHECK(contains("mock/acp-1.input", "\"session/resume\"")
+          && contains("mock/acp-1.input", "\"a1.7:\\\"b\\\"\""));
+    end();
+    buffer_free(&bin);
+}
+
+/* Any program that reads text and prints an answer can join, for example a local model. */
 static void test_custom(const char *mock)
 {
     Buffer roster = {0};
@@ -1741,12 +1791,13 @@ int main(int argc, char **argv)
     test_unsaved_prompt(argv[1]);
     test_archive();
     test_join();
-    test_new_rights(argv[1]);
     test_custom(argv[1]);
     test_own_program(argv[1]);
     test_prompt_history();
     test_no_commands();
     test_timeout();
+    test_new_rights(argv[1]);
+    test_acp_sessions(argv[1]);
     free(folder);
     free(work);
     return check_failures != 0;

@@ -53,6 +53,8 @@ bool team_has(const Team *team, const char *name);
 
 /* What the member may do, as a short phrase. */
 const char *team_can(const Member *member);
+/* The word in team.ini: read, edit or run. */
+const char *team_can_word(Can can);
 /* What can be chosen for that. "alone" makes it clear without the other choices next to it. */
 const char *team_choice(Can can, bool alone);
 

@@ -213,13 +213,16 @@ static int check(Room *room)
             done[i] = true;
             left--;
             Buffer line = {0};
-            bool ok = turn->reply.failure == FAIL_NONE;
+            bool silent = turn->reply.failure == FAIL_NONE && turn->reply.text.size == 0;
+            bool ok = turn->reply.failure == FAIL_NONE && !silent;
             failed += !ok;
             buffer_format(&line, "  %s %s%s%s", ok ? T("可以用", "works ")
                           : T("不能用", "failed"), ai_name(tests[i].ai),
                           tests[i].model == NULL ? "" : " ",
                           tests[i].model == NULL ? "" : tests[i].model);
-            if (!ok) {
+            if (silent) {
+                buffer_text(&line, T("：已連線，但沒有收到回答", ": connected, but got no answer"));
+            } else if (!ok) {
                 buffer_text(&line, T("：", ": "));
                 room_explain(&line, tests[i].ai, tests[i].member, turn->reply.failure);
                 if (turn->reply.error.size != 0) {

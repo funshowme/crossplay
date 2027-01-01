@@ -11,13 +11,11 @@
 /* Everything in team.ini that decides which programs start and what they may do. */
 static char *list_rights(const Team *team)
 {
-    static const char *const words[] = {
-        [CAN_READ] = "read", [CAN_EDIT] = "edit", [CAN_RUN] = "run"
-    };
     Buffer rights = {0};
     for (size_t i = 0; i < team->count; i++) {
         const Member *member = &team->members[i];
-        buffer_format(&rights, "%s %s %s", member->name, member->ai->id, words[member->can]);
+        buffer_format(&rights, "%s %s %s", member->name, member->ai->id,
+                      team_can_word(member->can));
         if (member->backup != NULL) {
             buffer_format(&rights, " %s", member->backup->id);
         }

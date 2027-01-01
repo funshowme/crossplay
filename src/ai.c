@@ -210,10 +210,14 @@ static void custom_prepare(Launch *launch, const Ask *ask)
     buffer_text(&launch->input, ask->prompt);
 }
 
-char *ai_session(Json id)
+char *ai_session(const Ai *ai, Json id)
 {
     char *text = json_string(id);
-    /* The id comes back as an argument later, so it must not look like an option. */
+    /* ACP sends it as JSON. */
+    if (ai != NULL && ai->acp != NULL && text != NULL && *text != '\0') {
+        return text;
+    }
+    /* To the others it comes back as an argument later, so it must not look like an option. */
     const char letters[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-";
     if (text != NULL && *text != '\0' && *text != '-' && strlen(text) <= 128
         && text[strspn(text, letters)] == '\0') {
@@ -268,7 +272,7 @@ Tokens tokens_rest(Tokens total, Tokens earlier)
 
 void reply_session(Reply *reply, Json id)
 {
-    char *session = ai_session(id);
+    char *session = ai_session(NULL, id);
     if (session != NULL) {
         free(reply->session);
         reply->session = session;
