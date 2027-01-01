@@ -44,6 +44,8 @@ char *process_find(const char *program);
 char *process_getenv(const char *name);
 /* Programs started later see the change. NULL removes the variable. */
 void process_setenv(const char *name, const char *value);
+/* The system account name, or NULL. The caller frees it. */
+char *process_user(void);
 
 uint64_t process_now_ms(void);
 void process_sleep(unsigned milliseconds);

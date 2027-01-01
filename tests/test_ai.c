@@ -260,6 +260,55 @@ static void test_details(void)
         "\"name\":\"\\u001b[31mmagic\\u001b[0m\\u202e\",\"input\":{}}]}}");
     CHECK_TEXT(buffer_string(&reply.status), "正在使用工具 magic");
     reply_free(&reply);
+
+    /* Read files are collected on completion without duplicates and without clobbering status. */
+    reply = read_events("claude",
+        "{\"type\":\"assistant\",\"message\":{\"content\":["
+        "{\"type\":\"tool_use\",\"id\":\"r1\",\"name\":\"Read\",\"input\":{\"file_path\":\"C:\\\\work\\\\demo\\\\a.c\"}},"
+        "{\"type\":\"tool_use\",\"id\":\"r2\",\"name\":\"Read\",\"input\":{\"file_path\":\"C:\\\\work\\\\demo\\\\a.c\"}},"
+        "{\"type\":\"tool_use\",\"id\":\"r3\",\"name\":\"Read\",\"input\":{\"file_path\":\"C:\\\\work\\\\demo\\\\missing.c\"}},"
+        "{\"type\":\"tool_use\",\"id\":\"g1\",\"name\":\"Grep\",\"input\":{\"pattern\":\"main\"}},"
+        "{\"type\":\"tool_use\",\"id\":\"e1\",\"name\":\"Edit\",\"input\":{\"file_path\":\"C:\\\\work\\\\demo\\\\b.c\"}}]}}\n"
+        "{\"type\":\"user\",\"message\":{\"content\":["
+        "{\"type\":\"tool_result\",\"tool_use_id\":\"r1\",\"is_error\":false},"
+        "{\"type\":\"tool_result\",\"tool_use_id\":\"r2\",\"is_error\":false},"
+        "{\"type\":\"tool_result\",\"tool_use_id\":\"r3\",\"is_error\":true},"
+        "{\"type\":\"tool_result\",\"tool_use_id\":\"g1\",\"is_error\":false}]}}");
+    CHECK(reply.read.count == 1);
+    CHECK_TEXT(reply.read.items[0], "a.c");
+    CHECK_TEXT(buffer_string(&reply.status), "正在修改 b.c");
+    reply_free(&reply);
+
+    /* Antigravity, OpenCode and Grok read events are collected too, while list_dir is not. */
+    reply = read_events("agy",
+        "{\"event\":\"step_update\",\"step_update\":{\"step_type\":\"tool\",\"state\":\"ACTIVE\","
+        "\"tool_name\":\"read_file\",\"tool_info\":{\"parameters\":{\"Path\":\"C:\\\\work\\\\demo\\\\x.c\"}}}}\n"
+        "{\"event\":\"step_update\",\"step_update\":{\"step_type\":\"tool\",\"state\":\"DONE\","
+        "\"tool_name\":\"read_file\",\"tool_info\":{\"parameters\":{\"Path\":\"C:\\\\work\\\\demo\\\\x.c\"}}}}\n"
+        "{\"event\":\"step_update\",\"step_update\":{\"step_type\":\"tool\",\"state\":\"DONE\","
+        "\"tool_name\":\"view_file\",\"tool_info\":{\"parameters\":{\"AbsolutePath\":\"C:\\\\work\\\\demo\\\\y.c\"}}}}\n"
+        "{\"event\":\"step_update\",\"step_update\":{\"step_type\":\"tool\",\"state\":\"DONE\","
+        "\"tool_name\":\"list_dir\",\"tool_info\":{\"parameters\":{\"DirectoryPath\":\"C:\\\\work\\\\demo\"}}}}");
+    CHECK(reply.read.count == 2);
+    CHECK_TEXT(reply.read.items[0], "x.c");
+    CHECK_TEXT(reply.read.items[1], "y.c");
+    reply_free(&reply);
+
+    reply = read_events("opencode",
+        "{\"type\":\"tool_use\",\"part\":{\"tool\":\"read\",\"state\":{\"status\":\"completed\","
+        "\"input\":{\"filePath\":\"C:\\\\work\\\\demo\\\\oc.c\"}}}}");
+    CHECK(reply.read.count == 1);
+    CHECK_TEXT(reply.read.items[0], "oc.c");
+    reply_free(&reply);
+
+    reply = read_events("grok",
+        "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"1\","
+        "\"name\":\"read_file\",\"input\":{\"path\":\"C:\\\\work\\\\demo\\\\gr.c\"}}]}}\n"
+        "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\","
+        "\"tool_use_id\":\"1\",\"is_error\":false}]}}");
+    CHECK(reply.read.count == 1);
+    CHECK_TEXT(reply.read.items[0], "gr.c");
+    reply_free(&reply);
 }
 
 static void check_failure(const char *ai, const char *events, Failure failure, const char *error)

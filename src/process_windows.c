@@ -85,6 +85,20 @@ void process_setenv(const char *name, const char *value)
     free(wide_value);
 }
 
+char *process_user(void)
+{
+    char *name = process_getenv("USERNAME");
+    if (name != NULL) {
+        return name;
+    }
+    wchar_t wide[257];
+    DWORD size = (DWORD)(sizeof(wide) / sizeof(*wide));
+    if (!GetUserNameW(wide, &size) || *wide == L'\0') {
+        return NULL;
+    }
+    return win_to_utf8(wide);
+}
+
 static bool ends_with(const wchar_t *text, const wchar_t *ending)
 {
     size_t length = wcslen(text);

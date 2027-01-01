@@ -145,7 +145,15 @@ static void test_team(void)
     CHECK(strstr(prompt.data, "(Ran 6 commands, the last ones: make; make;") != NULL);
     CHECK(strstr(prompt.data, "Please go on as Bob.") != NULL);
     CHECK(strstr(prompt.data, "Use the language that the human speaks.") != NULL);
+    CHECK(strstr(prompt.data, "different companies") == NULL);
+    CHECK(strstr(prompt.data, "Each character has its own conversation and memory.") != NULL);
     check_english(prompt.data);
+    lang_english = false;
+    buffer_clear(&prompt);
+    prompt_first(&prompt, &team, 1, &chat);
+    CHECK(strstr(prompt.data, "不同公司") == NULL);
+    CHECK(strstr(prompt.data, "每個角色各自有獨立的對話和記憶") != NULL);
+    lang_english = true;
     buffer_clear(&prompt);
     prompt_next(&prompt, &team, 0, &chat, 1, team.members[0].ai);
     CHECK(strstr(prompt.data, "There are new messages") != NULL);

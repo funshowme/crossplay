@@ -293,6 +293,18 @@ static void add_to(List *list, const char *text)
     }
 }
 
+void reply_read(Reply *reply, const char *path, ToolState state)
+{
+    Buffer name = {0};
+    add_short_path(&name, reply->folder, path);
+    if (state == TOOL_STARTED) {
+        set_status(reply, T("正在讀取", "reading"), buffer_string(&name));
+    } else if (state == TOOL_DONE) {
+        add_to(&reply->read, buffer_string(&name));
+    }
+    buffer_free(&name);
+}
+
 void reply_changed(Reply *reply, const char *path, ToolState state)
 {
     Buffer name = {0};
@@ -323,15 +335,15 @@ void reply_ran(Reply *reply, const char *command, ToolState state)
     buffer_free(&line);
 }
 
-typedef enum { ACT_READ, ACT_SEARCH, ACT_CHANGE, ACT_RUN } Act;
+typedef enum { ACT_READ, ACT_LIST, ACT_SEARCH, ACT_CHANGE, ACT_RUN } Act;
 
 /* The same work has a different name in every AI. */
 static const struct {
     const char *name;
     Act act;
 } tools[] = {
-    {"read", ACT_READ}, {"read_file", ACT_READ}, {"view_file", ACT_READ}, {"list", ACT_READ},
-    {"list_dir", ACT_READ}, {"glob", ACT_SEARCH}, {"grep", ACT_SEARCH},
+    {"read", ACT_READ}, {"read_file", ACT_READ}, {"view_file", ACT_READ},
+    {"list", ACT_LIST}, {"list_dir", ACT_LIST}, {"glob", ACT_SEARCH}, {"grep", ACT_SEARCH},
     {"grep_search", ACT_SEARCH}, {"find_by_name", ACT_SEARCH}, {"search_web", ACT_SEARCH},
     {"websearch", ACT_SEARCH}, {"web_search", ACT_SEARCH},
     {"edit", ACT_CHANGE}, {"write", ACT_CHANGE}, {"notebookedit", ACT_CHANGE},
@@ -346,7 +358,9 @@ static char *tool_target(Json input, Act act)
 {
     static const char *const names[][9] = {
         [ACT_READ] = {"file_path", "path", "Path", "AbsolutePath", "TargetFile", "filePath",
-                      "target_file", "target_directory", "DirectoryPath"},
+                      "target_file"},
+        [ACT_LIST] = {"path", "Path", "DirectoryPath", "target_directory", "file_path",
+                      "AbsolutePath"},
         [ACT_SEARCH] = {"pattern", "query", "Query", "Pattern"},
         [ACT_CHANGE] = {"file_path", "path", "Path", "TargetFile", "AbsolutePath", "filePath",
                         "target_file", "notebook_path"},
@@ -384,14 +398,16 @@ void reply_tool(Reply *reply, Json name, Json input, ToolState state)
         reply_changed(reply, target, state);
     } else if (tools[i].act == ACT_RUN) {
         reply_ran(reply, target, state);
-    } else {
+    } else if (tools[i].act == ACT_READ) {
+        reply_read(reply, target, state);
+    } else if (state == TOOL_STARTED) {
         Buffer shown = {0};
-        if (tools[i].act == ACT_READ) {
+        if (tools[i].act == ACT_LIST) {
             add_short_path(&shown, reply->folder, target);
         } else {
             text_clean(&shown, target, strlen(target));
         }
-        set_status(reply, tools[i].act == ACT_READ ? T("正在讀取", "reading")
+        set_status(reply, tools[i].act == ACT_LIST ? T("正在讀取", "reading")
                    : T("正在搜尋", "searching for"), buffer_string(&shown));
         buffer_free(&shown);
     }
@@ -492,6 +508,7 @@ void reply_free(Reply *reply)
     buffer_free(&reply->text);
     buffer_free(&reply->status);
     buffer_free(&reply->error);
+    list_free(&reply->read);
     list_free(&reply->changed);
     list_free(&reply->ran);
     list_free(&reply->waiting);

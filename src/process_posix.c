@@ -3,6 +3,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <pwd.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -183,6 +184,21 @@ void process_setenv(const char *name, const char *value)
     } else {
         setenv(name, value, 1);
     }
+}
+
+char *process_user(void)
+{
+    char *name = process_getenv("USER");
+    if (name != NULL) {
+        return name;
+    }
+    name = process_getenv("LOGNAME");
+    if (name != NULL) {
+        return name;
+    }
+    struct passwd *pw = getpwuid(getuid());
+    return pw != NULL && pw->pw_name != NULL && *pw->pw_name != '\0'
+        ? copy_text(pw->pw_name) : NULL;
 }
 
 uint64_t process_now_ms(void)

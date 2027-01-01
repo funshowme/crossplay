@@ -49,6 +49,7 @@ typedef struct {
     char *session;
     Buffer text;            /* stays empty when the AI only worked and said nothing */
     Buffer status;          /* one line about what the AI is doing now */
+    List read;              /* files it looked at while working (not saved) */
     List changed;           /* files it wrote */
     List ran;               /* commands it ran */
     Buffer error;           /* the AI's own explanation of a problem */
@@ -108,6 +109,7 @@ void reply_add_text(Reply *reply, Json text);
 /* A remark before the real answer. It is only shown as the current status. */
 void reply_remark(Reply *reply, Json text);
 void reply_tool(Reply *reply, Json name, Json input, ToolState state);
+void reply_read(Reply *reply, const char *path, ToolState state);
 void reply_changed(Reply *reply, const char *path, ToolState state);
 void reply_ran(Reply *reply, const char *command, ToolState state);
 void reply_error(Reply *reply, const char *message);
