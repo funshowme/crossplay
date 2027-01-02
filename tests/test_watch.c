@@ -125,10 +125,12 @@ static void test_changes(void)
     put("before", "name");
     put("gone", "bye");
     put("edited", "one");
+    set_time("edited", 1);
     put("precise", "small");
     set_time("precise", 1);
     Watch watch = before();
     put("edited", "two lines\nhere");
+    set_time("edited", 1);    /* different size, same time */
     put("copied", "old");
     set_time("copied", 1);
     set_time("precise", 2);    /* same second, different time */
