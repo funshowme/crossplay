@@ -99,6 +99,9 @@ typedef struct {
     Menu menu;
     Editor editor;
     Start start;
+    Team ready[LINEUP_COUNT];   /* the teams that are not on the page, as the human left them */
+    bool made[LINEUP_COUNT];
+    Lineup shown;               /* the one that is in the room */
     Team nobody;            /* only the settings, for the human who wants to make their own team */
     Agree agree;
     bool done;              /* the page before the chat room got its answer */
@@ -141,16 +144,10 @@ static void set_hint_about(Tui *tui, const char *format, const char *name)
     buffer_free(&text);
 }
 
-enum { IDEA_COUNT = 3 };
-
 /* Something to begin with. */
 static const char *idea(const Tui *tui, size_t index)
 {
-    bool several = tui->room->team.count > 1;
-    return index == 0 ? T("做一個猜數字的網頁遊戲", "Make a number guessing game as a web page")
-        : index == 1 ? T("看一下這個資料夾，告訴我裡面有什麼", "Look at this folder and tell me what is in it")
-        : several ? T("幫我想五個專題題目，你們互相討論", "Find five ideas for a project and discuss them")
-        : T("幫我想五個專題題目", "Find five ideas for a project");
+    return lineup_idea(lineup_of(&tui->room->team), index, tui->room->team.count > 1);
 }
 
 static bool has_ideas(const Tui *tui)
@@ -336,7 +333,7 @@ static void draw_ideas(Tui *tui, Area area)
 {
     Screen *screen = &tui->screen;
     const Team *team = &tui->room->team;
-    bool roomy = area.height >= IDEA_COUNT + 5;
+    bool roomy = area.height >= LINEUP_IDEAS + 5;
     int y = area.y + (area.height > 16 ? (area.height - 8) / 2 : area.height > 8 ? 1 : 0);
     int widest = 0;
     Buffer title = {0};
@@ -357,12 +354,12 @@ static void draw_ideas(Tui *tui, Area area)
                  COLOR_DIM);
         y += 2;
     }
-    for (size_t i = 0; i < IDEA_COUNT; i++) {
+    for (size_t i = 0; i < LINEUP_IDEAS; i++) {
         int width = text_width(idea(tui, i), strlen(idea(tui, i)));
         widest = width > widest ? width : widest;
     }
     int width = widest + 4 < 50 ? 50 : widest + 4;
-    for (size_t i = 0; i < IDEA_COUNT; i++) {
+    for (size_t i = 0; i < LINEUP_IDEAS; i++) {
         bool picked = tui->idea == i;
         Area line = {area.x - 1, y++, width < area.width + 2 ? width : area.width + 2, 1};
         if (picked) {
@@ -957,7 +954,7 @@ static void click(Tui *tui, int what)
         if (item < tui->menu.count) {
             tui->menu.picked = item;
             choose_item(tui);
-        } else if (has_ideas(tui) && item < IDEA_COUNT) {
+        } else if (has_ideas(tui) && item < LINEUP_IDEAS) {
             set_editor(tui, idea(tui, item));
         }
         return;
@@ -1032,6 +1029,32 @@ static void popup_key(Tui *tui, const Key *key, int what)
     }
 }
 
+/* Shows another ready-made team. What the human changed in the last one stays for later. */
+static void change_ready(Tui *tui)
+{
+    Team *team = &tui->room->team;
+    Lineup next = tui->start.which;
+    if (next == tui->shown) {
+        return;
+    }
+    Team *other = &tui->ready[next];
+    char *me = team->me;
+    if (!tui->made[next]) {
+        other->max_turns = team->max_turns;
+        other->timeout_minutes = team->timeout_minutes;
+        other->me = me;         /* so that nobody gets the name of the human */
+        lineup_make_ready(other, next);
+        tui->made[next] = true;
+    }
+    other->me = me;
+    team->me = NULL;
+    tui->ready[tui->shown] = *team;
+    tui->made[tui->shown] = true;
+    *team = *other;
+    *other = (Team){0};
+    tui->shown = next;
+}
+
 /* The human has chosen something on the first page. */
 static void begin(Tui *tui, StartChoice choice)
 {
@@ -1040,6 +1063,9 @@ static void begin(Tui *tui, StartChoice choice)
     switch (choice) {
     case START_BEGIN:
         tui->done = tui->quit = setup_begin(room->folder, &room->team, &tui->problem);
+        break;
+    case START_TEAM:
+        change_ready(tui);
         break;
     case START_CHANGE:
         open_change(tui, tui->start.member);
@@ -1202,7 +1228,7 @@ static void handle_key(Tui *tui, const Key *key, bool more)
     case KEY_UP:
     case KEY_DOWN:
         if (has_ideas(tui)) {
-            tui->idea = (tui->idea + (key->kind == KEY_UP ? IDEA_COUNT - 1 : 1)) % IDEA_COUNT;
+            tui->idea = (tui->idea + (key->kind == KEY_UP ? LINEUP_IDEAS - 1 : 1)) % LINEUP_IDEAS;
         } else if (!editor_key(&tui->editor, key->kind, input_width(tui))) {
             browse_history(tui, key->kind == KEY_UP);
         }
@@ -1367,6 +1393,9 @@ TuiResult tui_start(const char *folder, Team *team, bool (*interrupted)(void))
     Room room = {.folder = copy_text(folder), .team = *team, .speaker = -1};
     Tui tui = {.page = PAGE_START, .room = &room};
     TuiResult result = run_page(&tui, interrupted);
+    for (int i = 0; i < LINEUP_COUNT; i++) {
+        team_free(&tui.ready[i]);
+    }
     *team = room.team;      /* the human may have changed it */
     free(room.folder);
     return result;

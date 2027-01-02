@@ -82,6 +82,34 @@ static Team make_team(const char *ini)
     return team;
 }
 
+/* Makes claude, codex and agy look installed, for teams made by lineup_make_ready. */
+static void install_three(void)
+{
+    static int count;
+    Buffer sub = {0};
+    buffer_format(&sub, "team-programs-%d", ++count);
+    char *bin = set_path(sub.data);
+    buffer_free(&sub);
+    CHECK(bin != NULL);
+    CHECK(fake_install("claude", mock_program));
+    CHECK(fake_install("codex", mock_program));
+    CHECK(fake_install("agy", mock_program));
+    for (size_t i = 0; i < AI_COUNT; i++) {
+        if (ais[i].variable != NULL) {
+            process_setenv(ais[i].variable, NULL);
+        }
+    }
+    free(bin);
+}
+
+static Team ready_team(Lineup which)
+{
+    Team team = {.me = copy_text("Sam")};
+    CHECK(lineup_make_ready(&team, which));
+    CHECK(team.count == 3);
+    return team;
+}
+
 /* Strips box and field bars from one row and appends it to out. */
 static void append_row(const FakeTerminal *t, int y, Buffer *out, bool spaced)
 {
@@ -251,7 +279,8 @@ static void test_start_sizes_and_languages(void)
                 CHECK(fake_find(&t, en ? "Kay" : "小艾", NULL, NULL));
                 CHECK(fake_find(&t, en ? "Ade" : "阿德", NULL, NULL));
                 CHECK(fake_find(&t, en ? "Gigi" : "小吉", NULL, NULL));
-                CHECK(fake_find(&t, en ? "one for each character" : "一家扮演一個角色", NULL, NULL));
+                CHECK(!fake_find(&t, en ? "one for each character" : "一家扮演一個角色", NULL,
+                                 NULL));
                 CHECK(fake_find(&t, "demo-project", NULL, NULL));
                 CHECK(fake_find(&t, "Sam", NULL, NULL));
             } else {
@@ -416,6 +445,245 @@ static void test_start_keys_and_clicks(void)
     CHECK(fake_find(&t, "小吉", &x, &y));
     CHECK(start_click(&start, screen_touched(&screen, x, y)) == START_CHANGE && start.member == 2);
 
+    fake_free(&t);
+    screen_free(&screen);
+    team_free(&team);
+}
+
+/* Every size and language shows all five teams, with the chosen one standing out. */
+static void test_start_teams_sizes(void)
+{
+    install_three();
+    static const int sizes[][2] = {{173, 48}, {120, 34}, {78, 24}, {44, 20}};
+    for (int en = 0; en < 2; en++) {
+        lang_english = en != 0;
+        for (size_t s = 0; s < sizeof(sizes) / sizeof(*sizes); s++) {
+            int w = sizes[s][0];
+            int h = sizes[s][1];
+            for (int k = 0; k < LINEUP_COUNT; k++) {
+                Team team = ready_team((Lineup)k);
+                Screen screen;
+                FakeTerminal t;
+                Start start = {0};
+                start.which = (Lineup)k;
+                screen_start(&screen, COLORS_NONE);
+                fake_start(&t, w, h);
+                render_start(&start, &screen, &t, w, h, &team, "/tmp/demo-project", NULL);
+                CHECK(fake_find(&t, en ? "What would you like to do?"
+                                       : "想做什麼？選一隊，馬上開始聊", NULL, NULL));
+
+                int first_row = -1;
+                int last_row = -1;
+                for (int i = 0; i < LINEUP_COUNT; i++) {
+                    int x = 0;
+                    int y = 0;
+                    CHECK(fake_find(&t, lineup_name((Lineup)i), &x, &y));
+                    CHECK(screen_touched(&screen, x, y) == DO_ITEM + 4 + MAX_MEMBERS + i);
+                    CHECK(fake_look(&t, x, y).reverse == (i == k));
+                    if (i == 0) {
+                        first_row = y;
+                    }
+                    last_row = y;
+                }
+                if (w == 44) {
+                    CHECK(last_row > first_row);
+                }
+                int left_x = 0;
+                int top_y = 0;
+                int right_x = 0;
+                int other_y = 0;
+                CHECK(fake_find(&t, "╭", &left_x, &top_y));
+                CHECK(fake_find(&t, "╮", &right_x, &other_y) && other_y == top_y
+                      && right_x > left_x);
+                if (start.content > start.page) {
+                    Key pgdn = {.kind = KEY_PAGE_DOWN};
+                    CHECK(start_key(&start, &pgdn) == START_NOTHING);
+                    render_start(&start, &screen, &t, w, h, &team, "/tmp/demo-project", NULL);
+                }
+                int bottom_left_x = 0;
+                int bottom_y = 0;
+                int bottom_right_x = 0;
+                CHECK(fake_find(&t, "╰", &bottom_left_x, &bottom_y));
+                CHECK(fake_find(&t, "╯", &bottom_right_x, &other_y) && other_y == bottom_y
+                      && bottom_left_x == left_x && bottom_right_x == right_x
+                      && bottom_y > top_y);
+                if (en) {
+                    check_no_chinese(&t);
+                }
+                fake_free(&t);
+                screen_free(&screen);
+                team_free(&team);
+            }
+        }
+    }
+    lang_english = false;
+}
+
+/* Without any AI there is no team row, and Tab leaves everything as it was. */
+static void test_start_no_ai_teams(void)
+{
+    char *bin = set_path("no-ai-teams");
+    free(bin);
+    Team empty = {.me = copy_text("Sam"), .count = 0};
+    for (int en = 0; en < 2; en++) {
+        lang_english = en != 0;
+        Screen screen;
+        FakeTerminal t;
+        Start start = {0};
+        screen_start(&screen, COLORS_RGB);
+        fake_start(&t, 120, 34);
+        render_start(&start, &screen, &t, 120, 34, &empty, "/tmp/demo", NULL);
+        Buffer all = {0};
+        fake_text(&t, &all);
+        const char *shown = buffer_string(&all);
+        const char *title = en ? "What would you like to do? Pick a team and start"
+                               : "想做什麼？選一隊，馬上開始聊";
+        CHECK(strstr(shown, title) == NULL);
+        for (int i = 0; i < LINEUP_COUNT; i++) {
+            CHECK(strstr(shown, lineup_name((Lineup)i)) == NULL);
+        }
+        buffer_free(&all);
+        Key tab = {.kind = KEY_TAB};
+        Key backtab = {.kind = KEY_BACKTAB};
+        Lineup before = start.which;
+        CHECK(start_key(&start, &tab) == START_NOTHING);
+        CHECK(start_key(&start, &backtab) == START_NOTHING);
+        CHECK(start.which == before && !start.on_cards && start.button == 0);
+        fake_free(&t);
+        screen_free(&screen);
+    }
+    lang_english = false;
+    team_free(&empty);
+}
+
+/* At 78x24 all three cards, the buttons and the hints fit without scrolling. */
+static void test_start_teams_fit(void)
+{
+    install_three();
+    for (int en = 0; en < 2; en++) {
+        lang_english = en != 0;
+        for (int k = 0; k < LINEUP_COUNT; k++) {
+            Team team = ready_team((Lineup)k);
+            Screen screen;
+            FakeTerminal t;
+            Start start = {0};
+            start.which = (Lineup)k;
+            screen_start(&screen, COLORS_RGB);
+            fake_start(&t, 78, 24);
+            render_start(&start, &screen, &t, 78, 24, &team, "/tmp/demo-project", NULL);
+
+            CHECK(start.content <= start.page);
+            for (size_t i = 0; i < team.count; i++) {
+                CHECK(fake_find(&t, team.members[i].name, NULL, NULL));
+                CHECK(fake_find(&t, team.members[i].role, NULL, NULL));
+                CHECK(fake_find(&t, team.members[i].persona, NULL, NULL));
+                CHECK(fake_find(&t, team_can(&team.members[i]), NULL, NULL));
+            }
+            CHECK(fake_find(&t, en ? "Use this team" : "用這一隊開始", NULL, NULL));
+            CHECK(fake_find(&t, en ? "Change it" : "改一下", NULL, NULL));
+            CHECK(fake_find(&t, en ? "Make my own" : "自己從頭創", NULL, NULL));
+            CHECK(fake_find(&t, en ? "next team" : "換一隊", NULL, NULL));
+            CHECK(fake_find(&t, en ? "buttons" : "換按鈕", NULL, NULL));
+            CHECK(fake_find(&t, en ? "choose" : "選這個", NULL, NULL));
+            CHECK(fake_find(&t, en ? "leave without saving" : "離開，什麼都不會存", NULL, NULL));
+            CHECK(!fake_find(&t, en ? "More below" : "還有更多內容", NULL, NULL));
+            if (en) {
+                check_no_chinese(&t);
+            }
+            fake_free(&t);
+            screen_free(&screen);
+            team_free(&team);
+        }
+    }
+    lang_english = false;
+}
+
+/* Tab and Shift+Tab walk through the ready-made teams and go back to the first button. */
+static void test_start_team_keys(void)
+{
+    install_three();
+    Team team = ready_team(LINEUP_CODE);
+    Screen screen;
+    FakeTerminal t;
+    Start start = {0};
+    screen_start(&screen, COLORS_NONE);
+    fake_start(&t, 120, 34);
+    render_start(&start, &screen, &t, 120, 34, &team, "/tmp/demo", NULL);
+    Key tab = {.kind = KEY_TAB};
+    Key backtab = {.kind = KEY_BACKTAB};
+    Key right = {.kind = KEY_RIGHT};
+    Key left = {.kind = KEY_LEFT};
+    CHECK(start_key(&start, &right) == START_NOTHING && start.button == 1
+          && start.which == LINEUP_CODE);
+    CHECK(start_key(&start, &left) == START_NOTHING && start.button == 0);
+    for (int i = 1; i <= LINEUP_COUNT; i++) {
+        CHECK(start_key(&start, &tab) == START_TEAM);
+        CHECK(start.which == (Lineup)(i % LINEUP_COUNT));
+        CHECK(!start.on_cards && start.button == 0 && start.member == 0 && start.top == 0);
+    }
+    CHECK(start.which == LINEUP_CODE);
+    CHECK(start_key(&start, &backtab) == START_TEAM);
+    CHECK(start.which == LINEUP_COUNT - 1);
+    start.on_cards = true;
+    start.member = 2;
+    start.button = 2;
+    start.top = 6;
+    CHECK(start_key(&start, &tab) == START_TEAM);
+    CHECK(start.which == LINEUP_CODE && !start.on_cards && start.button == 0
+          && start.member == 0 && start.top == 0);
+
+    render_start(&start, &screen, &t, 120, 34, &team, "/tmp/demo", NULL);
+    int x = 0;
+    int y = 0;
+    CHECK(fake_find(&t, "用這一隊開始", &x, &y) && fake_look(&t, x, y).reverse);
+    CHECK(fake_find(&t, "改一下", &x, &y) && !fake_look(&t, x, y).reverse);
+    fake_free(&t);
+    screen_free(&screen);
+    team_free(&team);
+}
+
+/* Team buttons, cards and the three main buttons all have their own click numbers. */
+static void test_start_team_clicks(void)
+{
+    install_three();
+    Team team = ready_team(LINEUP_CODE);
+    Screen screen;
+    FakeTerminal t;
+    Start start = {0};
+    screen_start(&screen, COLORS_RGB);
+    fake_start(&t, 120, 34);
+    render_start(&start, &screen, &t, 120, 34, &team, "/tmp/demo", NULL);
+    int x = 0;
+    int y = 0;
+    for (int i = 0; i < LINEUP_COUNT; i++) {
+        CHECK(fake_find(&t, lineup_name((Lineup)i), &x, &y));
+        int what = screen_touched(&screen, x, y);
+        CHECK(what == DO_ITEM + 4 + MAX_MEMBERS + i);
+        CHECK(start_click(&start, what) == START_TEAM);
+        CHECK(start.which == (Lineup)i);
+        CHECK(!start.on_cards && start.button == 0 && start.member == 0);
+    }
+    CHECK(start_click(&start, DO_ITEM + 4 + MAX_MEMBERS + LINEUP_COUNT - 1) == START_TEAM);
+    CHECK(start.which == LINEUP_COUNT - 1);
+
+    for (size_t i = 0; i < team.count; i++) {
+        CHECK(fake_find(&t, team.members[i].name, &x, &y));
+        int what = screen_touched(&screen, x, y);
+        CHECK(what == DO_ITEM + 4 + (int)i);
+        CHECK(start_click(&start, what) == START_CHANGE);
+        CHECK(start.on_cards && start.member == i);
+    }
+    int begin_btn = fake_button(&t, &screen, "用這一隊開始");
+    int change_btn = fake_button(&t, &screen, "改一下");
+    int own_btn = fake_button(&t, &screen, "自己從頭創");
+    CHECK(begin_btn == DO_ITEM + 0);
+    CHECK(change_btn == DO_ITEM + 1);
+    CHECK(own_btn == DO_ITEM + 2);
+    CHECK(start_click(&start, begin_btn) == START_BEGIN);
+    CHECK(!start.on_cards && start.button == 0);
+    CHECK(start_click(&start, change_btn) == START_NOTHING && start.on_cards);
+    CHECK(start_click(&start, own_btn) == START_OWN);
+    CHECK(!start.on_cards && start.button == 2);
     fake_free(&t);
     screen_free(&screen);
     team_free(&team);
@@ -933,8 +1201,13 @@ static void test_start_empty(void)
             CHECK(strstr(shown, "Sam") != NULL);
             /* Forbidden words from the auto-team page must not appear. */
             CHECK(strstr(shown, "先用這一隊") == NULL);
-            CHECK(strstr(shown, "卡片") == NULL);
+            CHECK(strstr(shown, "想做什麼？選一隊，馬上開始聊") == NULL);
             CHECK(strstr(shown, "Start with this team") == NULL);
+            CHECK(strstr(shown, "What would you like to do? Pick a team and start") == NULL);
+            for (size_t k = 0; k < LINEUP_COUNT; k++) {
+                CHECK(strstr(shown, lineup_name((Lineup)k)) == NULL);
+            }
+            CHECK(strstr(shown, "卡片") == NULL);
             CHECK(strstr(shown, "Use this team") == NULL);
             CHECK(strstr(shown, "card") == NULL);
             CHECK(strstr(shown, "← →") == NULL);
@@ -1037,6 +1310,11 @@ int main(int argc, char **argv)
     test_start_sizes_and_languages();
     test_start_summary_warning_problem_and_eight();
     test_start_keys_and_clicks();
+    test_start_teams_sizes();
+    test_start_teams_fit();
+    test_start_team_keys();
+    test_start_team_clicks();
+    test_start_no_ai_teams();
     test_start_empty();
     test_agree_scroll_resize_and_languages();
     test_agree_malicious_roster();

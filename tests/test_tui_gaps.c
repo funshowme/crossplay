@@ -308,7 +308,7 @@ static void test_cancel_and_unusable_terminal(void)
     /* Esc on first-run screen exits with EXIT_STOPPED and goodbye explanation. */
     setup_case("cancel-start", NULL);
     const Step cancel_steps[] = {
-        {"先用這一隊", ESCAPE},
+        {"想做什麼？選一隊", ESCAPE},
         {NULL, NULL}
     };
     CHECK(run_case(cancel_steps) == EXIT_STOPPED);

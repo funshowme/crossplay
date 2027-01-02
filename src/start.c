@@ -14,6 +14,7 @@ enum {
     MAX_BLOCK = 94,
     WHEEL_ROWS = 3
 };
+enum { TEAM_ZONE = DO_ITEM + 4 + MAX_MEMBERS };
 
 static int width_of(const char *text)
 {
@@ -180,15 +181,12 @@ static void add_ai_summary(Buffer *out, const Team *team)
             distinct[d++] = ai;
         }
     }
-    if (d == 0) {
+    if (d == 0 || d >= team->count) {
         return;
     }
     if (d == 1) {
         const char *name = ai_name(distinct[0]);
-        if (team->count == 1) {
-            buffer_format(out, T("這台電腦有 %s，由它扮演這個角色。",
-                                 "This computer has %s, playing this character."), name);
-        } else if (team->count == 2) {
+        if (team->count == 2) {
             buffer_format(out, T("這台電腦只有 %s，所以由它扮演兩個角色。",
                                  "This computer only has %s, so it plays both characters."), name);
         } else {
@@ -205,14 +203,9 @@ static void add_ai_summary(Buffer *out, const Team *team)
         }
         buffer_text(&names, ai_name(distinct[i]));
     }
-    if (d == team->count) {
-        buffer_format(out, T("這台電腦有 %s，一家扮演一個角色。",
-                             "This computer has %s, one for each character."), names.data);
-    } else {
-        buffer_format(out, T("這台電腦有 %s，一起扮演這 %u 個角色。",
-                             "This computer has %s, playing these %u characters."),
-                      names.data, (unsigned)team->count);
-    }
+    buffer_format(out, T("這台電腦有 %s，一起扮演這 %u 個角色。",
+                         "This computer has %s, playing these %u characters."),
+                  names.data, (unsigned)team->count);
     buffer_free(&names);
 }
 
@@ -423,6 +416,26 @@ static int draw_empty_body(Screen *screen, int x0, int y0, int block_w, const Te
     return y - y0;
 }
 
+/* The ready-made teams next to each other, in as many rows as they need. */
+static int draw_teams(Screen *screen, int x0, int y0, int block_w, Lineup which)
+{
+    int x = x0;
+    int y = y0;
+    for (int i = 0; i < LINEUP_COUNT; i++) {
+        const char *name = lineup_name((Lineup)i);
+        int width = width_of(name) + 4;
+        if (x > x0 && x + width > x0 + block_w) {
+            x = x0;
+            y++;
+        }
+        if (screen != NULL) {
+            draw_button(screen, x, y, name, COLOR_SOFT, (Lineup)i == which, TEAM_ZONE + i);
+        }
+        x += width + 1;
+    }
+    return y - y0 + 1;
+}
+
 static int draw_start_body(Start *start, Screen *screen, int x0, int y0, int block_w,
                            const Team *team, const char *folder, bool wide, bool compact)
 {
@@ -431,12 +444,15 @@ static int draw_start_body(Start *start, Screen *screen, int x0, int y0, int blo
     }
     int y = y0;
     y += draw_start_header(screen, x0, y, block_w,
-                           T("先用這一隊，馬上開始聊？", "Start with this team?"),
+                           T("想做什麼？選一隊，馬上開始聊",
+                             "What would you like to do? Pick a team and start"),
                            compact);
     Buffer summary = {0};
     add_ai_summary(&summary, team);
     y += draw_wrapped(screen, x0, y, block_w, buffer_string(&summary), COLOR_DIM, false);
     buffer_free(&summary);
+    y += compact ? 0 : 1;
+    y += draw_teams(screen, x0, y, block_w, start->which);
     y += compact ? 0 : 1;
 
     if (wide && team->count > 0) {
@@ -546,6 +562,19 @@ static void start_keep_visible(Start *start)
     }
 }
 
+/* Whether a row of key hints fits on one line. */
+static bool hints_fit(const KeyHint *hints, size_t count, int width)
+{
+    int used = 0;
+    for (size_t i = 0; i < count; i++) {
+        used += width_of(hints[i].key) + 1 + width_of(hints[i].use);
+        if (i + 1 < count) {
+            used += 3;
+        }
+    }
+    return used <= width;
+}
+
 void start_draw(Start *start, Screen *screen, const Team *team, const char *folder,
                 const char *problem)
 {
@@ -651,16 +680,29 @@ void start_draw(Start *start, Screen *screen, const Team *team, const char *fold
         const KeyHint hints[] = {
             {"Enter", T("改這個", "change this one"), -1},
             {wide ? "← →" : "↑ ↓", T("換一個", "switch"), -1},
-            {"Esc", T("回按鈕", "back"), DO_ITEM + 3}
+            {"Esc", T("回按鈕", "back"), DO_ITEM + 3},
+            {"Tab", T("換一隊", "next team"), -1}
         };
         draw_keys(screen, x0, y, x0 + block_w, hints, sizeof(hints) / sizeof(*hints));
     } else {
-        const KeyHint hints[] = {
+        const KeyHint wide_hints[] = {
+            {"Tab", T("換一隊", "next team"), -1},
+            {"← →", T("換按鈕", "buttons"), -1},
             {"Enter", T("選這個", "choose"), -1},
-            {"← →", T("換一個", "switch"), -1},
             {"Esc", T("離開，什麼都不會存", "leave without saving"), DO_ITEM + 3}
         };
-        draw_keys(screen, x0, y, x0 + block_w, hints, sizeof(hints) / sizeof(*hints));
+        const KeyHint narrow_hints[] = {
+            {"Tab", T("換一隊", "next team"), -1},
+            {"Enter", T("選這個", "choose"), -1},
+            {"Esc", T("離開", "leave"), DO_ITEM + 3}
+        };
+        if (roomy && hints_fit(wide_hints, sizeof(wide_hints) / sizeof(*wide_hints), block_w)) {
+            draw_keys(screen, x0, y, x0 + block_w, wide_hints,
+                      sizeof(wide_hints) / sizeof(*wide_hints));
+        } else {
+            draw_keys(screen, x0, y, x0 + block_w, narrow_hints,
+                      sizeof(narrow_hints) / sizeof(*narrow_hints));
+        }
     }
 }
 
@@ -712,14 +754,22 @@ StartChoice start_key(Start *start, const Key *key)
         }
     }
 
+    if (key->kind == KEY_TAB || key->kind == KEY_BACKTAB) {
+        int step_team = key->kind == KEY_TAB ? 1 : LINEUP_COUNT - 1;
+        start->which = (Lineup)(((int)start->which + step_team) % LINEUP_COUNT);
+        start->on_cards = false;
+        start->button = 0;
+        start->member = 0;
+        start->top = 0;
+        return START_TEAM;
+    }
+
     if (!start->on_cards) {
         switch (key->kind) {
         case KEY_LEFT:
-        case KEY_BACKTAB:
             start->button = (start->button + 2) % 3;
             return START_NOTHING;
         case KEY_RIGHT:
-        case KEY_TAB:
             start->button = (start->button + 1) % 3;
             return START_NOTHING;
         case KEY_UP:
@@ -750,14 +800,12 @@ StartChoice start_key(Start *start, const Key *key)
     /* Focus is on the character cards. */
     switch (key->kind) {
     case KEY_LEFT:
-    case KEY_BACKTAB:
         if (start->count > 0) {
             start->member = start->member > 0 ? start->member - 1 : start->count - 1;
             start_keep_visible(start);
         }
         return START_NOTHING;
     case KEY_RIGHT:
-    case KEY_TAB:
         if (start->count > 0) {
             start->member = (start->member + 1) % start->count;
             start_keep_visible(start);
@@ -799,6 +847,14 @@ StartChoice start_click(Start *start, int what)
             return START_LEAVE;
         }
         return START_NOTHING;
+    }
+    if (what >= TEAM_ZONE && what < TEAM_ZONE + LINEUP_COUNT) {
+        start->which = (Lineup)(what - TEAM_ZONE);
+        start->on_cards = false;
+        start->button = 0;
+        start->member = 0;
+        start->top = 0;
+        return START_TEAM;
     }
     if (what == DO_ITEM + 0) {
         start->on_cards = false;

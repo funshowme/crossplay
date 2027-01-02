@@ -2,6 +2,7 @@
 #define CROSSPLAY_START_H
 
 #include "keys.h"
+#include "lineup.h"
 #include "screen.h"
 #include "team.h"
 
@@ -10,11 +11,13 @@ typedef enum {
     START_BEGIN,
     START_CHANGE,
     START_OWN,
-    START_LEAVE
+    START_LEAVE,
+    START_TEAM
 } StartChoice;
 
-/* First-run screen. Zero-initialized starts on "Start with this team". */
+/* First-run screen. Zero-initialized starts on the coding team. */
 typedef struct {
+    Lineup which;       /* the ready-made team on the page */
     bool on_cards;
     int button;         /* 0: begin, 1: change, 2: own */
     size_t member;      /* chosen card when on_cards is true */
