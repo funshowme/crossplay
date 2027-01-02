@@ -1020,3 +1020,42 @@ bool room_restart(Room *room)
     room->replies = 0;
     return true;
 }
+
+bool room_change_team(Room *room, Team *team, Buffer *problem)
+{
+    if (room->speaker >= 0) {
+        buffer_text(problem, T("還有人在回答，請先按 Esc 停止。",
+                               "Somebody is still answering. Press Esc first."));
+        return false;
+    }
+    if (team == NULL || team->count == 0 || team->count > MAX_MEMBERS) {
+        buffer_text(problem, T("請先填好你的名字和角色。", "Please enter your name and team first."));
+        return false;
+    }
+    Team next = room->team;
+    next.count = team->count;
+    for (size_t i = 0; i < MAX_MEMBERS; i++) {
+        next.members[i] = i < team->count ? team->members[i] : (Member){0};
+    }
+    if (!setup_change(room->folder, &room->team, &next, problem)) {
+        return false;
+    }
+    if (!room_restart(room)) {
+        Buffer ignored = {0};
+        setup_change(room->folder, &next, &room->team, &ignored);
+        buffer_free(&ignored);
+        buffer_text(problem, T("沒辦法把舊的對話移到 .crossplay/old。",
+                               "The old conversation could not be moved to .crossplay/old."));
+        return false;
+    }
+    for (size_t i = 0; i < room->team.count; i++) {
+        member_free(&room->team.members[i]);
+    }
+    for (size_t i = 0; i < MAX_MEMBERS; i++) {
+        room->team.members[i] = i < team->count ? team->members[i] : (Member){0};
+        team->members[i] = (Member){0};
+    }
+    room->team.count = team->count;
+    team->count = 0;
+    return true;
+}

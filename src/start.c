@@ -209,6 +209,11 @@ static void add_ai_summary(Buffer *out, const Team *team)
     buffer_free(&names);
 }
 
+static int can_color(const Member *member)
+{
+    return member->can == CAN_READ && lineup_risk(member) == NULL ? COLOR_SOFT : COLOR_WARN;
+}
+
 static int measure_wide_card(const Member *member)
 {
     int inner = CARD_WIDTH - 4;
@@ -217,7 +222,7 @@ static int measure_wide_card(const Member *member)
         rows += draw_wrapped(NULL, 0, 0, inner, member->persona, COLOR_TEXT, false);
         rows++;     /* blank before permissions */
     }
-    rows += draw_wrapped(NULL, 0, 0, inner, team_can(member), COLOR_WARN, false);
+    rows += draw_wrapped(NULL, 0, 0, inner, team_can(member), can_color(member), false);
     rows++;         /* bottom border */
     return rows;
 }
@@ -255,7 +260,7 @@ static void draw_wide_card(Screen *screen, Area box, const Member *member, size_
         y += draw_wrapped(screen, tx, y, inner, member->persona, COLOR_TEXT, false);
         y++;
     }
-    draw_wrapped(screen, tx, y, inner, team_can(member), COLOR_WARN, false);
+    draw_wrapped(screen, tx, y, inner, team_can(member), can_color(member), false);
     screen_zone(screen, box, what);
 }
 
@@ -280,12 +285,13 @@ static int draw_narrow_member(Screen *screen, int x, int y, int width, const Mem
     int can_w = width_of(can);
     bool can_inline = head_w + 2 + can_w <= width;
 
+    int can_look = can_color(member);
     int rows = 1;
     if (member->persona != NULL && *member->persona != '\0') {
         rows += draw_wrapped(NULL, 0, 0, width - 2, member->persona, COLOR_TEXT, false);
     }
     if (!can_inline) {
-        rows += draw_wrapped(NULL, 0, 0, width - 2, can, COLOR_WARN, false);
+        rows += draw_wrapped(NULL, 0, 0, width - 2, can, can_look, false);
     }
 
     if (screen != NULL) {
@@ -301,14 +307,14 @@ static int draw_narrow_member(Screen *screen, int x, int y, int width, const Mem
                      picked ? COLOR_TEXT : COLOR_SOFT);
         }
         if (can_inline) {
-            screen_right(screen, x + width, y, can, COLOR_WARN);
+            screen_right(screen, x + width, y, can, can_look);
         }
         int cy = y + 1;
         if (member->persona != NULL && *member->persona != '\0') {
             cy += draw_wrapped(screen, x + 2, cy, width - 2, member->persona, COLOR_TEXT, false);
         }
         if (!can_inline) {
-            draw_wrapped(screen, x + 2, cy, width - 2, can, COLOR_WARN, false);
+            draw_wrapped(screen, x + 2, cy, width - 2, can, can_look, false);
         }
         screen_zone(screen, (Area){x - 1, y, width + 2, rows}, what);
     }
@@ -717,6 +723,16 @@ static void start_scroll(Start *start, int delta)
     }
 }
 
+static StartChoice show_team(Start *start, int which)
+{
+    start->which = (Lineup)which;
+    start->on_cards = false;
+    start->button = 0;
+    start->member = 0;
+    start->top = 0;
+    return START_TEAM;
+}
+
 StartChoice start_key(Start *start, const Key *key)
 {
     int step = start->page > 1 ? start->page - 1 : 1;
@@ -756,12 +772,7 @@ StartChoice start_key(Start *start, const Key *key)
 
     if (key->kind == KEY_TAB || key->kind == KEY_BACKTAB) {
         int step_team = key->kind == KEY_TAB ? 1 : LINEUP_COUNT - 1;
-        start->which = (Lineup)(((int)start->which + step_team) % LINEUP_COUNT);
-        start->on_cards = false;
-        start->button = 0;
-        start->member = 0;
-        start->top = 0;
-        return START_TEAM;
+        return show_team(start, ((int)start->which + step_team) % LINEUP_COUNT);
     }
 
     if (!start->on_cards) {
@@ -849,12 +860,7 @@ StartChoice start_click(Start *start, int what)
         return START_NOTHING;
     }
     if (what >= TEAM_ZONE && what < TEAM_ZONE + LINEUP_COUNT) {
-        start->which = (Lineup)(what - TEAM_ZONE);
-        start->on_cards = false;
-        start->button = 0;
-        start->member = 0;
-        start->top = 0;
-        return START_TEAM;
+        return show_team(start, what - TEAM_ZONE);
     }
     if (what == DO_ITEM + 0) {
         start->on_cards = false;

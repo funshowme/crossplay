@@ -82,6 +82,9 @@ void room_stop(Room *room);
 const char *room_doing(const Room *room);
 /* Puts the conversation away and starts a new one. */
 bool room_restart(Room *room);
+/* Puts the conversation away and starts a new one with these characters, who keep nothing of what
+   the old ones knew. Takes over the members on success. */
+bool room_change_team(Room *room, Team *team, Buffer *problem);
 
 /* The members that a message of the human mentions, without the one who is about to leave.
    Returns how many there are. */

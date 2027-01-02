@@ -689,6 +689,42 @@ static void test_start_team_clicks(void)
     team_free(&team);
 }
 
+/* Read-only cards without extra risk use soft color; all other rights use warning color. */
+static void test_start_can_color(void)
+{
+    Team mixed = make_team(
+        "me = Sam\n"
+        "[小艾]\nai = codex\nrole = 審稿人\ncan = read\n"
+        "[阿德]\nai = claude\nrole = 撰稿人\ncan = edit\n"
+        "[小吉]\nai = agy\nrole = 工程師\ncan = run\n");
+    Team risky = make_team(
+        "me = Sam\n"
+        "[小波]\nai = gemini\nrole = 審稿人\ncan = read\n");
+    static const int sizes[][2] = {{120, 34}, {78, 24}};
+    for (size_t s = 0; s < 2; s++) {
+        Screen screen;
+        FakeTerminal t;
+        Start start = {0};
+        screen_start(&screen, COLORS_RGB);
+        fake_start(&t, sizes[s][0], sizes[s][1]);
+        render_start(&start, &screen, &t, sizes[s][0], sizes[s][1], &mixed, "/tmp/demo", NULL);
+        int x = 0;
+        int y = 0;
+        CHECK(fake_find(&t, "只能看檔案", &x, &y) && fake_look(&t, x, y).fg == 0xa6adc8);
+        CHECK(fake_find(&t, "可以改檔案，也能執行指令", &x, &y)
+              && fake_look(&t, x, y).fg == 0xf9e2af);
+        CHECK(fake_find(&t, "可以改檔案", &x, &y) && fake_look(&t, x, y).fg == 0xf9e2af);
+
+        start = (Start){0};
+        render_start(&start, &screen, &t, sizes[s][0], sizes[s][1], &risky, "/tmp/demo", NULL);
+        CHECK(fake_find(&t, "只能看檔案", &x, &y) && fake_look(&t, x, y).fg == 0xf9e2af);
+        fake_free(&t);
+        screen_free(&screen);
+    }
+    team_free(&risky);
+    team_free(&mixed);
+}
+
 static void test_agree_scroll_resize_and_languages(void)
 {
     static const int sizes[][2] = {{173, 48}, {120, 34}, {78, 24}, {60, 14}};
@@ -1314,6 +1350,7 @@ int main(int argc, char **argv)
     test_start_teams_fit();
     test_start_team_keys();
     test_start_team_clicks();
+    test_start_can_color();
     test_start_no_ai_teams();
     test_start_empty();
     test_agree_scroll_resize_and_languages();
