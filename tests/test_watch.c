@@ -196,7 +196,58 @@ static void test_names(void)
 #endif
 }
 
-#ifndef _WIN32
+#ifdef _WIN32
+/* Keep the path of the test folder out of the command line. */
+static bool junction(wchar_t *command, const char *name)
+{
+    wchar_t *cwd = win_to_wide(work);
+    STARTUPINFOW startup = {.cb = sizeof(startup)};
+    PROCESS_INFORMATION child;
+    DWORD code = 1;
+    if (cwd != NULL && CreateProcessW(NULL, command, NULL, NULL, FALSE, 0, NULL, cwd,
+                                      &startup, &child)) {
+        WaitForSingleObject(child.hProcess, INFINITE);
+        GetExitCodeProcess(child.hProcess, &code);
+        CloseHandle(child.hThread);
+        CloseHandle(child.hProcess);
+    }
+    free(cwd);
+    if (code != 0) {
+        fprintf(stderr, "Skipping %s junction test: cmd /c mklink /J failed.\n", name);
+    }
+    return code == 0;
+}
+
+static void test_links(void)
+{
+    choose("links");
+    folder("sub");
+    folder("../outside");
+    wchar_t root[] = L"cmd /c mklink /J project links";
+    if (junction(root, "project")) {
+        choose("project");
+        CHECK(file_is_link(project));
+        Watch watch = before();
+        put("sub/new", "inside");
+        after(&watch, "sub/new");
+        choose("links");
+    }
+
+    Watch watch = before();
+    wchar_t inner[] = L"cmd /c mklink /J links\\away outside";
+    if (junction(inner, "nested")) {
+        put("../outside/new", "outside");
+        after(&watch, "away");    /* the junction itself, never its contents */
+        FolderReader *reader = folder_open(project, "away");
+        CHECK(reader == NULL);
+        if (reader != NULL) {
+            folder_close(reader);
+        }
+    } else {
+        watch_free(&watch);
+    }
+}
+#else
 static void make_link(const char *name, const char *target)
 {
     char *path = path_of(name);
@@ -515,8 +566,8 @@ int main(int argc, char **argv)
     CHECK(folder_create(work));
     test_changes();
     test_names();
-#ifndef _WIN32
     test_links();
+#ifndef _WIN32
     test_unreadable();
     test_deep();
 #endif

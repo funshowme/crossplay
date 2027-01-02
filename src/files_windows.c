@@ -312,10 +312,6 @@ FolderReader *folder_open(const char *project, const char *relative)
     Buffer path = {0};
     buffer_text(&path, project);
     for (;;) {
-        if (file_is_link(path.data)) {
-            buffer_free(&path);
-            return NULL;
-        }
         if (path.size != 0 && strchr("/\\", path.data[path.size - 1]) == NULL) {
             buffer_text(&path, "\\");
         }
@@ -324,6 +320,11 @@ FolderReader *folder_open(const char *project, const char *relative)
         }
         size_t length = strcspn(relative, "/");
         buffer_add(&path, relative, length);
+        /* The project itself may be a junction. Check only the folders inside it. */
+        if (file_is_link(path.data)) {
+            buffer_free(&path);
+            return NULL;
+        }
         relative += length + (relative[length] == '/');
     }
     buffer_text(&path, "*");
