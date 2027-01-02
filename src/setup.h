@@ -26,7 +26,11 @@ bool setup_begin(const char *folder, const Team *team, Buffer *problem);
 /* Saves what the human changed. "before" is what they agreed to the last time. */
 bool setup_save(const char *folder, const Team *before, const Team *after, Buffer *problem);
 /* Replaces all characters after putting a copy of team.ini into .crossplay/old. "before" is what
-   the file says now. The human has seen the rights of the new team. */
-bool setup_change(const char *folder, const Team *before, const Team *after, Buffer *problem);
+   the file says now. The human has seen the rights of the new team. When "copy" is not NULL,
+   it receives the path of the saved copy on success. */
+bool setup_change(const char *folder, const Team *before, const Team *after, Buffer *copy,
+                  Buffer *problem);
+/* Restores team.ini from the saved copy after a follow-up step failed. */
+void setup_change_back(const char *folder, const Team *before, const char *copy);
 
 #endif

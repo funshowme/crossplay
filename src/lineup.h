@@ -17,6 +17,8 @@ enum { LINEUP_IDEAS = 3 };
 
 /* What the button says. */
 const char *lineup_name(Lineup which);
+/* Finds a ready-made team by its name in one of the two languages, or returns -1. */
+int lineup_find(const char *name);
 /* Something to ask this team for. "several" is whether the team has more than one character. */
 const char *lineup_idea(Lineup which, size_t index, bool several);
 /* The ready-made team that has the most jobs in common with this one, in either language.

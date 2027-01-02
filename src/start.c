@@ -708,7 +708,7 @@ void start_draw(Start *start, Screen *screen, const Team *team, const char *fold
         const KeyHint narrow_hints[] = {
             {"Tab", T("換一隊", "next team"), -1},
             {"Enter", T("選這個", "choose"), -1},
-            {"Esc", T("取消", "cancel"), DO_ITEM + 3}
+            {"Esc", T("取消", "back"), DO_ITEM + 3}
         };
         if (hints_fit(wide_hints, sizeof(wide_hints) / sizeof(*wide_hints), block_w)) {
             draw_keys(screen, x0, y, x0 + block_w, wide_hints,

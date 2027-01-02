@@ -430,6 +430,27 @@ static void test_lineup_of(void)
     CHECK(lineup_of(&lower) == LINEUP_REPORT);
 }
 
+static void test_lineup_find(void)
+{
+    static const char *const zh[LINEUP_COUNT] = {
+        "寫程式", "做報告", "準備考試", "抓錯誤", "說故事"
+    };
+    static const char *const en[LINEUP_COUNT] = {
+        "Coding", "Report", "Exam", "Bug hunt", "Story"
+    };
+    static const char *const mixed[LINEUP_COUNT] = {
+        "CODING", "report", "ExAm", "BUG HUNT", "sToRy"
+    };
+    for (int i = 0; i < LINEUP_COUNT; i++) {
+        CHECK(lineup_find(zh[i]) == i);
+        CHECK(lineup_find(en[i]) == i);
+        CHECK(lineup_find(mixed[i]) == i);
+    }
+    CHECK(lineup_find("abc") == -1);
+    CHECK(lineup_find("") == -1);
+    CHECK(lineup_find(NULL) == -1);
+}
+
 static void test_ready_text(void)
 {
     for (int en = 0; en < 2; en++) {
@@ -767,6 +788,7 @@ int main(int argc, char **argv)
     test_make_matches_code();
     test_ready_backup();
     test_lineup_of();
+    test_lineup_find();
     test_ready_text();
     test_member();
     test_more_ais();

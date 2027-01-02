@@ -175,8 +175,40 @@ static bool archive_roster(const char *folder, const Buffer *old, Buffer *saved)
     return result == FILE_OK;
 }
 
-bool setup_change(const char *folder, const Team *before, const Team *after, Buffer *problem)
+/* Keeps at most one line break at the end so repeated switches do not pile up blank lines. */
+static void trim_blank_lines(Buffer *text)
 {
+    size_t end = text->size;
+    while (end > 0) {
+        size_t line = end;
+        if (line > 0 && text->data[line - 1] == '\n') {
+            line--;
+        }
+        if (line > 0 && text->data[line - 1] == '\r') {
+            line--;
+        }
+        size_t start = line;
+        while (start > 0 && (text->data[start - 1] == ' ' || text->data[start - 1] == '\t')) {
+            start--;
+        }
+        bool blank = start == 0 || text->data[start - 1] == '\n' || text->data[start - 1] == '\r';
+        if (!blank || line == end) {
+            break;
+        }
+        end = start;
+    }
+    text->size = end;
+    if (text->data != NULL) {
+        text->data[end] = '\0';
+    }
+}
+
+bool setup_change(const char *folder, const Team *before, const Team *after, Buffer *copy,
+                  Buffer *problem)
+{
+    if (copy != NULL) {
+        buffer_clear(copy);
+    }
     if (after->me == NULL || after->count == 0 || after->count > MAX_MEMBERS) {
         buffer_text(problem, T("請先填好你的名字和角色。", "Please enter your name and team first."));
         return false;
@@ -196,16 +228,21 @@ bool setup_change(const char *folder, const Team *before, const Team *after, Buf
     } else {
         Team empty = *before;
         empty.count = 0;
-        if (team_patch(&cleared, &old, before, &empty, problem)
-            && team_patch(&changed, &cleared, &empty, after, problem)) {
-            if (!archive_roster(folder, &old, &backup)) {
-                save_problem(problem);
-            } else if (!file_replace(roster, buffer_string(&changed), changed.size)) {
-                file_remove(backup.data);
-                save_problem(problem);
-            } else {
-                setup_agree(folder, after);
-                ok = true;
+        if (team_patch(&cleared, &old, before, &empty, problem)) {
+            trim_blank_lines(&cleared);
+            if (team_patch(&changed, &cleared, &empty, after, problem)) {
+                if (!archive_roster(folder, &old, &backup)) {
+                    save_problem(problem);
+                } else if (!file_replace(roster, buffer_string(&changed), changed.size)) {
+                    file_remove(backup.data);
+                    save_problem(problem);
+                } else {
+                    setup_agree(folder, after);
+                    if (copy != NULL) {
+                        buffer_text(copy, backup.data);
+                    }
+                    ok = true;
+                }
             }
         }
     }
@@ -215,6 +252,22 @@ bool setup_change(const char *folder, const Team *before, const Team *after, Buf
     buffer_free(&old);
     free(roster);
     return ok;
+}
+
+void setup_change_back(const char *folder, const Team *before, const char *copy)
+{
+    if (copy == NULL || *copy == '\0') {
+        return;
+    }
+    char *roster = data_path(folder, "/team.ini");
+    Buffer old = {0};
+    if (!linked(folder, roster) && !file_is_link(copy) && file_read(copy, &old) == FILE_OK
+        && file_replace(roster, buffer_string(&old), old.size)) {
+        file_remove(copy);
+        setup_agree(folder, before);
+    }
+    buffer_free(&old);
+    free(roster);
 }
 
 bool setup_begin(const char *folder, const Team *team, Buffer *problem)

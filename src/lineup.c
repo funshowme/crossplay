@@ -251,6 +251,23 @@ const char *lineup_name(Lineup which)
     return lineup_names[which][lang_english ? 1 : 0];
 }
 
+int lineup_find(const char *name)
+{
+    if (name == NULL || *name == '\0') {
+        return -1;
+    }
+    size_t length = strlen(name);
+    for (int i = 0; i < LINEUP_COUNT; i++) {
+        for (int en = 0; en < 2; en++) {
+            const char *label = lineup_names[i][en];
+            if (strlen(label) == length && text_same(label, name, length)) {
+                return i;
+            }
+        }
+    }
+    return -1;
+}
+
 const char *lineup_idea(Lineup which, size_t index, bool several)
 {
     if ((int)which < 0 || (int)which >= LINEUP_COUNT || index >= LINEUP_IDEAS) {

@@ -491,10 +491,15 @@ static void draw_open_popup(Tui *tui)
     draw_keys(screen, inside.x, box.y + box.height - 2, inside.x + inside.width, hints, count);
 }
 
+static bool is_usable(const Tui *tui)
+{
+    return tui->width >= LEAST_WIDTH && tui->height >= LEAST_HEIGHT;
+}
+
 static void draw(Tui *tui)
 {
     Screen *screen = &tui->screen;
-    bool usable = tui->width >= LEAST_WIDTH && tui->height >= LEAST_HEIGHT;
+    bool usable = is_usable(tui);
     screen_clear(screen, tui->width, tui->height);
     if (!usable) {
         view_draw_text(screen, 0, 0, tui->width, T("視窗太小了，請拉大一點。",
@@ -793,25 +798,6 @@ static void close_team(Tui *tui)
     tui->popup = POPUP_NONE;
 }
 
-static int find_lineup(const char *name)
-{
-    bool saved = lang_english;
-    size_t length = strlen(name);
-    int found = -1;
-    for (int en = 0; en < 2 && found < 0; en++) {
-        lang_english = en != 0;
-        for (int i = 0; i < LINEUP_COUNT; i++) {
-            const char *label = lineup_name((Lineup)i);
-            if (strlen(label) == length && text_same(label, name, length)) {
-                found = i;
-                break;
-            }
-        }
-    }
-    lang_english = saved;
-    return found;
-}
-
 static bool open_team(Tui *tui, const char *name)
 {
     if (tui->room->speaker >= 0) {
@@ -821,7 +807,7 @@ static bool open_team(Tui *tui, const char *name)
     }
     Lineup which = lineup_of(&tui->room->team);
     if (*name != '\0') {
-        int found = find_lineup(name);
+        int found = lineup_find(name);
         if (found < 0) {
             set_hint(tui, T("沒有這一隊。打 /team 看看有哪些",
                             "There is no such team. Type /team to see them"));
@@ -1212,9 +1198,7 @@ static void use_team(Tui *tui, const Key *key, int what, bool pasted)
             tui->target = -1;
             tui->chosen = false;
             tui->idea = 0;
-            tui->history = SIZE_MAX;
-            free(tui->draft);
-            tui->draft = NULL;
+            set_editor(tui, "");
             set_hint(tui, T("換成新的隊伍了。之前的對話收在 .crossplay/old",
                             "This is the new team. The old conversation is in .crossplay/old"));
         }
@@ -1270,6 +1254,10 @@ static void handle_key(Tui *tui, const Key *key, bool more)
     }
     if (key->kind == KEY_REDRAW) {
         screen_forget(&tui->screen);
+        return;
+    }
+    if (!is_usable(tui) && key->kind == KEY_ENTER
+        && (tui->page != PAGE_CHAT || tui->popup != POPUP_NONE)) {
         return;
     }
     /* Some terminals do not say that text is pasted, but then it arrives in one piece. Only

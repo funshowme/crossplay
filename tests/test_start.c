@@ -747,6 +747,7 @@ static void test_start_switching(void)
                                 NULL, NULL));
                 CHECK(fake_find(&t, en ? "Use this team" : "換成這一隊", NULL, NULL));
                 CHECK(fake_find(&t, en ? "Cancel" : "取消", NULL, NULL));
+                CHECK(fake_find(&t, "Esc", NULL, NULL));
                 CHECK(!fake_find(&t, en ? "Everybody will call you" : "大家會叫你", NULL, NULL));
                 CHECK(!fake_find(&t, en ? "Change it" : "改一下", NULL, NULL));
                 CHECK(!fake_find(&t, en ? "Make my own" : "自己從頭創", NULL, NULL));

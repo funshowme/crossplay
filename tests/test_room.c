@@ -1999,14 +1999,15 @@ static void test_change_team(void)
         "max_turns = 5\n"
         "timeout_minutes = 30\n"
         "; keep this line\n\n"
-        "[小艾]\nai = claude\nrole = 產品經理\ncan = run\n"
-        "[阿德]\nai = codex\nrole = 工程師\ncan = edit\n";
+        "[小艾]\n# member comment\nai = claude\nrole = 產品經理\ncan = run\n\n"
+        "[阿德]\nai = codex\nrole = 工程師\ncan = edit\n; end comment\n";
     begin("setup-change", initial);
     end();
     Team before = {0};
     Team story = {0};
     Team report = {0};
     Buffer problem = {0};
+    Buffer copy = {0};
     read_team(&before);
     CHECK(team_parse(&story,
                      "me = Alex\nmax_turns = 5\ntimeout_minutes = 30\n"
@@ -2018,21 +2019,22 @@ static void test_change_team(void)
                      "me = Alex\nmax_turns = 5\ntimeout_minutes = 30\n"
                      "[小艾]\nai = claude\nrole = 企劃\ncan = edit\n",
                      &problem));
-    CHECK(setup_change(folder, &before, &story, &problem));
+    CHECK(setup_change(folder, &before, &story, &copy, &problem));
     CHECK_TEXT(buffer_string(&problem), "");
+    CHECK(copy.size != 0);
     Buffer saved_old = {0};
     CHECK(count_old("team-", &saved_old) == 1);
     CHECK(saved_old.size == strlen(initial)
           && memcmp(saved_old.data, initial, saved_old.size) == 0);
     buffer_free(&saved_old);
 
-    Buffer now = read_text(".crossplay/team.ini");
-    CHECK(strstr(now.data, "# my notes\n") != NULL);
-    CHECK(strstr(now.data, "; keep this line\n") != NULL);
-    CHECK(strstr(now.data, "me = Alex\n") != NULL && strstr(now.data, "max_turns = 5\n") != NULL
-          && strstr(now.data, "timeout_minutes = 30\n") != NULL);
-    CHECK(strstr(now.data, "產品經理") == NULL && strstr(now.data, "說書人") != NULL);
-    buffer_free(&now);
+    Buffer first_story = read_text(".crossplay/team.ini");
+    CHECK(strstr(first_story.data, "# my notes\n") != NULL);
+    CHECK(strstr(first_story.data, "; keep this line\n") != NULL);
+    CHECK(strstr(first_story.data, "me = Alex\n") != NULL
+          && strstr(first_story.data, "max_turns = 5\n") != NULL
+          && strstr(first_story.data, "timeout_minutes = 30\n") != NULL);
+    CHECK(strstr(first_story.data, "產品經理") == NULL && strstr(first_story.data, "說書人") != NULL);
     Team loaded = {0};
     CHECK(setup_project(folder, false, &loaded) == SETUP_READY && loaded.count == 3);
     for (size_t i = 0; i < loaded.count; i++) {
@@ -2040,14 +2042,31 @@ static void test_change_team(void)
     }
     team_free(&loaded);
 
-    /* Switching twice in the same second keeps both backups in .crossplay/old. */
-    CHECK(setup_change(folder, &story, &report, &problem));
+    /* Switching back and forth in the same second keeps copies and adds no extra blank lines. */
+    CHECK(setup_change(folder, &story, &report, NULL, &problem));
     CHECK(count_old("team-", NULL) == 2);
+    CHECK(setup_change(folder, &report, &story, NULL, &problem));
+    check_file(".crossplay/team.ini", first_story.data);
+    buffer_free(&first_story);
+
+    /* CRLF files also avoid piling up blank lines across repeated switches. */
+    const char *crlf =
+        "\xef\xbb\xbf# notes\r\nme = Alex\r\nmax_turns = 5\r\ntimeout_minutes = 30\r\n\r\n"
+        "[小艾]\r\nai = claude\r\nrole = 產品經理\r\ncan = run\r\n"
+        "[阿德]\r\nai = codex\r\nrole = 工程師\r\ncan = edit\r\n";
+    begin("change-crlf", crlf);
+    end();
+    CHECK(setup_change(folder, &before, &story, NULL, &problem));
+    Buffer crlf_story = read_text(".crossplay/team.ini");
+    CHECK(setup_change(folder, &story, &report, NULL, &problem));
+    CHECK(setup_change(folder, &report, &story, NULL, &problem));
+    check_file(".crossplay/team.ini", crlf_story.data);
+    buffer_free(&crlf_story);
 
     /* Failure cases must leave team.ini untouched. */
     Buffer keep = read_text(".crossplay/team.ini");
     Team wrong = before;
-    CHECK(!setup_change(folder, &wrong, &story, &problem) && problem.size != 0);
+    CHECK(!setup_change(folder, &wrong, &story, NULL, &problem) && problem.size != 0);
     check_file(".crossplay/team.ini", keep.data);
     buffer_clear(&problem);
     buffer_free(&keep);
@@ -2055,7 +2074,7 @@ static void test_change_team(void)
     begin("change-old-file", initial);
     end();
     write_text(".crossplay/old", "not a folder\n");
-    CHECK(!setup_change(folder, &before, &story, &problem) && problem.size != 0);
+    CHECK(!setup_change(folder, &before, &story, NULL, &problem) && problem.size != 0);
     check_file(".crossplay/team.ini", initial);
     buffer_clear(&problem);
 
@@ -2065,7 +2084,7 @@ static void test_change_team(void)
     char *roster = path_of(".crossplay/team.ini");
     char *real = path_of("real.ini");
     CHECK(rename(roster, real) == 0 && symlink("../real.ini", roster) == 0);
-    CHECK(!setup_change(folder, &before, &story, &problem) && problem.size != 0);
+    CHECK(!setup_change(folder, &before, &story, NULL, &problem) && problem.size != 0);
     check_file("real.ini", initial);
     free(roster);
     free(real);
@@ -2098,7 +2117,8 @@ static void test_change_team(void)
     run();
     team_free(&busy);
 
-    /* Removing chat.jsonl makes room_restart fail, so team.ini must roll back cleanly. */
+    /* Removing chat.jsonl makes room_restart fail: team.ini is restored byte-for-byte with
+       nothing left behind in .crossplay/old. */
     Buffer chat_copy = read_text(".crossplay/chat.jsonl");
     char *chat_path = path_of(".crossplay/chat.jsonl");
     file_remove(chat_path);
@@ -2107,6 +2127,8 @@ static void test_change_team(void)
                      &problem));
     CHECK(!room_change_team(&room, &rollback, &problem) && problem.size != 0);
     CHECK(rollback.count == 1 && room.team.count == 2);
+    check_file(".crossplay/team.ini", initial);
+    CHECK(count_old("team-", NULL) == 0);
     Team after_fail = {0};
     CHECK(setup_project(folder, false, &after_fail) == SETUP_READY && after_fail.count == 2
           && strcmp(after_fail.members[0].role, "產品經理") == 0);
@@ -2123,7 +2145,7 @@ static void test_change_team(void)
     CHECK_TEXT(room.team.me, "Alex");
     CHECK(room.team.max_turns == 5 && room.team.timeout_minutes == 30);
     CHECK(room.memory[0][0].session == NULL);
-    CHECK(count_old("chat-", NULL) == 1 && count_old("team-", NULL) >= 1);
+    CHECK(count_old("chat-", NULL) == 1 && count_old("team-", NULL) == 1);
     team_free(&rollback);
 
     write_text("mock/claude-3.txt", "新故事");
@@ -2134,6 +2156,7 @@ static void test_change_team(void)
     team_free(&before);
     team_free(&story);
     team_free(&report);
+    buffer_free(&copy);
     buffer_free(&problem);
 }
 
