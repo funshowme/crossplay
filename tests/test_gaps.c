@@ -11,6 +11,7 @@
 #include "form.h"
 #include "json.h"
 #include "lang.h"
+#include "process.h"
 #include "room.h"
 #include "screen.h"
 #include "side.h"
@@ -551,6 +552,9 @@ int main(int argc, char **argv)
     if (argc != 2) {
         return 2;
     }
+    /* A room remembers in the home folder what the human agreed to. Keep out of the real one. */
+    process_setenv("HOME", argv[1]);
+    process_setenv("USERPROFILE", argv[1]);
     test_editor_gaps();
     test_view_gaps();
     test_side_gaps();

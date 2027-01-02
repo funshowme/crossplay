@@ -141,7 +141,7 @@ static void add_list(Buffer *line, const char *name, const List *list)
     buffer_text(line, "]");
 }
 
-static char *time_text(const char *format)
+char *chat_time(const char *format)
 {
     time_t now = time(NULL);
     struct tm local;
@@ -156,7 +156,7 @@ static char *time_text(const char *format)
 
 void chat_add(Chat *chat, Message message)
 {
-    message.time = time_text("%Y-%m-%d %H:%M:%S");
+    message.time = chat_time("%Y-%m-%d %H:%M:%S");
     Buffer line = {0};
     buffer_text(&line, "{");
     add_field(&line, "time", message.time);
@@ -198,7 +198,7 @@ bool chat_restart(Chat *chat)
     if (chat->count == 0) {
         return true;
     }
-    char *now = time_text("%Y%m%d-%H%M%S");
+    char *now = chat_time("%Y%m%d-%H%M%S");
     char *old = path_of(chat, "old");
     char *from = path_of(chat, "chat.jsonl");
     Buffer to = {0};

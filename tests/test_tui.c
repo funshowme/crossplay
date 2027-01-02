@@ -352,7 +352,7 @@ static void test_first_time(void)
     begin("first", "claude codex agy");
     write_text("mock/codex.txt", "嗨 Sam，我是阿德");
     static const Step steps[] = {
-        {"先用這一隊，馬上開始聊？\n● 小艾  產品經理\n● 阿德  工程師\n● 小吉  測試員\n"
+        {"想做什麼？選一隊，馬上開始聊\n● 小艾  產品經理\n● 阿德  工程師\n● 小吉  測試員\n"
          "可以改檔案，也能執行指令\n也能在沙箱裡\n大家會叫你 Sam\nEsc 離開，什麼都不會存",
          ENTER, nothing_saved},
         {"大家到齊了\n傳給 小艾\n你是 Sam", "@阿德 你好" ENTER, NULL},
@@ -397,7 +397,7 @@ static void test_first_time(void)
 
     begin("first-left", "claude codex");
     static const Step left[] = {
-        {"先用這一隊", ESCAPE, NULL},
+        {"想做什麼？選一隊", ESCAPE, NULL},
         {NULL, NULL, NULL}
     };
     CHECK(play(left) == EXIT_STOPPED);
@@ -486,13 +486,13 @@ static void test_sizes(void)
 {
     begin("sizes", "claude");
     static const Step steps[] = {
-        {"先用這一隊", "", make_tiny},
-        {"視窗太小了，請拉大一點。\n!先用這一隊", "", make_small},
-        {"先用這一隊\n!視窗太小了", OWN, NULL},
+        {"想做什麼？選一隊", "", make_tiny},
+        {"視窗太小了，請拉大一點。\n!想做什麼？選一隊", "", make_small},
+        {"想做什麼？選一隊\n!視窗太小了", OWN, NULL},
         {"─ 新角色 ─", CTRL_U "小明", make_tiny},
         {"視窗太小了，請拉大一點。\n!新角色", "", make_usual},
         {"─ 新角色 ─\n名字    小明", CTRL_C, NULL},
-        {"先用這一隊\n!小明", CTRL_C, NULL},
+        {"想做什麼？選一隊\n!小明", CTRL_C, NULL},
         {NULL, NULL, NULL}
     };
     CHECK(play(steps) == EXIT_STOPPED);
@@ -1019,7 +1019,7 @@ static void test_new_ai(void)
     begin("new-team", "claude");
     install_gemini();
     static const Step first[] = {
-        {"這台電腦有 Claude 和 Gemini CLI，一家扮演一個角色。\n提醒：Gemini CLI 執行指令前可能沒有檢查\n"
+        {"!一家扮演一個角色\n提醒：Gemini CLI 執行指令前可能沒有檢查\n"
          "不放心的話，選「改一下」", CTRL_C, NULL},
         {NULL, NULL, NULL}
     };
@@ -1507,6 +1507,224 @@ static void test_ideas(void)
     CHECK(play(one) == 0);
 }
 
+/* Tab on the first page picks the report team, and its rights are saved. */
+static void test_team_switch(void)
+{
+    begin("team-switch", "claude codex agy");
+    static const Step steps[] = {
+        {"想做什麼？選一隊", TAB, NULL},
+        {"企劃\n撰稿人\n審稿人\n換一隊", ENTER, NULL},
+        {"大家到齊了\n傳給 小艾", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(steps) == 0);
+    Buffer roster = read_text(".crossplay/team.ini");
+    CHECK(strstr(roster.data, "[小艾]\nai = claude\nrole = 企劃\n"
+                              "persona = 訂大綱，分配誰寫哪一段\ncan = edit\n") != NULL);
+    CHECK(strstr(roster.data, "[阿德]\nai = codex\nrole = 撰稿人\n"
+                              "persona = 寫得通順，不講空話\ncan = edit\n") != NULL);
+    CHECK(strstr(roster.data, "[小吉]\nai = agy\nrole = 審稿人\n"
+                              "persona = 挑錯，問這句有沒有根據\ncan = read\n") != NULL);
+    CHECK(strstr(roster.data, "can = run\n") == NULL);
+    buffer_free(&roster);
+}
+
+/* Without touching Tab, Enter still starts the coding team. */
+static void test_team_default(void)
+{
+    begin("team-default", "claude codex agy");
+    static const Step steps[] = {
+        {"想做什麼？選一隊", ENTER, NULL},
+        {"大家到齊了\n傳給 小艾\n做一個猜數字的網頁遊戲", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(steps) == 0);
+    Buffer roster = read_text(".crossplay/team.ini");
+    CHECK(strstr(roster.data, "[小艾]\nai = claude\nrole = 產品經理\n"
+                              "persona = 先想清楚，再請大家動手\ncan = run\n") != NULL);
+    CHECK(strstr(roster.data, "[阿德]\nai = codex\nrole = 工程師\n"
+                              "persona = 寫程式，先說打算怎麼做\ncan = run\n") != NULL);
+    CHECK(strstr(roster.data, "[小吉]\nai = agy\nrole = 測試員\n"
+                              "persona = 實際試用，找出問題\ncan = run\n") != NULL);
+    buffer_free(&roster);
+}
+
+/* A changed character survives switching to another team and back. */
+static void test_team_keeps_edits(void)
+{
+    begin("team-keeps-edits", "claude codex agy");
+    static const Step steps[] = {
+        {"想做什麼？選一隊", UP, NULL},
+        {"改這個", ENTER, NULL},
+        {"─ 改角色 ─\n名字    小艾", CTRL_U "小明" ENTER, NULL},
+        {"小明  產品經理\n!小艾  產品經理", TAB, NULL},
+        {"企劃\n!小明", BACKTAB, NULL},
+        {"小明  產品經理", ENTER, NULL},
+        {"大家到齊了\n傳給 小明", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(steps) == 0);
+    CHECK(contains(".crossplay/team.ini", "[小明]\nai = claude\nrole = 產品經理\n"));
+    CHECK(!contains(".crossplay/team.ini", "[小艾]"));
+}
+
+/* The ideas come from the team of the chat room, also after opening it again. */
+static void test_team_ideas_after_reopen(void)
+{
+    begin("team-ideas", "claude codex agy");
+    static const Step first[] = {
+        {"想做什麼？選一隊", TAB, NULL},
+        {"企劃", ENTER, NULL},
+        {"大家到齊了。想做什麼？\n我要交一份報告，先幫我訂大綱\n"
+         "看一下這個資料夾的資料，整理成一頁重點\n看看我寫的報告，哪裡需要證據",
+         "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(first) == 0);
+    CHECK(contains(".crossplay/team.ini", "role = 企劃\n"));
+    static const Step again[] = {
+        {"大家到齊了。想做什麼？\n我要交一份報告，先幫我訂大綱\n"
+         "看一下這個資料夾的資料，整理成一頁重點\n看看我寫的報告，哪裡需要證據",
+         "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(again) == 0);
+}
+
+static void check_no_user_card(void)
+{
+    CHECK(!visible("● 小艾") && !visible("▸ 小艾"));
+}
+
+/* Nobody on any team gets the human's name, even when the human is called 小艾. */
+static void test_team_user_name(void)
+{
+    begin("team-user-name", "claude codex agy");
+    write_text("home/.crossplayrc", "{\"me\":\"小艾\"}\n");
+    static const Step steps[] = {
+        {"想做什麼？選一隊\n大家會叫你 小艾", TAB, check_no_user_card},
+        {"企劃", TAB, check_no_user_card},
+        {"老師", TAB, check_no_user_card},
+        {"偵探", TAB, check_no_user_card},
+        {"說書人", ESCAPE, check_no_user_card},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(steps) == EXIT_STOPPED);
+}
+
+/* Pasted keys do nothing on the first page. */
+static void test_team_paste_tab(void)
+{
+    begin("team-paste", "claude codex agy");
+    static const Step steps[] = {
+        {"想做什麼？選一隊\n產品經理", PASTE(TAB), NULL},
+        {"想做什麼？選一隊\n產品經理\n!企劃", TAB, NULL},
+        {"企劃\n!產品經理", ESCAPE, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(steps) == EXIT_STOPPED);
+}
+
+/* /team in an open chat: cancel, Tab+Enter, click, card ignored, arguments, Story rights,
+   busy refusal and no-AI hint. */
+static void test_chat_team_command(void)
+{
+    begin("chat-team", "claude codex agy");
+    write_text("mock/claude-1.txt", "!wait go-1\n好的");
+    static const Step steps[] = {
+        {"想做什麼？選一隊", ENTER, NULL},
+        {"大家到齊了\n傳給 小艾", "先聊一句" ENTER, NULL},
+        {"正在想…", "/team" ENTER, NULL},
+        {"還有人在回答，請先按 Esc 停止\n!換成哪一隊？", "", let_go},
+        {"說了 1 次\n    好的", TAB, NULL},
+        {"傳給 阿德", "/team abc" ENTER, NULL},
+        {"沒有這一隊。打 /team 看看有哪些\n│ /team abc", CTRL_U "/team" ENTER, NULL},
+        /* Opens on Coding with focus on Cancel, so Enter leaves without switching. */
+        {"換成哪一隊？\n產品經理\n現在的對話會收起來\n!大家會叫你", ENTER, NULL},
+        {"!換成哪一隊？\n    好的", "/team" ENTER, NULL},
+        {"換成哪一隊？", CLICK "阿德", NULL},
+        {"換成哪一隊？", ESCAPE, NULL},
+        {"!換成哪一隊？\n    好的", "/team 做報告" ENTER, NULL},
+        {"換成哪一隊？\n企劃\n撰稿人\n審稿人", ESCAPE, NULL},
+        {"!換成哪一隊？\n    好的", "/team REPORT" ENTER, NULL},
+        {"換成哪一隊？\n企劃", CLICK "換成這一隊", NULL},
+        {"!換成哪一隊？\n換成新的隊伍了。之前的對話收在 .crossplay/old\n"
+         "大家到齊了\n我要交一份報告，先幫我訂大綱\n傳給 小艾", "/team" ENTER, NULL},
+        /* Opens on Report (lineup_of); three Tabs land on Story and focus moves to Use. */
+        {"換成哪一隊？\n企劃", TAB TAB TAB, NULL},
+        {"說書人\n主角\n搗蛋鬼", ENTER, NULL},
+        {"!換成哪一隊？\n換成新的隊伍了。之前的對話收在 .crossplay/old\n"
+         "說一個在海底城市的冒險故事", "/help" ENTER, NULL},
+        {"/team       換成另一隊", ESCAPE "/", NULL},
+        {"/team        換成另一隊", ESCAPE "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(steps) == 0);
+    Buffer roster = read_text(".crossplay/team.ini");
+    CHECK(strstr(roster.data, "role = 說書人\n") != NULL
+          && strstr(roster.data, "role = 主角\n") != NULL
+          && strstr(roster.data, "role = 搗蛋鬼\n") != NULL);
+    CHECK(strstr(roster.data, "can = read\n") != NULL
+          && strstr(roster.data, "can = edit\n") == NULL
+          && strstr(roster.data, "can = run\n") == NULL);
+    buffer_free(&roster);
+
+    /* Reopening the project needs no consent screen again. */
+    static const Step again[] = {
+        {"大家到齊了\n說一個在海底城市的冒險故事\n!你還沒有同意過", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(again) == 0);
+}
+
+static void wait_briefly(void)
+{
+    process_sleep(200);
+}
+
+/* Without any installed AI, /team refuses instead of opening an empty screen. */
+static void test_chat_team_no_ai(void)
+{
+    begin("chat-team-no-ai", "");
+    use_roster("me = Sam\n[小艾]\nai = custom\ncommand = echo hi\n");
+    home_allow(folder, "小艾 custom read command=echo hi\n");
+    static const Step no_ai[] = {
+        {"傳給 小艾", "/team" ENTER, NULL},
+        {"這台電腦找不到 AI，沒辦法配一隊\n!換成哪一隊？", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(no_ai) == 0);
+}
+
+/* Enter agrees to nothing while the window is too small to show it. */
+static void test_too_small(void)
+{
+    begin("first-tiny", "claude codex agy");
+    static const Step tiny_later[] = {
+        {"想做什麼？選一隊", "", make_tiny},
+        {"視窗太小了", ENTER, NULL},
+        {"視窗太小了", ESCAPE, wait_briefly},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(tiny_later) == EXIT_STOPPED);
+    CHECK(!exists(".crossplay/team.ini"));
+    make_usual();
+
+    /* The first Enter would open a table that nobody can see, and the second one would save it. */
+    begin("first-always-tiny", "claude codex agy");
+    columns = 30;
+    screen_rows = 8;
+    static const Step always_tiny[] = {
+        {"視窗太小了", ENTER, NULL},
+        {"視窗太小了", ENTER, wait_briefly},
+        {"視窗太小了", ESCAPE, wait_briefly},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(always_tiny) == EXIT_STOPPED);
+    CHECK(!exists(".crossplay/team.ini"));
+    make_usual();
+}
+
 static void nothing_copied(void)
 {
     CHECK(window.clipboard.size == 0);
@@ -1688,7 +1906,7 @@ static void test_no_ai(void)
     Buffer command = {0};
     buffer_format(&command, "\"%s\"" ENTER, mock);
     const Step steps[] = {
-        {"先創一個角色\n!先用這一隊", ENTER, NULL},
+        {"先創一個角色\n!想做什麼？選一隊", ENTER, NULL},
         {"─ 新角色 ─\n指令    例如 ollama run", ENTER, NULL},
         {"請寫要執行的指令", command.data, NULL},
         {"傳給 小艾", "你好" ENTER, NULL},
@@ -1882,8 +2100,9 @@ static void test_english(const char *root)
     write_text("mock/codex.txt",
                "!usage {\"input_tokens\":800,\"output_tokens\":19}\nHi Sam, Ade here.");
     static const Step steps[] = {
-        {"Start with this team?\nKay  Product manager\nAde  Engineer\nGigi  Tester\n"
-         "can change files and run commands\nEverybody will call you Sam\nEsc leave without saving",
+        {"What would you like to do? Pick a team and start\nKay  Product manager\n"
+         "Ade  Engineer\nGigi  Tester\ncan change files and run commands\n"
+         "Everybody will call you Sam\nEsc leave without saving",
          OWN, NULL},
         {"─ New character ─\nOnce you save, in\ncan change files and run commands.\nEsc cancel",
          CTRL_U "sam" ENTER, NULL},
@@ -1892,7 +2111,9 @@ static void test_english(const char *root)
         {"calm and direct\ncan only read files.", ENTER, NULL},
         {"To Kay\nF1 help", "Hi Kay" ENTER, NULL},
         {"  Hello Sam, ready to help.\n!Esc stop", "/help" ENTER, NULL},
-        {"  /quit       leave.", ESCAPE "/who" ENTER, NULL},
+        {"  /team       change to another team", DOWN, NULL},
+        {"  /quit       leave.", ESCAPE "/team Story" ENTER, NULL},
+        {"Which team would you like?\nNarrator\nThis chat is put away", ESCAPE "/who" ENTER, NULL},
         {"1 answer · input 1,500, output 42 tokens", ESCAPE "/add" ENTER, NULL},
         {"─ New character ─", CTRL_U "kay" ENTER, NULL},
         {"Somebody already has this name", CTRL_U "Ade" DOWN CTRL_U ENTER, NULL},
@@ -1976,6 +2197,15 @@ int main(int argc, char **argv)
     test_command_file();
     test_menu();
     test_ideas();
+    test_team_switch();
+    test_team_default();
+    test_team_keeps_edits();
+    test_team_ideas_after_reopen();
+    test_team_user_name();
+    test_team_paste_tab();
+    test_chat_team_command();
+    test_chat_team_no_ai();
+    test_too_small();
     test_looking_back();
     test_long_work();
     test_failed_command();

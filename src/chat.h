@@ -31,6 +31,8 @@ bool chat_open(Chat *chat, const char *folder);
 void chat_add(Chat *chat, Message message);
 /* Moves the conversation to .crossplay/old and starts an empty one. */
 bool chat_restart(Chat *chat);
+/* Formats the current local time with strftime. The caller frees it. */
+char *chat_time(const char *format);
 void chat_close(Chat *chat);
 
 #endif

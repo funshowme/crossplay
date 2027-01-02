@@ -50,6 +50,7 @@ static const char help_chinese[] =
     "  /add        再加一個角色，馬上就能一起聊\n"
     "  /edit       改角色的設定，或讓角色離開，例如 /edit 小艾\n"
     "  /permission 調整每個角色能做什麼\n"
+    "  /team       換成另一隊，現在的對話會先收起來\n"
     "  /name       改大家怎麼叫你\n"
     "  /new        收起現在的對話，重新開始\n"
     "  /stop       和 Esc 一樣\n"
@@ -74,6 +75,7 @@ static const char help_english[] =
     "  /add        make another character, who can join at once\n"
     "  /edit       change or remove a character, for example /edit Kay\n"
     "  /permission choose what everybody may do\n"
+    "  /team       change to another team and put this chat away\n"
     "  /name       change what everybody calls you\n"
     "  /new        put this conversation away and start a new one\n"
     "  /stop       the same as Esc\n"
@@ -83,7 +85,7 @@ static const char help_english[] =
 typedef enum { PAGE_CHAT, PAGE_START, PAGE_AGREE } Page;
 
 /* What covers the chat until it is closed. */
-typedef enum { POPUP_NONE, POPUP_HELP, POPUP_WHO, POPUP_FORM, POPUP_ALLOW } Popup;
+typedef enum { POPUP_NONE, POPUP_HELP, POPUP_WHO, POPUP_FORM, POPUP_ALLOW, POPUP_TEAM } Popup;
 
 typedef struct {
     Page page;
@@ -99,6 +101,9 @@ typedef struct {
     Menu menu;
     Editor editor;
     Start start;
+    Team ready[LINEUP_COUNT];   /* the teams that are not on the page, as the human left them */
+    bool made[LINEUP_COUNT];
+    Lineup shown;               /* the one that is in the room */
     Team nobody;            /* only the settings, for the human who wants to make their own team */
     Agree agree;
     bool done;              /* the page before the chat room got its answer */
@@ -141,16 +146,10 @@ static void set_hint_about(Tui *tui, const char *format, const char *name)
     buffer_free(&text);
 }
 
-enum { IDEA_COUNT = 3 };
-
 /* Something to begin with. */
 static const char *idea(const Tui *tui, size_t index)
 {
-    bool several = tui->room->team.count > 1;
-    return index == 0 ? T("做一個猜數字的網頁遊戲", "Make a number guessing game as a web page")
-        : index == 1 ? T("看一下這個資料夾，告訴我裡面有什麼", "Look at this folder and tell me what is in it")
-        : several ? T("幫我想五個專題題目，你們互相討論", "Find five ideas for a project and discuss them")
-        : T("幫我想五個專題題目", "Find five ideas for a project");
+    return lineup_idea(lineup_of(&tui->room->team), index, tui->room->team.count > 1);
 }
 
 static bool has_ideas(const Tui *tui)
@@ -336,7 +335,7 @@ static void draw_ideas(Tui *tui, Area area)
 {
     Screen *screen = &tui->screen;
     const Team *team = &tui->room->team;
-    bool roomy = area.height >= IDEA_COUNT + 5;
+    bool roomy = area.height >= LINEUP_IDEAS + 5;
     int y = area.y + (area.height > 16 ? (area.height - 8) / 2 : area.height > 8 ? 1 : 0);
     int widest = 0;
     Buffer title = {0};
@@ -357,12 +356,12 @@ static void draw_ideas(Tui *tui, Area area)
                  COLOR_DIM);
         y += 2;
     }
-    for (size_t i = 0; i < IDEA_COUNT; i++) {
+    for (size_t i = 0; i < LINEUP_IDEAS; i++) {
         int width = text_width(idea(tui, i), strlen(idea(tui, i)));
         widest = width > widest ? width : widest;
     }
     int width = widest + 4 < 50 ? 50 : widest + 4;
-    for (size_t i = 0; i < IDEA_COUNT; i++) {
+    for (size_t i = 0; i < LINEUP_IDEAS; i++) {
         bool picked = tui->idea == i;
         Area line = {area.x - 1, y++, width < area.width + 2 ? width : area.width + 2, 1};
         if (picked) {
@@ -492,10 +491,15 @@ static void draw_open_popup(Tui *tui)
     draw_keys(screen, inside.x, box.y + box.height - 2, inside.x + inside.width, hints, count);
 }
 
+static bool is_usable(const Tui *tui)
+{
+    return tui->width >= LEAST_WIDTH && tui->height >= LEAST_HEIGHT;
+}
+
 static void draw(Tui *tui)
 {
     Screen *screen = &tui->screen;
-    bool usable = tui->width >= LEAST_WIDTH && tui->height >= LEAST_HEIGHT;
+    bool usable = is_usable(tui);
     screen_clear(screen, tui->width, tui->height);
     if (!usable) {
         view_draw_text(screen, 0, 0, tui->width, T("視窗太小了，請拉大一點。",
@@ -505,6 +509,9 @@ static void draw(Tui *tui)
                    tui->problem.size == 0 ? NULL : tui->problem.data);
     } else if (tui->page == PAGE_AGREE) {
         agree_draw(&tui->agree, screen, &tui->room->team, tui->room->folder);
+    } else if (tui->popup == POPUP_TEAM) {
+        start_draw(&tui->start, screen, &tui->ready[tui->start.which], tui->room->folder,
+                   tui->problem.size == 0 ? NULL : tui->problem.data);
     } else {
         draw_chat(tui);
     }
@@ -512,7 +519,7 @@ static void draw(Tui *tui)
         form_draw(&tui->form, screen, tui->room->folder);
     } else if (usable && tui->popup == POPUP_ALLOW) {
         allow_draw(&tui->allow, screen, tui->room);
-    } else if (usable && tui->popup != POPUP_NONE) {
+    } else if (usable && tui->popup != POPUP_NONE && tui->popup != POPUP_TEAM) {
         draw_open_popup(tui);
     }
     Buffer out = {0};
@@ -760,6 +767,67 @@ static bool change_rights(Tui *tui, const char *name)
     return true;
 }
 
+static void free_ready(Tui *tui)
+{
+    for (int i = 0; i < LINEUP_COUNT; i++) {
+        team_free(&tui->ready[i]);
+        tui->made[i] = false;
+    }
+}
+
+static bool prepare_ready(Tui *tui, Lineup which)
+{
+    if (tui->made[which]) {
+        return tui->ready[which].count != 0;
+    }
+    Team *team = &tui->ready[which];
+    *team = (Team){
+        .me = copy_text(tui->room->team.me),
+        .max_turns = tui->room->team.max_turns,
+        .timeout_minutes = tui->room->team.timeout_minutes
+    };
+    bool ok = lineup_make_ready(team, which);
+    tui->made[which] = true;
+    return ok;
+}
+
+static void close_team(Tui *tui)
+{
+    free_ready(tui);
+    buffer_clear(&tui->problem);
+    tui->popup = POPUP_NONE;
+}
+
+static bool open_team(Tui *tui, const char *name)
+{
+    if (tui->room->speaker >= 0) {
+        set_hint(tui, T("還有人在回答，請先按 Esc 停止",
+                        "Somebody is still answering. Press Esc first"));
+        return true;
+    }
+    Lineup which = lineup_of(&tui->room->team);
+    if (*name != '\0') {
+        int found = lineup_find(name);
+        if (found < 0) {
+            set_hint(tui, T("沒有這一隊。打 /team 看看有哪些",
+                            "There is no such team. Type /team to see them"));
+            return false;
+        }
+        which = (Lineup)found;
+    }
+    free_ready(tui);
+    buffer_clear(&tui->problem);
+    if (!prepare_ready(tui, which)) {
+        free_ready(tui);
+        set_hint(tui, T("這台電腦找不到 AI，沒辦法配一隊",
+                        "No AI was found on this computer, so there is no team to choose"));
+        return true;
+    }
+    tui->start = (Start){.which = which, .switching = true, .button = 1};
+    open_popup(tui, POPUP_TEAM);
+    return true;
+}
+
 /* "rest" is what stands behind the command. Returns false when it does not work like this, and
    the human can correct it. */
 static bool run_command(Tui *tui, const char *command, const char *rest)
@@ -776,6 +844,8 @@ static bool run_command(Tui *tui, const char *command, const char *rest)
         return change_member(tui, rest);
     } else if (strcmp(command, "/permission") == 0) {
         return change_rights(tui, rest);
+    } else if (strcmp(command, "/team") == 0) {
+        return open_team(tui, rest);
     } else if (strcmp(command, "/name") == 0) {
         open_name(tui);
         if (*rest != '\0') {
@@ -957,7 +1027,7 @@ static void click(Tui *tui, int what)
         if (item < tui->menu.count) {
             tui->menu.picked = item;
             choose_item(tui);
-        } else if (has_ideas(tui) && item < IDEA_COUNT) {
+        } else if (has_ideas(tui) && item < LINEUP_IDEAS) {
             set_editor(tui, idea(tui, item));
         }
         return;
@@ -1032,6 +1102,32 @@ static void popup_key(Tui *tui, const Key *key, int what)
     }
 }
 
+/* Shows another ready-made team. What the human changed in the last one stays for later. */
+static void change_ready(Tui *tui)
+{
+    Team *team = &tui->room->team;
+    Lineup next = tui->start.which;
+    if (next == tui->shown) {
+        return;
+    }
+    Team *other = &tui->ready[next];
+    char *me = team->me;
+    if (!tui->made[next]) {
+        other->max_turns = team->max_turns;
+        other->timeout_minutes = team->timeout_minutes;
+        other->me = me;         /* so that nobody gets the name of the human */
+        lineup_make_ready(other, next);
+        tui->made[next] = true;
+    }
+    other->me = me;
+    team->me = NULL;
+    tui->ready[tui->shown] = *team;
+    tui->made[tui->shown] = true;
+    *team = *other;
+    *other = (Team){0};
+    tui->shown = next;
+}
+
 /* The human has chosen something on the first page. */
 static void begin(Tui *tui, StartChoice choice)
 {
@@ -1040,6 +1136,9 @@ static void begin(Tui *tui, StartChoice choice)
     switch (choice) {
     case START_BEGIN:
         tui->done = tui->quit = setup_begin(room->folder, &room->team, &tui->problem);
+        break;
+    case START_TEAM:
+        change_ready(tui);
         break;
     case START_CHANGE:
         open_change(tui, tui->start.member);
@@ -1076,6 +1175,38 @@ static void page_key(Tui *tui, const Key *key, bool pasted)
     }
 }
 
+static void use_team(Tui *tui, const Key *key, int what, bool pasted)
+{
+    if (key->kind == KEY_INTERRUPT || key->kind == KEY_CLOSE) {
+        close_team(tui);
+        return;
+    }
+    if (pasted) {
+        return;
+    }
+    StartChoice choice = key->kind == KEY_CLICK ? start_click(&tui->start, what)
+        : start_key(&tui->start, key);
+    if (choice == START_TEAM) {
+        buffer_clear(&tui->problem);
+        prepare_ready(tui, tui->start.which);
+    } else if (choice == START_BEGIN) {
+        buffer_clear(&tui->problem);
+        if (room_change_team(tui->room, &tui->ready[tui->start.which], &tui->problem)) {
+            close_team(tui);
+            talk_restart(&tui->talk);
+            side_free(&tui->side);
+            tui->target = -1;
+            tui->chosen = false;
+            tui->idea = 0;
+            set_editor(tui, "");
+            set_hint(tui, T("換成新的隊伍了。之前的對話收在 .crossplay/old",
+                            "This is the new team. The old conversation is in .crossplay/old"));
+        }
+    } else if (choice == START_LEAVE) {
+        close_team(tui);
+    }
+}
+
 /* Returns whether this key is for a table that is open. */
 static bool table_key(Tui *tui, const Key *key, bool pasted)
 {
@@ -1088,6 +1219,10 @@ static bool table_key(Tui *tui, const Key *key, bool pasted)
     if (tui->popup == POPUP_ALLOW) {
         use_allow(tui, key->kind == KEY_CLICK ? allow_click(&tui->allow, tui->room, what)
                   : pasted ? ALLOW_NOTHING : allow_key(&tui->allow, tui->room, key->kind));
+        return true;
+    }
+    if (tui->popup == POPUP_TEAM) {
+        use_team(tui, key, what, pasted);
         return true;
     }
     return false;
@@ -1119,6 +1254,11 @@ static void handle_key(Tui *tui, const Key *key, bool more)
     }
     if (key->kind == KEY_REDRAW) {
         screen_forget(&tui->screen);
+        return;
+    }
+    /* Nobody can agree to what the window is too small to show. */
+    if (!is_usable(tui) && key->kind == KEY_ENTER
+        && (tui->page != PAGE_CHAT || tui->popup != POPUP_NONE)) {
         return;
     }
     /* Some terminals do not say that text is pasted, but then it arrives in one piece. Only
@@ -1202,7 +1342,7 @@ static void handle_key(Tui *tui, const Key *key, bool more)
     case KEY_UP:
     case KEY_DOWN:
         if (has_ideas(tui)) {
-            tui->idea = (tui->idea + (key->kind == KEY_UP ? IDEA_COUNT - 1 : 1)) % IDEA_COUNT;
+            tui->idea = (tui->idea + (key->kind == KEY_UP ? LINEUP_IDEAS - 1 : 1)) % LINEUP_IDEAS;
         } else if (!editor_key(&tui->editor, key->kind, input_width(tui))) {
             browse_history(tui, key->kind == KEY_UP);
         }
@@ -1290,6 +1430,7 @@ static void free_window(Tui *tui)
     editor_free(&tui->editor);
     form_free(&tui->form);
     allow_free(&tui->allow);
+    free_ready(tui);
     buffer_free(&tui->problem);
     buffer_free(&tui->hint);
     free(tui->draft);

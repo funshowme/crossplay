@@ -1,4 +1,5 @@
 #include "setup.h"
+#include "chat.h"
 #include "files.h"
 #include "home.h"
 #include "lang.h"
@@ -153,6 +154,109 @@ bool setup_save(const char *folder, const Team *before, const Team *after, Buffe
     buffer_free(&changed);
     free(roster);
     return ok;
+}
+
+static bool archive_roster(const char *folder, const Buffer *old, Buffer *saved)
+{
+    char *now = chat_time("%Y%m%d-%H%M%S");
+    char *dir = data_path(folder, "/old");
+    FileResult result = FILE_ERROR;
+    if (!file_is_link(dir) && folder_create(dir) && !file_is_link(dir)) {
+        buffer_format(saved, "%s/team-%s.ini", dir, now);
+        result = file_create(saved->data, buffer_string(old), old->size);
+        for (unsigned number = 2; result == FILE_EXISTS; number++) {
+            buffer_clear(saved);
+            buffer_format(saved, "%s/team-%s-%u.ini", dir, now, number);
+            result = file_create(saved->data, buffer_string(old), old->size);
+        }
+    }
+    free(dir);
+    free(now);
+    return result == FILE_OK;
+}
+
+/* Takes away the empty lines at the end, which would become more with every change. */
+static void trim_blank_lines(Buffer *text)
+{
+    size_t end = text->size;
+    while (end > 0 && strchr(" \t\r\n", text->data[end - 1]) != NULL) {
+        end--;
+    }
+    if (end > 0) {
+        /* The last line that says something keeps its own end. */
+        end += strcspn(text->data + end, "\r\n");
+        end += text->data[end] == '\r';
+        end += text->data[end] == '\n';
+    }
+    text->size = end;
+    buffer_text(text, "");
+}
+
+bool setup_change(const char *folder, const Team *before, const Team *after, Buffer *copy,
+                  Buffer *problem)
+{
+    if (copy != NULL) {
+        buffer_clear(copy);
+    }
+    if (after->me == NULL || after->count == 0 || after->count > MAX_MEMBERS) {
+        buffer_text(problem, T("請先填好你的名字和角色。", "Please enter your name and team first."));
+        return false;
+    }
+    char *roster = data_path(folder, "/team.ini");
+    Buffer old = {0};
+    Buffer cleared = {0};
+    Buffer changed = {0};
+    Buffer backup = {0};
+    FileResult result = linked(folder, roster) ? FILE_ERROR : file_read(roster, &old);
+    bool ok = false;
+    if (result == FILE_MISSING) {
+        buffer_text(problem, T(".crossplay/team.ini 剛剛被改過，請重新打開 crossplay。",
+                               ".crossplay/team.ini just changed. Please reopen crossplay."));
+    } else if (result != FILE_OK) {
+        save_problem(problem);
+    } else {
+        Team empty = *before;
+        empty.count = 0;
+        if (team_patch(&cleared, &old, before, &empty, problem)) {
+            trim_blank_lines(&cleared);
+            if (team_patch(&changed, &cleared, &empty, after, problem)) {
+                if (!archive_roster(folder, &old, &backup)) {
+                    save_problem(problem);
+                } else if (!file_replace(roster, buffer_string(&changed), changed.size)) {
+                    file_remove(backup.data);
+                    save_problem(problem);
+                } else {
+                    setup_agree(folder, after);
+                    if (copy != NULL) {
+                        buffer_text(copy, backup.data);
+                    }
+                    ok = true;
+                }
+            }
+        }
+    }
+    buffer_free(&backup);
+    buffer_free(&changed);
+    buffer_free(&cleared);
+    buffer_free(&old);
+    free(roster);
+    return ok;
+}
+
+void setup_change_back(const char *folder, const Team *before, const char *copy)
+{
+    if (copy == NULL || *copy == '\0') {
+        return;
+    }
+    char *roster = data_path(folder, "/team.ini");
+    Buffer old = {0};
+    if (!linked(folder, roster) && !file_is_link(copy) && file_read(copy, &old) == FILE_OK
+        && file_replace(roster, buffer_string(&old), old.size)) {
+        file_remove(copy);
+        setup_agree(folder, before);
+    }
+    buffer_free(&old);
+    free(roster);
 }
 
 bool setup_begin(const char *folder, const Team *team, Buffer *problem)

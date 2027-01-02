@@ -176,9 +176,19 @@ crossplay
 
 When it finds no AI at all, it asks you to make the first character yourself, with another AI or a program of your own.
 
+It starts on Coding, and Tab or a click switches among five ready-made teams:
+
+| Team | Good for | Who may change files |
+| --- | --- | --- |
+| Coding | Planning, writing and testing code | All can change files and run commands |
+| Report | Outlining, writing and reviewing | Planner and writer can change files; editor only reads |
+| Exam | Explaining, quizzing and taking notes | Only the tutor can change files; the others only read |
+| Bug hunt | Reproducing, fixing and checking bugs | All can change files and run commands |
+| Story | Telling a story with characters and twists | All only read files |
+
 Just press Enter for "Use this team" and start to chat. Choose "Change it" to adjust something first, or "Make my own" to start with a character of your own. Esc leaves without saving anything.
 
-**This team can change the files in this folder and run commands**, as every card says. With "Use this team" you agree to that. If you want to be more careful, choose "Change it" first, or type `/permission` later.
+**Every card says what that character may do. The Coding team, for example, can change the files in this folder and run commands.** With "Use this team" you agree to that. If you want to be more careful, choose "Change it" first, or type `/permission` later.
 
 Everybody calls you by your user name on this computer at first. Type `/name` in the chat room to change it.
 
@@ -210,6 +220,7 @@ Type `/add`, or click on "+ New character", to open a table. Name, job and perso
 - There can be up to 8 characters, and one AI can play several of them.
 - `/edit name` opens the same table to change a character, or to let it leave.
 - `/permission` changes what everybody may do in one place.
+- `/team` switches to another ready-made team, for example `/team Report`. This chat is put away, and a copy of the old `team.ini` stays in `.crossplay/old`. To get the old team back, close Crossplay and copy that file to `.crossplay/team.ini`.
 - This also works while somebody is answering. Whoever speaks finishes that answer first.
 
 ### Check that all AIs work
@@ -263,6 +274,7 @@ To select text with the mouse, hold Shift while you drag (Fn in the Terminal of 
 | `/add` | Make another character, also as `/add name` |
 | `/edit` | Change a character or let it leave, also as `/edit name` |
 | `/permission` | Choose what everybody may do, also as `/permission name` |
+| `/team` | Change to another team, also as `/team name`; the chat and old team stay in `.crossplay/old` |
 | `/who` | See who is in the chat room, how often each one answered in this chat and how many tokens that took |
 | `/copy` | Copy the last answer |
 | `/name` | Change what everybody calls you, also as `/name name` |
