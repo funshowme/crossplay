@@ -54,6 +54,7 @@ typedef struct {
     List changed;           /* files it wrote */
     List ran;               /* commands it ran */
     bool acted;             /* it has at least begun to change a file or to run a command */
+    bool command_started;   /* even if it failed before reporting a result */
     Buffer error;           /* the AI's own explanation of a problem */
     Failure failure;
     Tokens tokens;
@@ -125,6 +126,9 @@ void reply_status(Reply *reply, const char *action, const char *target, ToolStat
 /* Shows the newest thing in "doing" as the status. */
 void reply_doing(Reply *reply);
 void reply_tool(Reply *reply, Json name, Json input, ToolState state);
+/* The same spelling for paths from an AI and those found in the project. */
+void add_short_path(Buffer *out, const char *folder, const char *path);
+bool has_short_path(const List *paths, const char *name);
 void reply_read(Reply *reply, const char *path, ToolState state);
 void reply_changed(Reply *reply, const char *path, ToolState state);
 void reply_ran(Reply *reply, const char *command, ToolState state);

@@ -1112,11 +1112,12 @@ static void test_refused_tools(void)
          "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"a\","
          "\"kind\":\"execute\",\"status\":\"pending\",\"rawInput\":{\"command\":\"rm a.c\"}}}}");
     CHECK_TEXT(buffer_string(&reply.status), "正在執行 rm a.c");
+    CHECK(!reply.command_started);
     CHECK(!allows(&acp, &reply, "\"toolCallId\":\"a\",\"kind\":\"execute\","
                   "\"rawInput\":{\"command\":\"rm a.c\"}"));
     CHECK_TEXT(buffer_string(&reply.status), "");
     tool_ends(&acp, &reply, "a", "failed");
-    CHECK(reply.ran.count == 0);
+    CHECK(reply.ran.count == 0 && !reply.command_started);
     CHECK(!allows(&acp, &reply, "\"toolCallId\":\"b\",\"kind\":\"edit\","
                   "\"locations\":[{\"path\":\"/project/b.c\"}]"));
     tool_ends(&acp, &reply, "b", "failed");
@@ -1127,13 +1128,15 @@ static void test_refused_tools(void)
                   "\"rawInput\":{\"command\":\"make\"}"));
     tool_ends(&acp, &reply, "c", "completed");
     CHECK(reply.ran.count == 1 && strcmp(reply.ran.items[0], "make") == 0);
+    CHECK(!reply.command_started);
     feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
          "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"d\","
          "\"kind\":\"execute\",\"status\":\"pending\",\"rawInput\":{\"command\":\"false\"}}}}");
     CHECK_TEXT(buffer_string(&reply.status), "正在執行 false");
     tool_ends(&acp, &reply, "d", "failed");
     CHECK_TEXT(buffer_string(&reply.status), "");
-    CHECK(reply.ran.count == 2 && strcmp(reply.ran.items[1], "false（沒有成功）") == 0);
+    CHECK(reply.command_started && reply.ran.count == 2
+          && strcmp(reply.ran.items[1], "false（沒有成功）") == 0);
     acp_free(&acp);
     reply_free(&reply);
 }
@@ -1217,6 +1220,24 @@ static void sends(Acp *acp, Reply *reply, const char *update, const char *fields
                   "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"%s\",%s}}}", update, fields);
     feed(acp, reply, line.data);
     buffer_free(&line);
+}
+
+static void test_late_command(void)
+{
+    Acp acp;
+    Reply reply;
+    start_at_prompt(&acp, &reply, CAN_RUN, "/project");
+    sends(&acp, &reply, "tool_call",
+          "\"toolCallId\":\"t\",\"kind\":\"search\",\"status\":\"in_progress\"");
+    CHECK(!reply.command_started);
+    sends(&acp, &reply, "tool_call_update",
+          "\"toolCallId\":\"t\",\"rawInput\":{\"cmd\":[\"make\",\"all\"]}");
+    CHECK(reply.command_started && reply.ran.count == 0);
+    sends(&acp, &reply, "tool_call",
+          "\"toolCallId\":\"p\",\"kind\":\"execute\",\"status\":\"pending\"");
+    CHECK(reply.command_started);
+    acp_free(&acp);
+    reply_free(&reply);
 }
 
 /* The line about what goes on now is never about a tool that has ended. */
@@ -1739,6 +1760,7 @@ int main(int argc, char **argv)
     test_multi_file_and_many_tools();
     test_unclear_requests();
     test_refused_tools();
+    test_late_command();
     test_doing();
     test_refused_doing();
     test_only_while_answering();

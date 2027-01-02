@@ -184,9 +184,11 @@ Everybody calls you by your user name on this computer at first. Type `/name` in
 
 ### What you see
 
-- On the left are all characters: who is answering, what they are doing and for how long. Below are the files that were changed in this chat, but not those that a command made or changed. In a window with less than 90 columns, the characters move into the first line.
+- On the left you can see who is answering, what each character is doing and for how long. Below are the files changed in this chat, including those created or changed by commands. In a window with less than 90 columns, the characters move into the first line.
 - In the middle is the conversation. Your own messages have a background, and every character has a color. Below an answer you see which files it changed and which commands it ran.
 - At the bottom is the input, and above it stands who will get your message. Below it are the keys that you can use right now.
+
+When a character runs a command, Crossplay compares the files before and after the reply. This includes changes other people make at the same time and leaves out deleted files. If many files change at once, you see just the folder names. If the project is too large, you see only the files changed with editing tools.
 
 You can click on names, buttons and menus, but everything also works without a mouse. The window needs at least 40 columns and 12 lines.
 

@@ -22,6 +22,7 @@ typedef struct {
     List shown;             /* status lines this tool put into reply->doing */
     bool has_path;          /* any path field was seen on this tool */
     bool has_command;       /* any command field was seen in rawInput */
+    bool started;           /* a command field may arrive after the tool started */
     bool outside;           /* any reported path was outside the project folder */
     bool reported;          /* already logged on completion or failure */
     bool refused;           /* Crossplay said no when the program asked */

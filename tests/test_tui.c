@@ -170,8 +170,11 @@ static size_t press(char *bytes, size_t capacity, const char *text)
                             y + 1);
 }
 
+static bool polled;
+
 int terminal_read(char *bytes, size_t capacity, int milliseconds)
 {
+    polled |= milliseconds == 0;
     look();
     if (step->wait != NULL && step_ready(step->wait)) {
         size_t length = strlen(step->keys);
@@ -192,7 +195,9 @@ int terminal_read(char *bytes, size_t capacity, int milliseconds)
         CHECK_TEXT(buffer_string(&picture), step->wait == NULL ? "(the end)" : step->wait);
         return -1;
     }
-    process_sleep(5);
+    if (milliseconds != 0) {
+        process_sleep(5);
+    }
     return 0;
 }
 
@@ -239,8 +244,11 @@ static bool shown(const char *text)
 
 static char *path_of(const char *name)
 {
+    /* The mock and the user's home are siblings of the project. */
+    bool outside = strcmp(name, "mock") == 0 || strncmp(name, "mock/", 5) == 0
+        || strcmp(name, "home") == 0 || strncmp(name, "home/", 5) == 0;
     Buffer path = {0};
-    buffer_format(&path, "%s/%s", folder, name);
+    buffer_format(&path, "%s%c%s", folder, outside ? '-' : '/', name);
     return path.data;
 }
 
@@ -1257,6 +1265,24 @@ static void test_side(void)
     CHECK(play(steps) == 0);
 }
 
+static void test_command_file(void)
+{
+    begin("command-file", "codex");
+    use_roster("me = Me\n[阿德]\nai = codex\ncan = edit\n");
+    home_allow(folder, "阿德 codex edit\n");
+    write_text("mock/codex.txt", "!run echo mock > page.html\n寫好了");
+    polled = false;
+    static const Step steps[] = {
+        {"傳給 阿德", "寫一頁" ENTER, NULL},
+        {"!Esc 停止\n  改過的檔案\n  page.html             阿德\n"
+         "寫好了\n↳ 改了 page.html\n執行了 echo mock > page.html", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(steps) == 0);
+    CHECK(polled);      /* read keys without waiting while looking for files */
+    CHECK(contains(".crossplay/chat.jsonl", "\"changed\":[\"page.html\"]"));
+}
+
 static Buffer kept;             /* the first rows of the conversation */
 
 static void copy_rows(Buffer *out)
@@ -1937,6 +1963,7 @@ int main(int argc, char **argv)
     test_receiver();
     test_receiver_line();
     test_side();
+    test_command_file();
     test_menu();
     test_ideas();
     test_looking_back();

@@ -29,8 +29,10 @@ static const char team_of_three[] =
 
 static char *path_of(const char *name)
 {
+    /* Keep the mock's scripts and its record of each call beside the project. */
+    bool mock = strcmp(name, "mock") == 0 || strncmp(name, "mock/", 5) == 0;
     Buffer path = {0};
-    buffer_format(&path, "%s/%s", folder, name);
+    buffer_format(&path, "%s%c%s", folder, mock ? '-' : '/', name);
     return path.data;
 }
 
@@ -1545,6 +1547,192 @@ static void reopen(void)
     open_room();
 }
 
+/* All the readers feed the same list. The editor also names one of the files the
+   second walk will find, with a different spelling. */
+static void test_command_files(const char *mock)
+{
+    static const char *const ids[] = {"claude", "codex", "agy", "opencode", "grok", "acp"};
+    process_setenv("CROSSPLAY_GROK", mock);
+    for (size_t i = 0; i < sizeof(ids) / sizeof(*ids); i++) {
+        Buffer roster = {0};
+        Buffer name = {0};
+        buffer_format(&roster, "[甲]\nai = %s\ncan = run\n", ids[i]);
+        if (strcmp(ids[i], "acp") == 0) {
+            buffer_format(&roster, "command = \"%s\" --acp\n", mock);
+        }
+        buffer_format(&roster, "[乙]\nai = %s\n", i == 0 ? "codex" : "claude");
+        buffer_format(&name, "command-%s", ids[i]);
+        begin(name.data, roster.data);
+        buffer_clear(&name);
+        buffer_format(&name, "mock/%s-1.txt", ids[i]);
+        write_text("old.txt", "previous contents");
+        write_text(name.data, "!write ./edit.txt\n!run echo mock > old.txt\n"
+                   "!run echo mock > cmd.txt\n@乙 請看");
+        say("@甲 開始");
+        CHECK(room.chat.count == 3 && room.failures == 0);
+        check_file("cmd.txt", "mock\n");
+        check_file("old.txt", "mock\n");
+        CHECK(contains(i == 0 ? "mock/codex-1.input" : "mock/claude-1.input",
+                       "（改了檔案：cmd.txt、edit.txt、old.txt）"));
+        CHECK(contains(".crossplay/chat.jsonl",
+                       "\"changed\":[\"cmd.txt\",\"edit.txt\",\"old.txt\"]"));
+        reopen();
+        const Message *reply = &room.chat.messages[1];
+        CHECK(reply->changed.count == 3 && reply->ran.count == 2);
+        CHECK(list_has(&reply->changed, "cmd.txt") && list_has(&reply->changed, "edit.txt")
+              && list_has(&reply->changed, "old.txt"));
+        end();
+        buffer_free(&roster);
+        buffer_free(&name);
+    }
+    process_setenv("CROSSPLAY_GROK", "crossplay-no-such-program");
+}
+
+static void test_command_calls(void)
+{
+    begin("command-silent", "[甲]\nai = codex\ncan = edit\n");
+    write_text("mock/codex-1.txt", "!run echo mock > first.txt");
+    write_text("mock/codex-2.txt", "!write second.txt\n好了");
+    say("開始");
+    CHECK(contains("mock/codex-2.input", "沒有留下任何文字"));
+    CHECK(room.chat.messages[1].changed.count == 2
+          && list_has(&room.chat.messages[1].changed, "first.txt"));
+    end();
+
+    /* Only the backup can run a command on this computer. */
+    begin("command-backup", "[甲]\nai = agy\ncan = run\nbackup = codex\n");
+    room.no_commands[ai_find("agy") - ais] = true;
+    write_text("mock/agy.txt", "!fail You've hit your limit");
+    write_text("mock/codex.txt", "!run echo mock > backup.txt\n完成了");
+    say("開始");
+    CHECK(room.chat.count == 3 && list_has(&room.chat.messages[2].changed, "backup.txt"));
+    end();
+
+    begin("command-failed", "[甲]\nai = claude\ncan = run\nbackup = agy\n");
+    write_text("mock/claude.txt", "!run echo mock > partial.txt\n!fail disk full");
+    say("開始");
+    CHECK(room.failures == 1 && !exists("mock/agy-1.args"));
+    CHECK(room.chat.messages[1].name == NULL
+          && list_has(&room.chat.messages[1].changed, "partial.txt"));
+    end();
+}
+
+static void test_command_stopped(void)
+{
+    for (int timeout = 0; timeout <= 1; timeout++) {
+        begin(timeout ? "command-late" : "command-stop", "[甲]\nai = claude\ncan = run\n");
+        write_text("mock/claude.txt", "!run echo mock > made.txt\n!wait never");
+        room_say(&room, "開始");
+        uint64_t start = process_now_ms();
+        while (room_active(&room) && !room.turn.reply.command_started
+               && process_now_ms() - start < 10000) {
+            if (!room_step(&room)) {
+                process_sleep(5);
+            }
+        }
+        CHECK(room.turn.working && room.turn.reply.command_started);
+        if (timeout) {
+            room.turn.limit = 0;
+        } else {
+            room_stop(&room);
+        }
+        run();
+        CHECK(room.chat.count == 2 && room.chat.messages[1].name == NULL);
+        CHECK(list_has(&room.chat.messages[1].changed, "made.txt"));
+        CHECK(room.failures == (unsigned)timeout);
+        end();
+    }
+
+    begin("stop-walking", "[甲]\nai = codex\ncan = edit\n[乙]\nai = claude\n");
+    write_text("mock/codex.txt", "!run echo mock > done.txt\n@乙 換你");
+    room_say(&room, "@甲 請開始");
+    watch_start(&room.watch, folder);
+    CHECK(!watch_step(&room.watch, 0));
+    room_stop(&room);
+    CHECK(!room_active(&room) && room.watch.walk == NULL && !exists("mock/codex-1.args"));
+    write_text("mine.txt", "between replies");
+    room_say(&room, "@甲 @乙 請開始");
+    uint64_t start = process_now_ms();
+    while (room_active(&room) && process_now_ms() - start < 10000
+           && !(room.speaker >= 0 && watch_busy(&room.watch))) {
+        if (!room_step(&room)) {
+            process_sleep(5);
+        }
+    }
+    CHECK(room.speaker == 0 && !room.turn.working && watch_busy(&room.watch));
+    CHECK(room.chat.count == 2 && room.waiting == 1);
+    room_stop(&room);
+    run();
+    CHECK(room.chat.count == 3 && !exists("mock/claude-1.args"));
+    CHECK_TEXT(room.chat.messages[2].text, "@乙 換你");
+    CHECK(room.chat.messages[2].changed.count == 1
+          && list_has(&room.chat.messages[2].changed, "done.txt"));
+    end();
+}
+
+/* Change a file between the start and the end of the program. Only a command could
+   account for it. An edit, or a command that was never allowed, cannot. */
+static void during_reply(const char *name)
+{
+    room_say(&room, "開始");
+    CHECK(room_step(&room) && room.speaker == 0);
+    write_text(name, "someone else");
+    run();
+}
+
+static void test_other_files(const char *mock)
+{
+    begin("someone-else", "[甲]\nai = claude\ncan = run\n");
+    write_text("mock/claude.txt", "!write edit.txt\n好了");
+    during_reply("mine.txt");
+    CHECK(room.chat.messages[1].changed.count == 1
+          && list_has(&room.chat.messages[1].changed, "edit.txt"));
+    end();
+
+    begin("read-only", "[甲]\nai = codex\ncan = read\nbackup = gemini\n");
+    write_text("mock/codex.txt", "!run ls\n看完了");
+    during_reply("mine.txt");
+    CHECK(room.chat.messages[1].ran.count == 1 && room.chat.messages[1].changed.count == 0);
+    end();
+
+    begin("no-sandbox", "[甲]\nai = agy\ncan = run\n");
+    write_text("mock/agy.txt", "!run ls\n!stderr --mode auto is not available\n無法執行");
+    during_reply("mine.txt");
+    CHECK(room.chat.count == 3 && room.chat.messages[2].changed.count == 0);
+    end();
+
+    Buffer roster = {0};
+    buffer_format(&roster, "[甲]\nai = acp\ncommand = \"%s\" --acp\ncan = read\n", mock);
+    begin("acp-pending", roster.data);
+    write_text("mock/acp.txt", "!event " ACP_RUNS("pending") "\n!ask execute make\n結束");
+    during_reply("mine.txt");
+    CHECK(room.chat.messages[1].changed.count == 0 && contains("mock/acp-1.input", "reject_once"));
+    end();
+    begin("acp-script", roster.data);
+    write_text("mock/acp.txt", "!event {\"jsonrpc\":\"2.0\",\"method\":\"session/update\","
+               "\"params\":{\"sessionId\":\"acp-session-1\",\"update\":{\"sessionUpdate\":"
+               "\"tool_call\",\"toolCallId\":\"1\",\"kind\":\"read\",\"status\":\"in_progress\","
+               "\"rawInput\":{\"path\":\"file.txt\",\"script\":\"make\"}}}}\n結束");
+    during_reply("from-script.txt");
+    CHECK(list_has(&room.chat.messages[1].changed, "from-script.txt"));
+    end();
+    buffer_free(&roster);
+
+    static const char *const tools[] = {"execute", "subagent", "task"};
+    for (size_t i = 0; i < 3; i++) {
+        begin(tools[i], "[甲]\nai = opencode\ncan = run\n");
+        Buffer script = {0};
+        buffer_format(&script, "!event {\"type\":\"tool_use\",\"part\":{\"tool\":\"%s\","
+                      "\"state\":{\"status\":\"completed\"}}}\n好了", tools[i]);
+        write_text("mock/opencode.txt", script.data);
+        during_reply("result.txt");
+        CHECK(room.chat.messages[1].ran.count == 0
+              && list_has(&room.chat.messages[1].changed, "result.txt"));
+        buffer_free(&script);
+        end();
+    }
+}
+
 /* A program that speaks ACP may stay in its mode for reading, so after other rights it starts a
    new conversation, and hears about the old one. The others just go on. */
 static void test_new_rights(const char *mock)
@@ -1821,6 +2009,10 @@ int main(int argc, char **argv)
     test_own_program(argv[1]);
     test_prompt_history();
     test_no_commands();
+    test_command_files(argv[1]);
+    test_command_calls();
+    test_command_stopped();
+    test_other_files(argv[1]);
     test_timeout();
     test_new_rights(argv[1]);
     test_acp_sessions(argv[1]);

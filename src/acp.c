@@ -823,13 +823,22 @@ static void handle_tool_update(Acp *acp, Reply *reply, Json update, bool is_new)
         buffer_clear(&acp->pending_text);
     }
     Json status = json_member(update, "status");
+    bool running = json_is(status, "in_progress");
+    bool done = json_is(status, "completed");
+    bool failed = json_is(status, "failed") || json_is(status, "cancelled")
+        || json_is(status, "canceled");
+    /* A tool of any kind can supply a command, even in a later update without a status. */
+    tool->started = tool->started || running || done || failed;
+    if (tool->started && tool->has_command && !tool->refused) {
+        reply->acted = true;
+        reply->command_started = true;
+    }
     ToolState state;
-    if (json_is(status, "completed")) {
+    if (done) {
         state = TOOL_DONE;
-    } else if (json_is(status, "failed") || json_is(status, "cancelled")
-               || json_is(status, "canceled")) {
+    } else if (failed) {
         state = TOOL_FAILED;
-    } else if (json_is(status, "pending") || json_is(status, "in_progress")
+    } else if (json_is(status, "pending") || running
                || (is_new && (status.begin == NULL || *status.begin == 'n'))) {
         state = TOOL_STARTED;
     } else {
@@ -850,12 +859,16 @@ static void handle_tool_update(Acp *acp, Reply *reply, Json update, bool is_new)
     }
     const char *kind = tool->kind != NULL ? tool->kind : "";
     const char *target = tool->target != NULL ? tool->target : "";
+    bool command_started = reply->command_started;
     clear_tool_shown(tool, reply);
     if (state != TOOL_STARTED) {
         /* Its own lines are gone already. Another tool may show the same one and still run. */
         List others = reply->doing;
         reply->doing = (List){0};
         run_tool_report(reply, tool, update, kind, target, state);
+        if (tool->refused) {
+            reply->command_started = command_started;
+        }
         reply->doing = others;
         reply_doing(reply);
         return;
@@ -863,8 +876,9 @@ static void handle_tool_update(Acp *acp, Reply *reply, Json update, bool is_new)
     size_t before = reply->doing.count;
     bool acted = reply->acted;
     run_tool_report(reply, tool, update, kind, target, state);
-    if (!json_is(status, "in_progress")) {
+    if (!running) {
         reply->acted = acted;       /* it only waits, maybe for a permission */
+        reply->command_started = command_started;
     }
     for (size_t i = before; i < reply->doing.count; i++) {
         list_add(&tool->shown, reply->doing.items[i]);
@@ -1034,7 +1048,8 @@ static void handle_permission(Acp *acp, Reply *reply, Json id, Json params)
     } else {
         allowed = is_read_kind(kind) && !outside;
     }
-    bool harmless = is_read_kind(kind);
+    bool command = has_command || strcmp(kind, "execute") == 0;
+    bool harmless = is_read_kind(kind) && !command;
     free(inline_kind);
 
     Json options = json_member(params, "options");
@@ -1044,6 +1059,7 @@ static void handle_permission(Acp *acp, Reply *reply, Json id, Json params)
         chosen = find_option(options, "allow_once");
         granted = chosen != NULL;
         reply->acted = reply->acted || (granted && !harmless);
+        reply->command_started = reply->command_started || (granted && command);
     }
     if (chosen == NULL) {
         chosen = find_option(options, "reject_once");

@@ -72,7 +72,13 @@ void opencode_event(Reply *reply, Json event)
     } else if (json_is(type, "tool_use")) {
         Json state = json_member(part, "state");
         Json status = json_member(state, "status");
-        reply_tool(reply, json_member(part, "tool"), json_member(state, "input"),
+        Json tool = json_member(part, "tool");
+        /* These can run commands of their own without saying what they were. */
+        if (json_is(tool, "execute") || json_is(tool, "subagent") || json_is(tool, "task")) {
+            reply->acted = true;
+            reply->command_started = true;
+        }
+        reply_tool(reply, tool, json_member(state, "input"),
                    json_is(status, "completed") ? TOOL_DONE
                    : json_is(status, "error") ? TOOL_FAILED : TOOL_STARTED);
     } else if (json_is(type, "step_finish")) {

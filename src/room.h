@@ -5,6 +5,7 @@
 #include "files.h"
 #include "team.h"
 #include "turn.h"
+#include "watch.h"
 
 /* What an AI remembers by itself: its conversation and how much of the chat is in it. */
 typedef struct {
@@ -34,6 +35,8 @@ typedef struct {
     Tokens silent_tokens;   /* what that first call used, kept until the follow-up ends */
     size_t read;            /* how many messages the speaker got to read */
     Turn turn;
+    Watch watch;            /* one comparison across all calls for this reply */
+    bool skip_mentions;     /* stopped after the answer, while looking for changed files */
 
     size_t queue[MAX_MEMBERS];
     size_t waiting;

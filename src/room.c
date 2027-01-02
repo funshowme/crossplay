@@ -138,6 +138,7 @@ static void forget_all(Room *room)
 
 void room_close(Room *room)
 {
+    watch_free(&room->watch);
     turn_free(&room->turn);
     forget_all(room);
     member_free(&room->pending);
@@ -232,6 +233,9 @@ void room_say(Room *room, const char *text)
     size_t count = room_mentions(room, body, found);
     if (count == 0) {
         found[count++] = room_listener(room);
+    }
+    if (room->speaker < 0 && room->waiting != 0 && room->queue[0] != found[0]) {
+        watch_free(&room->watch);       /* a different member will answer first */
     }
     if (room_paused(room)) {
         room->waiting = 0;  /* The human takes over instead of letting them continue. */
@@ -380,6 +384,9 @@ static void add_reply(Room *room)
         .changed = take_list(&reply->changed),
         .ran = take_list(&reply->ran)
     });
+    if (room->skip_mentions) {
+        return;
+    }
     size_t found[MAX_MEMBERS];
     size_t count = team_mentions(&room->team, text, room->speaker, found);
     for (size_t i = 0; i < count; i++) {
@@ -405,6 +412,7 @@ static bool ask_for_words(Room *room)
     }
     List changed = take_list(&reply->changed);
     List ran = take_list(&reply->ran);
+    bool command_started = reply->command_started;
     char *session = saved_session(room->turn.ai, room->team.members[index].can, reply->session);
     set_memory(&room->memory[index][room->by_backup], session, room->read);
     free(session);
@@ -413,6 +421,7 @@ static bool ask_for_words(Room *room)
     begin(room, room->by_backup);
     room->turn.reply.changed = changed;
     room->turn.reply.ran = ran;
+    room->turn.reply.command_started = command_started;
     return true;
 }
 
@@ -593,6 +602,9 @@ static void apply_removal(Room *room, size_t index)
     add_notice(room, &text, -1, false);
     member_free(member);
     take_out(&room->team, index);
+    if (room->speaker < 0 && room->waiting != 0 && room->queue[0] == index) {
+        watch_free(&room->watch);
+    }
     remove_waiting(room, index);
     for (size_t i = 0; i < room->waiting; i++) {
         if (room->queue[i] > index) {
@@ -894,29 +906,71 @@ static void add_pause_notice(Room *room)
     add_notice(room, &text, -1, false);
 }
 
+static bool may_run(const Room *room, const Ai *ai, Can can)
+{
+    return ai != NULL && ai_can_work(ai) && (ai->acp != NULL || can != CAN_READ)
+        && !room->no_commands[ai - ais];
+}
+
+enum { WALK_MS = 20 };
+
+/* Leave the speaker unset until the walk ends. The human can still change the queue,
+   the members or their permissions between steps. */
+static bool ready_to_begin(Room *room)
+{
+    const Member *next = &room->team.members[room->queue[0]];
+    if (!may_run(room, next->ai, next->can) && !may_run(room, next->backup, next->can)) {
+        watch_free(&room->watch);
+        return true;
+    }
+    if (!watch_busy(&room->watch)) {
+        watch_start(&room->watch, room->folder);
+    }
+    return watch_step(&room->watch, WALK_MS);
+}
+
 bool room_step(Room *room)
 {
     if (room->speaker < 0) {
         if (!room_active(room)) {
+            watch_free(&room->watch);
+            return false;
+        }
+        if (!ready_to_begin(room)) {
             return false;
         }
         room->speaker = (int)room->queue[0];
         remove_waiting(room, room->queue[0]);
         room->replies++;
         room->silent = false;
+        room->skip_mentions = false;
         begin(room, room->on_backup[room->speaker]);
         return true;
     }
-    bool changed = turn_poll(&room->turn);
-    if (room->turn.working) {
-        return changed;
+    Reply *reply = &room->turn.reply;
+    /* Once the second walk starts, all calls for this answer are over. Do not ask
+       for words or try a backup again between steps of that walk. */
+    if (!watch_busy(&room->watch)) {
+        bool changed = turn_poll(&room->turn);
+        if (room->turn.working) {
+            return changed;
+        }
+        note_commands(room);
+        if (reply->failure == FAIL_NONE ? ask_for_words(room) : try_again(room)) {
+            return true;
+        }
+        if (reply->command_started && !reply->no_commands
+            && may_run(room, room->turn.ai, room->team.members[room->speaker].can)) {
+            watch_compare(&room->watch, &reply->changed);
+            if (watch_busy(&room->watch)) {
+                return true;
+            }
+        }
+    } else if (!watch_step(&room->watch, WALK_MS)) {
+        return false;
     }
-    note_commands(room);
-    bool answered = room->turn.reply.failure == FAIL_NONE;
-    if (answered ? ask_for_words(room) : try_again(room)) {
-        return true;
-    }
-    if (answered) {
+    watch_free(&room->watch);
+    if (reply->failure == FAIL_NONE) {
         add_reply(room);
     } else {
         add_failure(room);
@@ -946,7 +1000,11 @@ const char *room_doing(const Room *room)
 void room_stop(Room *room)
 {
     room->waiting = 0;
-    if (room->speaker >= 0) {
+    if (room->speaker < 0) {
+        watch_free(&room->watch);
+    } else if (watch_busy(&room->watch)) {
+        room->skip_mentions = true;
+    } else {
         turn_stop(&room->turn);
     }
 }
@@ -956,6 +1014,7 @@ bool room_restart(Room *room)
     if (room->speaker >= 0 || !chat_restart(&room->chat)) {
         return false;
     }
+    watch_free(&room->watch);
     forget_all(room);
     room->waiting = 0;
     room->replies = 0;

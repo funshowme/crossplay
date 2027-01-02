@@ -376,8 +376,16 @@ void reply_remark(Reply *reply, Json value)
     free(text);
 }
 
+static const char *without_dot(const char *path)
+{
+    while (path[0] == '.' && path[1] == '/' && path[2] != '\0') {
+        path += 2;
+    }
+    return path;
+}
+
 /* C:\project\src\main.c inside C:\project becomes src/main.c */
-static void add_short_path(Buffer *out, const char *folder, const char *path)
+void add_short_path(Buffer *out, const char *folder, const char *path)
 {
     size_t length = folder == NULL ? 0 : strlen(folder);
     size_t i = 0;
@@ -402,13 +410,33 @@ static void add_short_path(Buffer *out, const char *folder, const char *path)
         clean.data[j] = clean.data[j] == '\\' ? '/' : clean.data[j];
     }
 #endif
-    text_fit(out, buffer_string(&clean), MAX_COMMAND);
+    size_t before = out->size;
+    text_fit(out, without_dot(buffer_string(&clean)), MAX_COMMAND);
+    if (*path != '\0' && out->size == before) {
+        buffer_text(out, "\xef\xbf\xbd");    /* a name made only of spaces or control characters */
+    }
     buffer_free(&clean);
+}
+
+bool has_short_path(const List *paths, const char *name)
+{
+    name = without_dot(name);
+    for (size_t i = 0; i < paths->count; i++) {
+        const char *path = without_dot(paths->items[i]);
+#ifdef _WIN32
+        if (text_same(path, name, strlen(name) + 1)) {
+#else
+        if (strcmp(path, name) == 0) {
+#endif
+            return true;
+        }
+    }
+    return false;
 }
 
 static void add_to(List *list, const char *text)
 {
-    if (*text != '\0' && list->count < MAX_LISTED && !list_has(list, text)) {
+    if (*text != '\0' && list->count < MAX_LISTED && !has_short_path(list, text)) {
         list_add(list, text);
     }
 }
@@ -469,6 +497,7 @@ void reply_ran(Reply *reply, const char *command, ToolState state)
     text_fit(&line, buffer_string(&clean), MAX_COMMAND);
     reply_status(reply, T("正在執行", "running"), buffer_string(&line), state);
     reply->acted = true;
+    reply->command_started = !reply->no_commands;
     if (state != TOOL_STARTED && line.size != 0) {
         if (state == TOOL_FAILED) {
             buffer_text(&line, T(failed_marks[0], failed_marks[1]));

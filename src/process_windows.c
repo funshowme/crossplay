@@ -526,7 +526,14 @@ void process_close(Process *process)
 
 uint64_t process_now_ms(void)
 {
-    return GetTickCount64();
+    /* One tick of GetTickCount64 can take most of a 20 ms walk through the project. */
+    LARGE_INTEGER ticks, frequency;
+    if (!QueryPerformanceFrequency(&frequency) || !QueryPerformanceCounter(&ticks)) {
+        return GetTickCount64();
+    }
+    uint64_t value = (uint64_t)ticks.QuadPart;
+    uint64_t rate = (uint64_t)frequency.QuadPart;
+    return value / rate * 1000 + value % rate * 1000 / rate;
 }
 
 void process_sleep(unsigned milliseconds)

@@ -108,6 +108,7 @@ typedef struct {
     Buffer hint;            /* shown instead of the keys until the next one */
     char bytes[8192];       /* typed, but not handled yet */
     size_t count;
+    uint64_t received;      /* when the last part of an unfinished key arrived */
     bool pasting;
     bool pasted_enter;      /* the key before this one was a pasted Enter */
     size_t history;         /* the old message in the editor. SIZE_MAX means a new one */
@@ -1222,15 +1223,19 @@ static bool handle_input(Tui *tui, int wait)
 {
     /* A single Esc is only known after a moment without more bytes. */
     int count = terminal_read(tui->bytes + tui->count, sizeof(tui->bytes) - tui->count,
-                              tui->count != 0 ? 40 : wait);
+                              tui->count != 0 && wait != 0 ? 40 : wait);
     if (count < 0) {
         return false;
     }
+    if (count > 0) {
+        tui->received = process_now_ms();
+    }
+    bool last = count == 0 && (wait != 0 || process_now_ms() - tui->received >= 40);
     tui->count += (size_t)count;
     size_t used = 0;
     while (used < tui->count && !tui->quit) {
         Key key;
-        size_t length = key_read(tui->bytes + used, tui->count - used, count == 0, &key);
+        size_t length = key_read(tui->bytes + used, tui->count - used, last, &key);
         if (length == 0) {
             break;
         }
@@ -1328,7 +1333,7 @@ static void run_window(Tui *tui, bool (*interrupted)(void))
             draw(tui);
         }
         /* When nobody is answering, nothing happens until the human does something. */
-        if (!handle_input(tui, active ? 40 : -1)) {
+        if (!handle_input(tui, watch_busy(&room->watch) ? 0 : active ? 40 : -1)) {
             break;
         }
     }
@@ -1380,9 +1385,12 @@ TuiResult tui_run(Room *room, bool (*interrupted)(void))
         set_hint(&tui, T("正在離開…", "Leaving…"));
         draw(&tui);
     }
-    for (int i = 0; room->speaker >= 0 && i < 150; i++) {
+    for (int i = 0; room->speaker >= 0 && i < 150;) {
         room_step(room);
-        process_sleep(20);
+        if (!watch_busy(&room->watch)) {
+            process_sleep(20);
+            i++;
+        }
     }
     free_window(&tui);
     return TUI_DONE;

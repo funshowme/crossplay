@@ -23,7 +23,7 @@ add_library(crossplay_core STATIC
     # The AIs
     src/ai.c src/ai_claude.c src/ai_codex.c src/ai_agy.c src/ai_opencode.c src/acp.c src/turn.c
     # The chat room
-    src/team.c src/chat.c src/prompt.c src/room.c src/home.c src/lineup.c
+    src/team.c src/chat.c src/prompt.c src/room.c src/watch.c src/home.c src/lineup.c
     # The terminal
     src/terminal.c src/keys.c src/editor.c src/screen.c src/draw.c src/view.c
     # What is in the window
@@ -55,7 +55,7 @@ if(BUILD_TESTING)
     set_tests_properties(clean PROPERTIES FIXTURES_SETUP empty)
     set_tests_properties(create PROPERTIES FIXTURES_REQUIRED empty FIXTURES_SETUP files)
 
-    foreach(name text keys terminal screen draw start form allow files lang team lineup ai acp
+    foreach(name text keys terminal screen draw start form allow files watch lang team lineup ai acp
             paths gaps tui_gaps process turn room tui)
         add_executable(test_${name} tests/test_${name}.c)
         target_link_libraries(test_${name} PRIVATE crossplay_core)
@@ -81,6 +81,7 @@ if(BUILD_TESTING)
     add_test(NAME form COMMAND test_form "$<TARGET_FILE:mock_ai>" "${work}/form")
     add_test(NAME allow COMMAND test_allow)
     add_test(NAME files COMMAND test_files "${work}/files")
+    add_test(NAME watch COMMAND test_watch "${work}/watch")
     add_test(NAME lang COMMAND test_lang)
     add_test(NAME team COMMAND test_team)
     add_test(NAME lineup COMMAND test_lineup "$<TARGET_FILE:mock_ai>" "${work}/lineup")
@@ -93,7 +94,7 @@ if(BUILD_TESTING)
     add_test(NAME turn COMMAND test_turn "$<TARGET_FILE:mock_ai>" "${work}/turn")
     add_test(NAME room COMMAND test_room "$<TARGET_FILE:mock_ai>" "${work}/room")
     add_test(NAME tui COMMAND test_tui "$<TARGET_FILE:mock_ai>" "${work}/tui")
-    set_tests_properties(files start lineup form acp gaps tui_gaps process turn room tui
+    set_tests_properties(files watch start lineup form acp gaps tui_gaps process turn room tui
         PROPERTIES FIXTURES_REQUIRED files TIMEOUT 60)
     set_tests_properties(terminal PROPERTIES TIMEOUT 60)
     # This one starts the whole program, which would use the language of the computer.

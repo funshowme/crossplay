@@ -451,6 +451,16 @@ static void check_status(const char *ai, const char *events, const char *status,
 /* The chat room must not say that something is running and that it is done. */
 static void test_status_ends(void)
 {
+    for (int state = TOOL_STARTED; state <= TOOL_FAILED; state++) {
+        Reply command = {0};
+        reply_ran(&command, "make", (ToolState)state);
+        CHECK(command.acted && command.command_started);
+        reply_free(&command);
+        command.no_commands = true;
+        reply_ran(&command, "make", (ToolState)state);
+        CHECK(!command.command_started);
+        reply_free(&command);
+    }
     check_status("claude", CLAUDE_STARTS("1", "make"), "正在執行 make", 0, 0);
     check_status("claude", CLAUDE_STARTS("1", "make") CLAUDE_ENDS("1"), "", 1, 0);
     /* The other one still runs, no matter which one finishes first. */

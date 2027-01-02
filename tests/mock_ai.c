@@ -81,12 +81,14 @@ static void use_tool(bool change, const char *target)
     char id[32];
     snprintf(id, sizeof(id), "tool_%d", ++step);
     if (is("claude") || is("grok")) {
-        print_event(change
-            ? "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":$,"
-              "\"name\":\"Write\",\"input\":{\"file_path\":$}}]},\"parent_tool_use_id\":null}"
-            : "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":$,"
-              "\"name\":\"Bash\",\"input\":{\"command\":$}}]},\"parent_tool_use_id\":null}",
-            id, target);
+        Buffer format = {0};
+        buffer_format(&format, "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":"
+                      "\"tool_use\",\"id\":$,\"name\":\"%s\",\"input\":{\"%s\":$}}]},"
+                      "\"parent_tool_use_id\":null}",
+                      change ? "Write" : is("grok") ? "run_terminal_cmd" : "Bash",
+                      change ? "file_path" : "command");
+        print_event(format.data, id, target);
+        buffer_free(&format);
         print_event("{\"type\":\"user\",\"message\":{\"content\":[{\"tool_use_id\":$,"
                     "\"type\":\"tool_result\",\"content\":\"ok\",\"is_error\":false}]}}", id, NULL);
     } else if (is("codex")) {
@@ -185,6 +187,16 @@ static void wait_for(const char *name)
     free(folder);
 }
 
+/* Simulate redirection without needing a particular shell. The AI reports only the
+   command, so Crossplay has to find the file on its own. */
+static void command_output(const char *command)
+{
+    static const char prefix[] = "echo mock > ";
+    if (strncmp(command, prefix, sizeof(prefix) - 1) == 0) {
+        file_write(command + sizeof(prefix) - 1, "mock\n", 5);
+    }
+}
+
 /* Carries out the script of this call. Returns the exit code. */
 static int play(char *script)
 {
@@ -208,6 +220,7 @@ static int play(char *script)
             file_write(value, "mock\n", 5);
             use_tool(true, value);
         } else if (strncmp(line, "!run", 4) == 0) {
+            command_output(value);
             use_tool(false, value);
         } else if (strncmp(line, "!wait", 5) == 0) {
             wait_for(value);
@@ -506,6 +519,7 @@ static int acp_prompt(Json prompt_id, const List *lines, const char *input_path,
             acp_send_tool("edit", value);
             had_text = false;
         } else if (strncmp(line, "!run ", 5) == 0) {
+            command_output(value);
             acp_send_tool("execute", value);
             had_text = false;
         } else if (strncmp(line, "!ask ", 5) == 0) {

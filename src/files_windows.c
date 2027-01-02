@@ -300,6 +300,89 @@ char *folder_resolve(const char *path)
     return result;
 }
 
+struct FolderReader {
+    HANDLE search;
+    WIN32_FIND_DATAW info;
+    bool first;
+    char *name;
+};
+
+FolderReader *folder_open(const char *project, const char *relative)
+{
+    Buffer path = {0};
+    buffer_text(&path, project);
+    for (;;) {
+        if (file_is_link(path.data)) {
+            buffer_free(&path);
+            return NULL;
+        }
+        if (path.size != 0 && strchr("/\\", path.data[path.size - 1]) == NULL) {
+            buffer_text(&path, "\\");
+        }
+        if (*relative == '\0') {
+            break;
+        }
+        size_t length = strcspn(relative, "/");
+        buffer_add(&path, relative, length);
+        relative += length + (relative[length] == '/');
+    }
+    buffer_text(&path, "*");
+    wchar_t *wide = win_to_wide(path.data);
+    buffer_free(&path);
+    if (wide == NULL) {
+        return NULL;
+    }
+    FolderReader *reader = must_realloc(NULL, sizeof(*reader));
+    reader->search = FindFirstFileW(wide, &reader->info);
+    DWORD error = GetLastError();
+    free(wide);
+    if (reader->search == INVALID_HANDLE_VALUE && error != ERROR_FILE_NOT_FOUND) {
+        free(reader);
+        return NULL;
+    }
+    reader->first = true;
+    reader->name = NULL;
+    return reader;
+}
+
+FileResult folder_next(FolderReader *reader, FolderEntry *entry)
+{
+    if (reader->search == INVALID_HANDLE_VALUE) {
+        return FILE_MISSING;        /* an empty folder */
+    }
+    WIN32_FIND_DATAW *info = &reader->info;
+    do {
+        if (!reader->first && !FindNextFileW(reader->search, info)) {
+            return GetLastError() == ERROR_NO_MORE_FILES ? FILE_MISSING : FILE_ERROR;
+        }
+        reader->first = false;
+    } while (wcscmp(info->cFileName, L".") == 0 || wcscmp(info->cFileName, L"..") == 0);
+
+    *entry = (FolderEntry){0};
+    DWORD attributes = info->dwFileAttributes;
+    if (!(attributes & FILE_ATTRIBUTE_DEVICE)) {
+        bool link = (attributes & FILE_ATTRIBUTE_REPARSE_POINT)
+            && IsReparseTagNameSurrogate(info->dwReserved0);
+        free(reader->name);
+        reader->name = win_to_utf8(info->cFileName);
+        entry->name = reader->name;
+        entry->folder = (attributes & FILE_ATTRIBUTE_DIRECTORY) && !link;
+        entry->size = (uint64_t)info->nFileSizeHigh << 32 | info->nFileSizeLow;
+        entry->modified = (uint64_t)info->ftLastWriteTime.dwHighDateTime << 32
+            | info->ftLastWriteTime.dwLowDateTime;
+    }
+    return FILE_OK;
+}
+
+void folder_close(FolderReader *reader)
+{
+    if (reader->search != INVALID_HANDLE_VALUE) {
+        FindClose(reader->search);
+    }
+    free(reader->name);
+    free(reader);
+}
+
 FileResult file_lock(const char *path, FileLock *lock)
 {
     /* No sharing, so a second program cannot open the file. Windows closes it if we crash. */

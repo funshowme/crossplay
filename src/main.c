@@ -129,7 +129,7 @@ static int say(Room *room, const char *text)
             stopped = true;
             room_stop(room);
         }
-        if (!room_step(room)) {
+        if (!room_step(room) && !watch_busy(&room->watch)) {
             process_sleep(20);
         }
         if (room->speaker >= 0 && room->speaker != speaker) {
