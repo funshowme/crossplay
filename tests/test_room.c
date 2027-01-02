@@ -121,6 +121,19 @@ static void end(void)
     room_close(&room);
 }
 
+/* Goes on until somebody begins to answer. Looking through the project comes first and can
+   take more than one step on a slow computer. */
+static bool start_turn(void)
+{
+    uint64_t start = process_now_ms();
+    while (!room_step(&room)) {
+        if (!watch_busy(&room.watch) || process_now_ms() - start > 10000) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static void run(void)
 {
     uint64_t start = process_now_ms();
@@ -301,7 +314,7 @@ static void test_pending(void)
     Buffer problem = {0};
     write_text("mock/codex-1.txt", "這是原本的我");
     room_say(&room, "@阿德 @小克 @小吉 輪流說");
-    CHECK(room_step(&room) && room.speaker == 1);
+    CHECK(start_turn() && room.speaker == 1);
     Member next = *room_member(&room, 1);
     next.name = "阿明";
     next.role = "畫家";
@@ -393,7 +406,7 @@ static void test_removal(void)
     room.on_backup[3] = true;
     room.trouble[3] = (Trouble){FAIL_LOGIN, ai_find("agy")};
     room_say(&room, "@丙 @乙 @甲 @丁");
-    CHECK(room_step(&room) && room.speaker == 2 && room.waiting == 3);
+    CHECK(start_turn() && room.speaker == 2 && room.waiting == 3);
     room_say(&room, "@丙 再來");
     CHECK(room.waiting == 4 && room.queue[0] == 2);
     Member next = *room_member(&room, 2);
@@ -455,7 +468,7 @@ static void test_entire_reply(void)
     write_text("mock/agy-1.txt", "!write task.txt");
     write_text("mock/agy-2.txt", "做完了");
     room_say(&room, "再來");
-    CHECK(room_step(&room) && room.resumed);
+    CHECK(start_turn() && room.resumed);
     run();
     CHECK(contains("mock/claude-2.args", "claude-session-1"));
     CHECK(!contains("mock/claude-3.args", "--resume"));
@@ -480,7 +493,7 @@ static void test_no_retry(void)
     Buffer problem = {0};
     write_text("mock/claude-2.txt", "!fail thread not found");
     room_say(&room, "再來");
-    CHECK(room_step(&room) && room.resumed);
+    CHECK(start_turn() && room.resumed);
     Member next = *room_member(&room, 0);
     next.ai = ai_find("codex");
     next.backup = NULL;
@@ -503,7 +516,7 @@ static void test_no_retry(void)
     begin("no-backup", team_of_three);
     write_text("mock/claude-1.txt", "!fail You've hit your limit");
     room_say(&room, "嗨");
-    CHECK(room_step(&room));
+    CHECK(start_turn());
     CHECK(room_remove(&room, 0, &problem) == CHANGE_AFTER_REPLY);
     run();
     CHECK(!exists("mock/agy-1.args") && room.team.count == 2);
@@ -513,7 +526,7 @@ static void test_no_retry(void)
     begin("no-words", team_of_three);
     write_text("mock/agy-1.txt", "!write task.txt");
     room_say(&room, "@小吉 嗨");
-    CHECK(room_step(&room));
+    CHECK(start_turn());
     next = *room_member(&room, 2);
     next.can = CAN_READ;
     CHECK(room_edit(&room, 2, &next, &problem) == CHANGE_AFTER_REPLY);
@@ -527,7 +540,7 @@ static void test_no_retry(void)
     begin("stopped", team_of_three);
     write_text("mock/claude.txt", "!sleep 5000");
     room_say(&room, "@大家 聊聊");
-    CHECK(room_step(&room));
+    CHECK(start_turn());
     next = *room_member(&room, 0);
     next.name = "新名字";
     CHECK(room_edit(&room, 0, &next, &problem) == CHANGE_AFTER_REPLY);
@@ -538,7 +551,7 @@ static void test_no_retry(void)
     check_chat("Sam: @大家 聊聊\n*: 已經請小克停下來。\n*: 小克改名叫新名字。\n");
     CHECK(room.waiting == 0 && room.speaker == -1);
     room_say(&room, "再試一次");
-    CHECK(room_step(&room));
+    CHECK(start_turn());
     CHECK(room_remove(&room, 0, &problem) == CHANGE_AFTER_REPLY);
     room_stop(&room);
     run();
@@ -550,7 +563,7 @@ static void test_no_retry(void)
     /* Saving has already succeeded even if the window closes before the answer comes. */
     begin("close-pending", team_of_three);
     room_say(&room, "@小吉 嗨");
-    CHECK(room_step(&room));
+    CHECK(start_turn());
     next = *room_member(&room, 2);
     next.role = "新職務";
     CHECK(room_edit(&room, 2, &next, &problem) == CHANGE_AFTER_REPLY);
@@ -627,7 +640,7 @@ static void test_permissions(const char *mock)
     const char *ask = "@甲 @乙 @丙 @丁 @戊";
     say(ask);
     room_say(&room, "@甲 還有一件事");
-    CHECK(room_step(&room) && room.speaker == 0);
+    CHECK(start_turn() && room.speaker == 0);
     Buffer problem = {0};
     Can can[MAX_MEMBERS] = {CAN_READ, CAN_READ, CAN_READ, CAN_READ, CAN_READ, CAN_RUN};
     CHECK(room_allow(&room, can, &problem) == CHANGE_AFTER_REPLY);
@@ -978,7 +991,7 @@ static void test_order(void)
     begin("order", team_of_three);
     write_text("mock/codex-1.txt", "@小克 換你");
     room_say(&room, "@阿德 @小吉 各說一句");
-    room_step(&room);
+    CHECK(start_turn());
     CHECK(room.speaker == 1);
     /* The human interrupts. That goes to the one who is speaking, before the others. */
     room_say(&room, "等一下");
@@ -1028,7 +1041,7 @@ static void test_leaving(void)
     Buffer problem = {0};
     size_t found[MAX_MEMBERS];
     room_say(&room, "@小克 嗨");
-    CHECK(room_step(&room) && room.speaker == 0);
+    CHECK(start_turn() && room.speaker == 0);
     CHECK(room_listener(&room) == 0);
     CHECK(room_mentions(&room, "@阿德 @小克", found) == 2 && found[0] == 1 && found[1] == 0);
     CHECK(room_remove(&room, 0, &problem) == CHANGE_AFTER_REPLY);
@@ -1133,7 +1146,7 @@ static void test_problems(void)
     /* The human stops it. */
     write_text("mock/claude-1.txt", "!sleep 9000\n太晚了");
     room_say(&room, "@小克 @小吉 慢慢來");
-    room_step(&room);
+    CHECK(start_turn());
     process_sleep(200);
     uint64_t start = process_now_ms();
     room_stop(&room);
@@ -1278,7 +1291,7 @@ static void test_silent(void)
     write_text("mock/codex-3.txt", "");
     write_text("mock/codex-4.txt", "!sleep 300\n好了");
     room_say(&room, "@阿德 再一次");
-    room_step(&room);
+    CHECK(start_turn());
     room_say(&room, "還有這個");
     run();
     CHECK(!contains("mock/codex-4.input", "還有這個"));
@@ -1504,7 +1517,7 @@ static void test_join(void)
     begin("join", "me = Sam\n[小艾]\nai = claude\nrole = 企劃\n");
     write_text("mock/claude-1.txt", "!sleep 300\n你好");
     room_say(&room, "嗨");
-    CHECK(room_step(&room));
+    CHECK(start_turn());
     Member member = {.name = "小艾", .role = "測試員", .ai = ai_find("claude"), .can = CAN_EDIT};
     Buffer problem = {0};
     CHECK(!room_add(&room, &member, &problem));
@@ -1675,7 +1688,7 @@ static void test_command_stopped(void)
 static void during_reply(const char *name)
 {
     room_say(&room, "開始");
-    CHECK(room_step(&room) && room.speaker == 0);
+    CHECK(start_turn() && room.speaker == 0);
     write_text(name, "someone else");
     run();
 }

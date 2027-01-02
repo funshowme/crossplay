@@ -47,20 +47,21 @@ static void put(const char *name, const char *text)
     free(path);
 }
 
-/* Give the file an old date, also when it was just copied into the project. */
-static void set_time(const char *name, unsigned fraction)
+/* Give the file an old date, also when it was just copied into the project.
+   tenths is how many tenths of a second. */
+static void set_time(const char *name, unsigned tenths)
 {
     char *path = path_of(name);
 #ifdef _WIN32
     wchar_t *wide = win_to_wide(path);
     HANDLE file = CreateFileW(wide, FILE_WRITE_ATTRIBUTES, 0, NULL, OPEN_EXISTING,
                               FILE_FLAG_BACKUP_SEMANTICS, NULL);
-    FILETIME modified = {fraction, 30000000};
+    FILETIME modified = {tenths * 1000000, 30000000};
     CHECK(file != INVALID_HANDLE_VALUE && SetFileTime(file, NULL, NULL, &modified));
     CloseHandle(file);
     free(wide);
 #else
-    struct timespec times[] = {{1000000000, 0}, {1000000000, (long)fraction * 100}};
+    struct timespec times[] = {{1000000000, 0}, {1000000000, (long)tenths * 100000000}};
     CHECK(utimensat(AT_FDCWD, path, times, 0) == 0);
 #endif
     free(path);
