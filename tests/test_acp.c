@@ -1117,6 +1117,8 @@ static void test_refused_tools(void)
                   "\"rawInput\":{\"command\":\"rm a.c\"}"));
     CHECK_TEXT(buffer_string(&reply.status), "");
     tool_ends(&acp, &reply, "a", "failed");
+    CHECK(!allows(&acp, &reply, "\"toolCallId\":\"unnamed\",\"kind\":\"execute\""));
+    tool_ends(&acp, &reply, "unnamed", "failed");
     CHECK(reply.ran.count == 0 && !reply.command_started);
     CHECK(!allows(&acp, &reply, "\"toolCallId\":\"b\",\"kind\":\"edit\","
                   "\"locations\":[{\"path\":\"/project/b.c\"}]"));

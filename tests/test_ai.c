@@ -4,6 +4,7 @@
 #include "ai.h"
 #include "check.h"
 #include "files.h"
+#include "lang.h"
 #include "text.h"
 
 #include <stdlib.h>
@@ -428,6 +429,25 @@ static void test_newest_command(void)
     reply_free(&reply);
 }
 
+/* A failure without a name must not leave a success as the last command. */
+static void test_unnamed_command(void)
+{
+    Reply reply = {0};
+    reply_ran(&reply, "pwd", TOOL_DONE);
+    reply_ran(&reply, "", TOOL_STARTED);
+    reply_ran(&reply, "", TOOL_DONE);
+    CHECK(reply.ran.count == 1 && strcmp(reply.ran.items[0], "pwd") == 0);
+    reply_ran(&reply, "", TOOL_FAILED);
+    CHECK(reply.ran.count == 2
+          && strcmp(reply.ran.items[1], "（沒有名稱的指令）（沒有成功）") == 0);
+    lang_english = true;
+    reply_ran(&reply, " \t ", TOOL_FAILED);
+    lang_english = false;
+    CHECK(reply.ran.count == 3
+          && strcmp(reply.ran.items[2], "(unnamed command) (failed)") == 0);
+    reply_free(&reply);
+}
+
 #define CLAUDE_STARTS(id, command) "{\"type\":\"assistant\",\"message\":{\"content\":[{" \
     "\"type\":\"tool_use\",\"id\":\"" id "\",\"name\":\"Bash\"," \
     "\"input\":{\"command\":\"" command "\"}}]}}\n"
@@ -518,6 +538,7 @@ int main(int argc, char **argv)
     test_tokens();
     test_details();
     test_newest_command();
+    test_unnamed_command();
     test_status_ends();
     test_failures();
     return check_failures != 0;

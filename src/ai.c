@@ -498,10 +498,13 @@ void reply_ran(Reply *reply, const char *command, ToolState state)
     reply_status(reply, T("正在執行", "running"), buffer_string(&line), state);
     reply->acted = true;
     reply->command_started = !reply->no_commands;
-    if (state != TOOL_STARTED && line.size != 0) {
-        if (state == TOOL_FAILED) {
-            buffer_text(&line, T(failed_marks[0], failed_marks[1]));
+    if (state == TOOL_FAILED) {
+        if (line.size == 0) {
+            buffer_text(&line, T("（沒有名稱的指令）", "(unnamed command)"));
         }
+        buffer_text(&line, T(failed_marks[0], failed_marks[1]));
+    }
+    if (state != TOOL_STARTED && line.size != 0) {
         add_newest(&reply->ran, line.data);
     }
     buffer_free(&clean);
