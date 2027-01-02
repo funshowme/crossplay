@@ -1636,7 +1636,7 @@ static void test_chat_team_command(void)
         {"大家到齊了\n傳給 小艾", "先聊一句" ENTER, NULL},
         {"正在想…", "/team" ENTER, NULL},
         {"還有人在回答，請先按 Esc 停止\n!換成哪一隊？", "", let_go},
-        {"    好的\n!正在想…", TAB, NULL},
+        {"說了 1 次\n    好的", TAB, NULL},
         {"傳給 阿德", "/team abc" ENTER, NULL},
         {"沒有這一隊。打 /team 看看有哪些\n│ /team abc", CTRL_U "/team" ENTER, NULL},
         /* Opens on Coding with focus on Cancel, so Enter leaves without switching. */
@@ -1654,7 +1654,9 @@ static void test_chat_team_command(void)
         {"換成哪一隊？\n企劃", TAB TAB TAB, NULL},
         {"說書人\n主角\n搗蛋鬼", ENTER, NULL},
         {"!換成哪一隊？\n換成新的隊伍了。之前的對話收在 .crossplay/old\n"
-         "說一個在海底城市的冒險故事", "/quit" ENTER, NULL},
+         "說一個在海底城市的冒險故事", "/help" ENTER, NULL},
+        {"/team       換成另一隊", ESCAPE "/", NULL},
+        {"/team        換成另一隊", ESCAPE "/quit" ENTER, NULL},
         {NULL, NULL, NULL}
     };
     CHECK(play(steps) == 0);
@@ -2072,7 +2074,9 @@ static void test_english(const char *root)
         {"calm and direct\ncan only read files.", ENTER, NULL},
         {"To Kay\nF1 help", "Hi Kay" ENTER, NULL},
         {"  Hello Sam, ready to help.\n!Esc stop", "/help" ENTER, NULL},
-        {"  /quit       leave.", ESCAPE "/who" ENTER, NULL},
+        {"  /team       change to another team", DOWN, NULL},
+        {"  /quit       leave.", ESCAPE "/team Story" ENTER, NULL},
+        {"Which team would you like?\nNarrator\nThis chat is put away", ESCAPE "/who" ENTER, NULL},
         {"1 answer · input 1,500, output 42 tokens", ESCAPE "/add" ENTER, NULL},
         {"─ New character ─", CTRL_U "kay" ENTER, NULL},
         {"Somebody already has this name", CTRL_U "Ade" DOWN CTRL_U ENTER, NULL},
