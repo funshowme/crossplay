@@ -446,6 +446,7 @@ static void test_permissions(void)
     Json outcome = json_member(json_member(json_parse(resp), "result"), "outcome");
     CHECK(json_is(json_member(outcome, "outcome"), "selected"));
     CHECK(json_is(json_member(outcome, "optionId"), "ao"));
+    CHECK(reply.acted && reply.command_started);
     free(resp);
 
     /* Only allow_always present -> must NOT choose allow_always; returns cancelled. */
@@ -486,6 +487,7 @@ static void test_permissions(void)
     resp = ask_perm(&acp, &reply, req.data);
     outcome = json_member(json_member(json_parse(resp), "result"), "outcome");
     CHECK(json_is(json_member(outcome, "optionId"), "ao"));
+    CHECK(reply.acted && !reply.command_started);
     free(resp);
 
     /* Remember outside path from earlier tool_call even if request_permission omits locations. */
