@@ -1424,6 +1424,16 @@ static void test_failed_command(void)
     columns = 100;
     CHECK(command("log", NULL) == 0);
     CHECK(shown("執行了 ls -la; which node") && shown("…（沒有成功）"));
+
+    /* The reverse direction, with a record saved in English. */
+    write_text(".crossplay/chat.jsonl",
+               "{\"time\":\"2027-01-02 15:33:12\",\"from\":\"小吉\",\"ai\":\"claude\",\"seen\":0,"
+               "\"ran\":[\"ctest (failed)\"],\"text\":\"Done\"}\n");
+    static const Step chinese[] = {
+        {"↳ 執行了 ctest（沒有成功）\n!(failed)", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(chinese) == 0);
 }
 
 /* The menu is above the input. It gets shorter with every letter. */
