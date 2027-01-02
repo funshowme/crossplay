@@ -55,8 +55,8 @@ static void set_time(const char *name, unsigned fraction)
     wchar_t *wide = win_to_wide(path);
     HANDLE file = CreateFileW(wide, FILE_WRITE_ATTRIBUTES, 0, NULL, OPEN_EXISTING,
                               FILE_FLAG_BACKUP_SEMANTICS, NULL);
-    FILETIME time = {fraction, 30000000};
-    CHECK(file != INVALID_HANDLE_VALUE && SetFileTime(file, NULL, NULL, &time));
+    FILETIME modified = {fraction, 30000000};
+    CHECK(file != INVALID_HANDLE_VALUE && SetFileTime(file, NULL, NULL, &modified));
     CloseHandle(file);
     free(wide);
 #else
@@ -490,18 +490,18 @@ static void test_limits(void)
     put("a", "a");
     put("b", "b");
     for (int pass = 1; pass <= 2; pass++) {
-        for (int time = 0; time <= 1; time++) {
+        for (int by_time = 0; by_time <= 1; by_time++) {
             Watch watch;
             List changed = {0};
             list_add(&changed, "by-tool");
             watch_start(&watch, project);
             if (pass == 2) {
                 finish(&watch, 0);
-                make_files(time ? "second" : "first", 3);
+                make_files(by_time ? "second" : "first", 3);
                 watch_compare(&watch, &changed);
             }
             CHECK(!watch_step(&watch, 0));
-            if (time) {
+            if (by_time) {
                 watch.elapsed = 2000;
             } else {
                 watch.entries = 100000;
