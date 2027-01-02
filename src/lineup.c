@@ -43,6 +43,114 @@ enum {
     EXTRA_COUNT = (int)(sizeof(extra_names) / sizeof(*extra_names))
 };
 
+typedef struct {
+    const char *role[2];
+    const char *persona[2];
+    Can can;
+} ReadySlot;
+
+typedef struct {
+    const char *text[2];
+    const char *several[2];
+} ReadyIdea;
+
+static const char *const lineup_names[LINEUP_COUNT][2] = {
+    {"寫程式", "Coding"},
+    {"做報告", "Report"},
+    {"準備考試", "Exam"},
+    {"抓錯誤", "Bug hunt"},
+    {"說故事", "Story"}
+};
+
+/* LINEUP_CODE takes its roles, personas and permissions from presets[0..2]. */
+static const ReadySlot ready_slots[LINEUP_COUNT][3] = {
+    [LINEUP_REPORT] = {
+        {{"企劃", "Planner"},
+         {"訂大綱，分配誰寫哪一段",
+          "Plans the outline and shares out the parts"}, CAN_EDIT},
+        {{"撰稿人", "Writer"},
+         {"寫得通順，不講空話", "Writes clearly, without empty words"}, CAN_EDIT},
+        {{"審稿人", "Editor"},
+         {"挑錯，問這句有沒有根據", "Finds mistakes and asks for evidence"}, CAN_READ}
+    },
+    [LINEUP_EXAM] = {
+        {{"老師", "Teacher"},
+         {"用簡單的例子講解", "Explains things with simple examples"}, CAN_READ},
+        {{"出題老師", "Quizmaster"},
+         {"一次出一題，等你回答",
+          "Asks one question at a time, then waits for you"}, CAN_READ},
+        {{"助教", "Tutor"},
+         {"改答案，把重點寫成筆記",
+          "Checks your answers and notes the key points"}, CAN_EDIT}
+    },
+    [LINEUP_BUGS] = {
+        {{"偵探", "Detective"},
+         {"先重現問題，再找原因",
+          "Reproduces the problem, then finds the cause"}, CAN_RUN},
+        {{"工程師", "Engineer"},
+         {"只改該改的地方", "Changes only what needs to change"}, CAN_RUN},
+        {{"測試員", "Tester"},
+         {"確認修好了，也沒弄壞別的",
+          "Makes sure it is fixed and nothing else broke"}, CAN_RUN}
+    },
+    [LINEUP_STORY] = {
+        {{"說書人", "Narrator"},
+         {"推進劇情，留選擇給你",
+          "Moves the story along and leaves choices to you"}, CAN_READ},
+        {{"主角", "Hero"},
+         {"照自己的個性說話和行動", "Speaks and acts true to character"}, CAN_READ},
+        {{"搗蛋鬼", "Troublemaker"},
+         {"製造意外，讓故事更有趣",
+          "Stirs up surprises that make the story more fun"}, CAN_READ}
+    }
+};
+
+/* Only CODE's third idea has a different text when the team has more than one character. */
+static const ReadyIdea ready_ideas[LINEUP_COUNT][LINEUP_IDEAS] = {
+    [LINEUP_CODE] = {
+        {{"做一個猜數字的網頁遊戲",
+          "Make a number guessing game as a web page"}, {NULL, NULL}},
+        {{"看一下這個資料夾，告訴我裡面有什麼",
+          "Look at this folder and tell me what is in it"}, {NULL, NULL}},
+        {{"幫我想五個專題題目", "Find five ideas for a project"},
+         {"幫我想五個專題題目，你們互相討論",
+          "Find five ideas for a project and discuss them"}}
+    },
+    [LINEUP_REPORT] = {
+        {{"我要交一份報告，先幫我訂大綱",
+          "I have to hand in a report. Start with an outline"}, {NULL, NULL}},
+        {{"看一下這個資料夾的資料，整理成一頁重點",
+          "Read the files in this folder and sum them up on one page"}, {NULL, NULL}},
+        {{"看看我寫的報告，哪裡需要證據",
+          "Read my report and tell me where it needs evidence"}, {NULL, NULL}}
+    },
+    [LINEUP_EXAM] = {
+        {{"我要考國中數學，先教我一元二次方程式",
+          "I have a math test. Teach me quadratic equations first"}, {NULL, NULL}},
+        {{"考我十題歷史，一次一題", "Quiz me on history: ten questions, one at a time"},
+         {NULL, NULL}},
+        {{"把這個資料夾的筆記整理成考前重點",
+          "Turn the notes in this folder into a short study guide"}, {NULL, NULL}}
+    },
+    [LINEUP_BUGS] = {
+        {{"我的程式一打開就當掉，幫我找原因",
+          "My program crashes when it starts. Find out why"}, {NULL, NULL}},
+        {{"看一下這個資料夾，找出可能的錯誤",
+          "Look through this folder for likely bugs"}, {NULL, NULL}},
+        {{"先把測試跑一遍，修好沒過的", "Run the tests and fix the ones that fail"},
+         {NULL, NULL}}
+    },
+    [LINEUP_STORY] = {
+        {{"說一個在海底城市的冒險故事，讓我當主角的朋友",
+          "Tell an adventure in a city under the sea, and I am the hero's friend"},
+         {NULL, NULL}},
+        {{"說一個校園懸疑故事，線索讓我自己找",
+          "Tell a school mystery and let me find the clues"}, {NULL, NULL}},
+        {{"接著我的開頭說下去：那天早上，鬧鐘沒有響",
+          "Go on from here: that morning, the alarm never rang"}, {NULL, NULL}}
+    }
+};
+
 /* The first ones in the table come first, because Crossplay knows them best. The others only
    make sure that two different AIs can talk to each other, unless "all" of them are wanted. */
 static size_t installed_ais(const Ai *found[AI_COUNT], bool all)
@@ -103,7 +211,8 @@ static const char *pick_name(const Team *team, const char *preferred)
     return extra_names[0][en];
 }
 
-static void fill_member(Member *member, const Team *team, const Preset *preset, const Ai *ai)
+static void fill_member(Member *member, const Team *team, const Preset *preset, const Ai *ai,
+                        Can can)
 {
     int en = lang_english ? 1 : 0;
     *member = (Member){
@@ -111,9 +220,9 @@ static void fill_member(Member *member, const Team *team, const Preset *preset, 
         .role = copy_text(preset->role[en]),
         .persona = copy_text(preset->persona[en]),
         .ai = ai,
-        .backup = lineup_backup(ai, CAN_RUN),
+        .backup = lineup_backup(ai, can),
         .effort = copy_text("medium"),
-        .can = CAN_RUN
+        .can = can
     };
 }
 
@@ -134,8 +243,33 @@ const Ai *lineup_backup(const Ai *ai, Can can)
     return last;
 }
 
-bool lineup_make(Team *team)
+const char *lineup_name(Lineup which)
 {
+    if ((int)which < 0 || (int)which >= LINEUP_COUNT) {
+        which = LINEUP_CODE;
+    }
+    return lineup_names[which][lang_english ? 1 : 0];
+}
+
+const char *lineup_idea(Lineup which, size_t index, bool several)
+{
+    if ((int)which < 0 || (int)which >= LINEUP_COUNT || index >= LINEUP_IDEAS) {
+        which = LINEUP_CODE;
+        index = 0;
+    }
+    const ReadyIdea *idea = &ready_ideas[which][index];
+    int en = lang_english ? 1 : 0;
+    if (several && idea->several[en] != NULL) {
+        return idea->several[en];
+    }
+    return idea->text[en];
+}
+
+bool lineup_make_ready(Team *team, Lineup which)
+{
+    if ((int)which < 0 || (int)which >= LINEUP_COUNT) {
+        which = LINEUP_CODE;
+    }
     const Ai *found[AI_COUNT];
     size_t count = installed_ais(found, false);
     if (team->max_turns == 0) {
@@ -150,10 +284,64 @@ bool lineup_make(Team *team)
     size_t want = count >= 3 ? 3 : 2;
     for (size_t i = 0; i < want && team->count < MAX_MEMBERS; i++) {
         const Ai *ai = found[i < count ? i : 0];
-        fill_member(&team->members[team->count], team, &presets[i], ai);
+        Preset chosen = presets[i];
+        if (which != LINEUP_CODE) {
+            const ReadySlot *slot = &ready_slots[which][i];
+            chosen.role[0] = slot->role[0];
+            chosen.role[1] = slot->role[1];
+            chosen.persona[0] = slot->persona[0];
+            chosen.persona[1] = slot->persona[1];
+        }
+        Can can = which == LINEUP_CODE ? CAN_RUN : ready_slots[which][i].can;
+        fill_member(&team->members[team->count], team, &chosen, ai, can);
         team->count++;
     }
     return true;
+}
+
+bool lineup_make(Team *team)
+{
+    return lineup_make_ready(team, LINEUP_CODE);
+}
+
+static bool role_same(const char *role, const char *other)
+{
+    if (role == NULL || other == NULL) {
+        return false;
+    }
+    size_t length = strlen(role);
+    return length == strlen(other) && text_same(role, other, length);
+}
+
+static const char *ready_role(Lineup which, size_t slot, int en)
+{
+    return which == LINEUP_CODE ? presets[slot].role[en]
+        : ready_slots[which][slot].role[en];
+}
+
+Lineup lineup_of(const Team *team)
+{
+    Lineup best = LINEUP_CODE;
+    size_t high = 0;
+    for (int w = 0; w < LINEUP_COUNT; w++) {
+        Lineup which = (Lineup)w;
+        size_t count = 0;
+        for (size_t i = 0; team != NULL && i < team->count; i++) {
+            const char *role = team->members[i].role;
+            for (size_t j = 0; role != NULL && j < 3; j++) {
+                if (role_same(role, ready_role(which, j, 0))
+                    || role_same(role, ready_role(which, j, 1))) {
+                    count++;
+                    break;
+                }
+            }
+        }
+        if (count > high) {
+            high = count;
+            best = which;
+        }
+    }
+    return best;
 }
 
 static size_t ai_uses(const Team *team, const Ai *ai)
@@ -199,7 +387,7 @@ void lineup_member(Member *member, const Team *team)
     if (chosen == NULL) {
         chosen = &presets[team != NULL ? team->count % (size_t)PRESET_COUNT : 0];
     }
-    fill_member(member, team, chosen, ai);
+    fill_member(member, team, chosen, ai, CAN_RUN);
 }
 
 char *lineup_me(void)

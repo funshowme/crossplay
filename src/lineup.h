@@ -9,6 +9,22 @@
    team->me should be set first. */
 bool lineup_make(Team *team);
 
+/* The ready-made teams of the first page, in the order of its buttons. */
+typedef enum {
+    LINEUP_CODE, LINEUP_REPORT, LINEUP_EXAM, LINEUP_BUGS, LINEUP_STORY, LINEUP_COUNT
+} Lineup;
+enum { LINEUP_IDEAS = 3 };
+
+/* What the button says. */
+const char *lineup_name(Lineup which);
+/* Something to ask this team for. "several" is whether the team has more than one character. */
+const char *lineup_idea(Lineup which, size_t index, bool several);
+/* The ready-made team that has the most jobs in common with this one, in either language.
+   LINEUP_CODE when there is none, and the first one when two are equal. */
+Lineup lineup_of(const Team *team);
+/* Builds this ready-made team, like lineup_make. */
+bool lineup_make_ready(Team *team, Lineup which);
+
 /* Fills in defaults for a new character: unused name, job and personality, preferring an AI
    that is not on the team yet, with CAN_RUN and an automatic backup. Without any AI, the human
    has to write the command of a program. */
