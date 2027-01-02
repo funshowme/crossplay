@@ -1715,6 +1715,19 @@ static void test_other_files(const char *mock)
     during_reply("mine.txt");
     CHECK(room.chat.messages[1].changed.count == 0 && contains("mock/acp-1.input", "reject_once"));
     end();
+
+    /* If the AI reports completion despite the refusal, show what changed too. */
+    begin("acp-completed", roster.data);
+    write_text("mock/acp.txt", "!ask execute make\n!event {\"jsonrpc\":\"2.0\","
+               "\"method\":\"session/update\",\"params\":{\"sessionId\":\"acp-session-1\","
+               "\"update\":{\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"perm_1\","
+               "\"status\":\"completed\"}}}\n結束");
+    during_reply("output.txt");
+    CHECK(contains("mock/acp-1.input", "reject_once"));
+    CHECK(list_has(&room.chat.messages[1].ran, "make"));
+    CHECK(list_has(&room.chat.messages[1].changed, "output.txt"));
+    end();
+
     begin("acp-script", roster.data);
     write_text("mock/acp.txt", "!event {\"jsonrpc\":\"2.0\",\"method\":\"session/update\","
                "\"params\":{\"sessionId\":\"acp-session-1\",\"update\":{\"sessionUpdate\":"

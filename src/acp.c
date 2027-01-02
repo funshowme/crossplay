@@ -859,22 +859,19 @@ static void handle_tool_update(Acp *acp, Reply *reply, Json update, bool is_new)
     }
     const char *kind = tool->kind != NULL ? tool->kind : "";
     const char *target = tool->target != NULL ? tool->target : "";
-    bool command_started = reply->command_started;
     clear_tool_shown(tool, reply);
     if (state != TOOL_STARTED) {
         /* Its own lines are gone already. Another tool may show the same one and still run. */
         List others = reply->doing;
         reply->doing = (List){0};
         run_tool_report(reply, tool, update, kind, target, state);
-        if (tool->refused) {
-            reply->command_started = command_started;
-        }
         reply->doing = others;
         reply_doing(reply);
         return;
     }
     size_t before = reply->doing.count;
     bool acted = reply->acted;
+    bool command_started = reply->command_started;
     run_tool_report(reply, tool, update, kind, target, state);
     if (!running) {
         reply->acted = acted;       /* it only waits, maybe for a permission */

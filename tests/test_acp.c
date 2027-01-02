@@ -1132,15 +1132,19 @@ static void test_refused_tools(void)
                   "\"rawInput\":{\"command\":\"make\"}"));
     tool_ends(&acp, &reply, "c", "completed");
     CHECK(reply.ran.count == 1 && strcmp(reply.ran.items[0], "make") == 0);
-    CHECK(!reply.command_started);
+    CHECK(reply.command_started);
+    acp_free(&acp);
+    reply_free(&reply);
+
+    start_at_prompt(&acp, &reply, CAN_READ, "/project");
     feed(&acp, &reply, "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{"
          "\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"d\","
          "\"kind\":\"execute\",\"status\":\"pending\",\"rawInput\":{\"command\":\"false\"}}}}");
     CHECK_TEXT(buffer_string(&reply.status), "正在執行 false");
     tool_ends(&acp, &reply, "d", "failed");
     CHECK_TEXT(buffer_string(&reply.status), "");
-    CHECK(reply.command_started && reply.ran.count == 2
-          && strcmp(reply.ran.items[1], "false（沒有成功）") == 0);
+    CHECK(reply.command_started && reply.ran.count == 1
+          && strcmp(reply.ran.items[0], "false（沒有成功）") == 0);
     acp_free(&acp);
     reply_free(&reply);
 }
