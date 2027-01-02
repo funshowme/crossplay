@@ -825,18 +825,21 @@ static void handle_tool_update(Acp *acp, Reply *reply, Json update, bool is_new)
     Json status = json_member(update, "status");
     bool running = json_is(status, "in_progress");
     bool done = json_is(status, "completed");
-    bool failed = json_is(status, "failed") || json_is(status, "cancelled")
-        || json_is(status, "canceled");
-    /* A tool of any kind can supply a command, even in a later update without a status. */
+    bool failed = json_is(status, "failed");
+    bool canceled = json_is(status, "cancelled") || json_is(status, "canceled");
+    const char *kind = tool->kind != NULL ? tool->kind : "";
+    /* A tool of any kind can supply a command, even in a later update without a status. What was
+       canceled while it waited never began, and what was refused only if it says it is done. */
+    bool command = tool->has_command || strcmp(kind, "execute") == 0;
     tool->started = tool->started || running || done || failed;
-    if (tool->started && tool->has_command && !tool->refused) {
+    if (command && tool->started && (!tool->refused || done)) {
         reply->acted = true;
         reply->command_started = true;
     }
     ToolState state;
     if (done) {
         state = TOOL_DONE;
-    } else if (failed) {
+    } else if (failed || canceled) {
         state = TOOL_FAILED;
     } else if (json_is(status, "pending") || running
                || (is_new && (status.begin == NULL || *status.begin == 'n'))) {
@@ -857,25 +860,25 @@ static void handle_tool_update(Acp *acp, Reply *reply, Json update, bool is_new)
     if (state != TOOL_STARTED) {
         tool->reported = true;
     }
-    const char *kind = tool->kind != NULL ? tool->kind : "";
     const char *target = tool->target != NULL ? tool->target : "";
+    bool command_started = reply->command_started;
     clear_tool_shown(tool, reply);
     if (state != TOOL_STARTED) {
         /* Its own lines are gone already. Another tool may show the same one and still run. */
         List others = reply->doing;
         reply->doing = (List){0};
         run_tool_report(reply, tool, update, kind, target, state);
+        reply->command_started = command_started;
         reply->doing = others;
         reply_doing(reply);
         return;
     }
     size_t before = reply->doing.count;
     bool acted = reply->acted;
-    bool command_started = reply->command_started;
     run_tool_report(reply, tool, update, kind, target, state);
+    reply->command_started = command_started;
     if (!running) {
         reply->acted = acted;       /* it only waits, maybe for a permission */
-        reply->command_started = command_started;
     }
     for (size_t i = before; i < reply->doing.count; i++) {
         list_add(&tool->shown, reply->doing.items[i]);

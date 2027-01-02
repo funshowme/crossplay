@@ -1248,6 +1248,47 @@ static void test_late_command(void)
     reply_free(&reply);
 }
 
+/* Only what has really begun can have changed files. */
+static void test_canceled_command(void)
+{
+    static const char *const words[] = {"cancelled", "canceled"};
+    for (size_t i = 0; i < 2; i++) {
+        Acp acp;
+        Reply reply;
+        start_at_prompt(&acp, &reply, CAN_RUN, "/project");
+        sends(&acp, &reply, "tool_call", "\"toolCallId\":\"w\",\"kind\":\"execute\","
+              "\"status\":\"pending\",\"rawInput\":{\"command\":\"make\"}");
+        tool_ends(&acp, &reply, "w", words[i]);
+        sends(&acp, &reply, "tool_call", "\"toolCallId\":\"o\",\"kind\":\"other\","
+              "\"status\":\"pending\",\"rawInput\":{\"command\":\"make\"}");
+        tool_ends(&acp, &reply, "o", words[i]);
+        CHECK(!reply.command_started);
+        sends(&acp, &reply, "tool_call", "\"toolCallId\":\"r\",\"kind\":\"execute\","
+              "\"status\":\"in_progress\",\"rawInput\":{\"command\":\"make\"}");
+        CHECK(reply.command_started);
+        reply.command_started = false;
+        tool_ends(&acp, &reply, "r", words[i]);
+        CHECK(reply.command_started);
+        acp_free(&acp);
+        reply_free(&reply);
+    }
+
+    /* A tool that has a command under another name, and does it although Crossplay said no. */
+    Acp acp;
+    Reply reply;
+    start_at_prompt(&acp, &reply, CAN_READ, "/project");
+    const char *tool = "\"toolCallId\":\"n\",\"kind\":\"other\",\"rawInput\":{\"command\":\"make\"}";
+    CHECK(!allows(&acp, &reply, tool));
+    tool_ends(&acp, &reply, "n", "failed");
+    CHECK(!reply.command_started && !reply.acted);
+    tool = "\"toolCallId\":\"y\",\"kind\":\"other\",\"rawInput\":{\"command\":\"make\"}";
+    CHECK(!allows(&acp, &reply, tool));
+    tool_ends(&acp, &reply, "y", "completed");
+    CHECK(reply.command_started && reply.acted);
+    acp_free(&acp);
+    reply_free(&reply);
+}
+
 /* The line about what goes on now is never about a tool that has ended. */
 static void test_doing(void)
 {
@@ -1769,6 +1810,7 @@ int main(int argc, char **argv)
     test_unclear_requests();
     test_refused_tools();
     test_late_command();
+    test_canceled_command();
     test_doing();
     test_refused_doing();
     test_only_while_answering();
