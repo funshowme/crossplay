@@ -10,23 +10,93 @@ enum { MAX_LISTED = 100, MAX_COMMAND = 200, MAX_ERROR = 600 };   /* the last two
 
 static void custom_prepare(Launch *launch, const Ask *ask);
 
+/* How the human signs in, in both languages. */
+#define RUN(command) {"執行 " command, "run " command}
+#define SEE_ITS_HELP {"照它的說明登入", "sign in the way it explains"}
+
 const Ai ais[AI_COUNT] = {
-    {"claude", "Claude", "claude", "CROSSPLAY_CLAUDE",
-     {"執行 claude，再輸入 /login", "run claude, then type /login"},
-     false, true, claude_prepare, claude_event},
-    {"codex", "Codex", "codex", "CROSSPLAY_CODEX", {"執行 codex login", "run codex login"},
-     true, true, codex_prepare, codex_event},
-    {"agy", "Antigravity", "agy", "CROSSPLAY_AGY",
-     {"執行一次 agy，照畫面登入", "run agy once and follow the steps"},
-     false, true, agy_prepare, agy_event},
-    {"opencode", "OpenCode", "opencode", "CROSSPLAY_OPENCODE",
-     {"執行 opencode auth login", "run opencode auth login"},
-     false, false, opencode_prepare, opencode_event},
-    {"grok", "Grok", "grok", "CROSSPLAY_GROK", {"執行 grok login", "run grok login"},
-     false, true, grok_prepare, claude_event},
-    {"custom", "自訂程式", NULL, NULL,
-     {"照那個程式的說明登入", "sign in the way that program explains"},
-     false, false, custom_prepare, NULL}
+    {.id = "claude", .name = "Claude", .program = "claude", .variable = "CROSSPLAY_CLAUDE",
+     .login = {"執行 claude，再輸入 /login", "run claude, then type /login"},
+     .guarded = true, .prepare = claude_prepare, .event = claude_event},
+    {.id = "codex", .name = "Codex", .program = "codex", .variable = "CROSSPLAY_CODEX",
+     .login = {"執行 codex login", "run codex login"},
+     .totals = true, .guarded = true, .prepare = codex_prepare, .event = codex_event},
+    {.id = "agy", .name = "Antigravity", .program = "agy", .variable = "CROSSPLAY_AGY",
+     .login = {"執行一次 agy，照畫面登入", "run agy once and follow the steps"},
+     .guarded = true, .no_commands = "--mode auto is not available",
+     .prepare = agy_prepare, .event = agy_event},
+    {.id = "opencode", .name = "OpenCode", .program = "opencode", .variable = "CROSSPLAY_OPENCODE",
+     .login = {"執行 opencode auth login", "run opencode auth login"},
+     .prepare = opencode_prepare, .event = opencode_event},
+    {.id = "grok", .name = "Grok", .program = "grok", .variable = "CROSSPLAY_GROK",
+     .login = {"執行 grok login", "run grok login"},
+     .guarded = true, .prepare = grok_prepare, .event = claude_event},
+    /* These speak the Agent Client Protocol (acp.c). One line for each, with the options that
+       start it. */
+    {.id = "amp-acp", .name = "Amp", .program = "amp-acp", .acp = "", .login = RUN("amp login")},
+    {.id = "auggie", .name = "Auggie CLI", .program = "auggie", .acp = "--acp",
+     .login = RUN("auggie login")},
+    {.id = "autohand", .name = "Autohand Code", .program = "autohand", .acp = "--acp",
+     .login = RUN("autohand --login")},
+    {.id = "bob", .name = "Bob", .program = "bob", .acp = "acp", .common = true,
+     .login = RUN("bob")},
+    {.id = "cline", .name = "Cline", .program = "cline", .acp = "--acp",
+     .login = RUN("cline auth")},
+    {.id = "codebuddy-code", .name = "Codebuddy Code", .program = "codebuddy", .acp = "--acp",
+     .login = RUN("codebuddy")},
+    {.id = "cortex-code", .name = "Cortex Code", .program = "cortex", .acp = "acp serve",
+     .common = true, .login = RUN("cortex auth login")},
+    {.id = "crow-cli", .name = "crow-cli", .program = "crow-cli", .acp = "acp",
+     .login = RUN("crow-cli init")},
+    {.id = "cursor", .name = "Cursor", .program = "cursor-agent", .acp = "acp",
+     .login = RUN("cursor-agent login")},
+    {.id = "deepagents", .name = "DeepAgents", .program = "deepagents-acp", .acp = "",
+     .login = SEE_ITS_HELP},
+    {.id = "devin", .name = "Devin", .program = "devin", .acp = "acp",
+     .login = RUN("devin auth login")},
+    {.id = "dimcode", .name = "DimCode", .program = "dimcode", .acp = "acp", .login = SEE_ITS_HELP},
+    {.id = "dirac", .name = "Dirac", .program = "dirac", .acp = "--acp",
+     .login = RUN("dirac auth")},
+    {.id = "gemini", .name = "Gemini CLI", .program = "gemini", .acp = "--acp",
+     .login = RUN("gemini")},
+    {.id = "github-copilot-cli", .name = "GitHub Copilot", .program = "copilot", .acp = "--acp",
+     .common = true, .login = RUN("copilot login")},
+    {.id = "gitlab-duo", .name = "GitLab Duo", .program = "duo", .acp = "acp", .common = true,
+     .login = RUN("glab auth login")},
+    {.id = "glm-acp-agent", .name = "GLM Agent", .program = "glm-acp-agent", .acp = "",
+     .login = RUN("glm-acp-agent --setup")},
+    {.id = "goose", .name = "goose", .program = "goose", .acp = "acp", .common = true,
+     .login = RUN("goose configure")},
+    {.id = "harn", .name = "Harn", .program = "harn", .acp = "serve acp", .login = SEE_ITS_HELP},
+    {.id = "junie", .name = "Junie", .program = "junie", .acp = "--acp=true",
+     .login = RUN("junie")},
+    {.id = "kilo", .name = "Kilo", .program = "kilo", .acp = "acp", .common = true,
+     .login = RUN("kilo auth")},
+    {.id = "kimchi", .name = "Kimchi", .program = "kimchi", .acp = "--mode acp",
+     .login = RUN("kimchi login")},
+    {.id = "kimi-code", .name = "Kimi Code", .program = "kimi", .acp = "acp", .login = RUN("kimi")},
+    {.id = "kiro", .name = "Kiro CLI", .program = "kiro-cli", .acp = "acp",
+     .login = RUN("kiro-cli login")},
+    {.id = "minimax-code", .name = "MiniMax Code", .program = "mcode", .acp = "acp", .common = true,
+     .login = RUN("mcode login")},
+    {.id = "minion-code", .name = "Minion Code", .program = "minion-code", .acp = "acp",
+     .login = SEE_ITS_HELP},
+    {.id = "mistral-vibe", .name = "Mistral Vibe", .program = "vibe-acp", .acp = "",
+     .login = RUN("vibe")},
+    {.id = "muse-code", .name = "Muse Code", .program = "muse", .acp = "acp", .common = true,
+     .login = RUN("muse")},
+    {.id = "nova", .name = "Nova", .program = "nova", .acp = "acp", .common = true,
+     .login = RUN("nova setup")},
+    {.id = "pi-acp", .name = "pi ACP", .program = "pi-acp", .acp = "", .login = SEE_ITS_HELP},
+    {.id = "poolside", .name = "Poolside", .program = "pool", .acp = "acp", .common = true,
+     .login = RUN("pool login")},
+    {.id = "qwen-code", .name = "Qwen Code", .program = "qwen", .acp = "--acp",
+     .login = RUN("qwen")},
+    {.id = "stakpak", .name = "Stakpak", .program = "stakpak", .acp = "acp",
+     .login = RUN("stakpak auth login")},
+    /* Any other program, which the human writes the command for. The first one speaks ACP too. */
+    {.id = "acp", .name = "自訂的 AI", .acp = "", .login = SEE_ITS_HELP},
+    {.id = "custom", .name = "自訂程式", .login = SEE_ITS_HELP, .prepare = custom_prepare}
 };
 
 const Ai *ai_find(const char *id)
@@ -41,7 +111,18 @@ const Ai *ai_find(const char *id)
 
 const char *ai_name(const Ai *ai)
 {
-    return ai->program == NULL ? T("自訂程式", "Custom program") : ai->name;
+    return ai->program != NULL ? ai->name
+        : ai->acp != NULL ? T("自訂的 AI", "Custom AI") : T("自訂程式", "Custom program");
+}
+
+bool ai_own_command(const Ai *ai)
+{
+    return ai->program == NULL;
+}
+
+bool ai_can_work(const Ai *ai)
+{
+    return ai->program != NULL || ai->acp != NULL;
 }
 
 const char *ai_login(const Ai *ai)
@@ -51,7 +132,7 @@ const char *ai_login(const Ai *ai)
 
 static char *program_of(const Ai *ai)
 {
-    char *program = process_getenv(ai->variable);
+    char *program = ai->variable == NULL ? NULL : process_getenv(ai->variable);
     return program == NULL ? copy_text(ai->program) : program;
 }
 
@@ -76,6 +157,21 @@ void launch_add(Launch *launch, const char *argument)
     }
 }
 
+/* Splits a command string at spaces. Quotes keep a part with spaces together. */
+static void split_command(Launch *launch, const char *command)
+{
+    const char *p = command == NULL ? "" : command;
+    while (*(p += strspn(p, " \t")) != '\0') {
+        const char *end = *p == '"' ? strchr(p + 1, '"') : NULL;
+        size_t length = end != NULL ? (size_t)(end - p - 1) : strcspn(p, " \t");
+        const char *start = end != NULL ? p + 1 : p;
+        char *part = copy_bytes(start, length);
+        launch_add(launch, part);
+        free(part);
+        p = end != NULL ? end + 1 : p + length;
+    }
+}
+
 void launch_ask(Launch *launch, const Ai *ai, const Ask *ask)
 {
     *launch = (Launch){0};
@@ -84,7 +180,19 @@ void launch_ask(Launch *launch, const Ai *ai, const Ask *ask)
         launch_add(launch, program);
         free(program);
     }
-    ai->prepare(launch, ask);
+    if (ai->acp != NULL) {
+        if (ai->program == NULL) {
+            split_command(launch, ask->command);
+            if (launch->count == 0) {
+                return;
+            }
+        }
+        split_command(launch, ai->acp);
+        return;
+    }
+    if (ai->prepare != NULL) {
+        ai->prepare(launch, ask);
+    }
 }
 
 void launch_free(Launch *launch)
@@ -96,26 +204,20 @@ void launch_free(Launch *launch)
     *launch = (Launch){0};
 }
 
-/* Splits the command at spaces. Quotes keep a part with spaces together. */
 static void custom_prepare(Launch *launch, const Ask *ask)
 {
-    const char *p = ask->command == NULL ? "" : ask->command;
-    while (*(p += strspn(p, " \t")) != '\0') {
-        const char *end = *p == '"' ? strchr(p + 1, '"') : NULL;
-        size_t length = end != NULL ? (size_t)(end - p - 1) : strcspn(p, " \t");
-        const char *start = end != NULL ? p + 1 : p;
-        char *part = copy_bytes(start, length);
-        launch_add(launch, part);
-        free(part);
-        p = end != NULL ? end + 1 : p + length;
-    }
+    split_command(launch, ask->command);
     buffer_text(&launch->input, ask->prompt);
 }
 
-char *ai_session(Json id)
+char *ai_session(const Ai *ai, Json id)
 {
     char *text = json_string(id);
-    /* The id comes back as an argument later, so it must not look like an option. */
+    /* ACP sends it as JSON. */
+    if (ai != NULL && ai->acp != NULL && text != NULL && *text != '\0') {
+        return text;
+    }
+    /* To the others it comes back as an argument later, so it must not look like an option. */
     const char letters[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-";
     if (text != NULL && *text != '\0' && *text != '-' && strlen(text) <= 128
         && text[strspn(text, letters)] == '\0') {
@@ -170,7 +272,7 @@ Tokens tokens_rest(Tokens total, Tokens earlier)
 
 void reply_session(Reply *reply, Json id)
 {
-    char *session = ai_session(id);
+    char *session = ai_session(NULL, id);
     if (session != NULL) {
         free(reply->session);
         reply->session = session;
@@ -231,11 +333,30 @@ void reply_add_text(Reply *reply, Json value)
     put_text(reply, value, false);
 }
 
-static void set_status(Reply *reply, const char *action, const char *target)
+void reply_doing(Reply *reply)
 {
     buffer_clear(&reply->status);
-    buffer_format(&reply->status, "%s%s%s", action,
-                  *action != '\0' && *target != '\0' ? " " : "", target);
+    if (reply->doing.count != 0) {
+        buffer_text(&reply->status, reply->doing.items[reply->doing.count - 1]);
+    }
+}
+
+void reply_status(Reply *reply, const char *action, const char *target, ToolState state)
+{
+    if (target == NULL || *target == '\0') {
+        return;
+    }
+    Buffer status = {0};
+    buffer_format(&status, "%s%s%s", action, *action != '\0' ? " " : "", target);
+    if (state == TOOL_STARTED) {
+        if (reply->doing.count < MAX_LISTED) {
+            list_add(&reply->doing, status.data);
+        }
+    } else {
+        list_remove(&reply->doing, status.data);
+    }
+    reply_doing(reply);
+    buffer_free(&status);
 }
 
 void reply_remark(Reply *reply, Json value)
@@ -247,17 +368,24 @@ void reply_remark(Reply *reply, Json value)
         size_t length = clean.size;
         const char *trimmed = text_trim(buffer_string(&clean), &length);
         if (length != 0) {
-            char *remark = copy_bytes(trimmed, length);
-            set_status(reply, "", remark);
-            free(remark);
+            buffer_clear(&reply->status);
+            buffer_add(&reply->status, trimmed, length);
         }
         buffer_free(&clean);
     }
     free(text);
 }
 
+static const char *without_dot(const char *path)
+{
+    while (path[0] == '.' && path[1] == '/' && path[2] != '\0') {
+        path += 2;
+    }
+    return path;
+}
+
 /* C:\project\src\main.c inside C:\project becomes src/main.c */
-static void add_short_path(Buffer *out, const char *folder, const char *path)
+void add_short_path(Buffer *out, const char *folder, const char *path)
 {
     size_t length = folder == NULL ? 0 : strlen(folder);
     size_t i = 0;
@@ -275,34 +403,103 @@ static void add_short_path(Buffer *out, const char *folder, const char *path)
     }
     bool inside = length != 0 && i == length && (path[i] == '/' || path[i] == '\\');
     path += inside ? i + 1 : 0;
-    Buffer clean = {0};
-    text_clean(&clean, path, strlen(path));
 #ifdef _WIN32
-    for (size_t j = 0; j < clean.size; j++) {
-        clean.data[j] = clean.data[j] == '\\' ? '/' : clean.data[j];
-    }
+    static const char slashes[] = "/\\";
+#else
+    static const char slashes[] = "/";
 #endif
-    text_fit(out, buffer_string(&clean), MAX_COMMAND);
+    Buffer clean = {0};
+    buffer_text(&clean, "");
+    while (*path != '\0') {
+        size_t size = strcspn(path, slashes);
+        size_t start = clean.size;
+        text_clean(&clean, path, size);
+        size_t left = clean.size - start;
+        text_trim(clean.data + start, &left);
+        if (size != 0 && left == 0) {
+            /* Even a name made only of spaces must be visible. */
+            clean.size = start;
+            buffer_text(&clean, "\xef\xbf\xbd");
+        }
+        path += size;
+        if (*path != '\0') {
+            buffer_text(&clean, "/");
+            path++;
+        }
+    }
+    text_fit(out, without_dot(clean.data), MAX_COMMAND);
     buffer_free(&clean);
+}
+
+bool has_short_path(const List *paths, const char *name)
+{
+    name = without_dot(name);
+    for (size_t i = 0; i < paths->count; i++) {
+        const char *path = without_dot(paths->items[i]);
+#ifdef _WIN32
+        if (text_same(path, name, strlen(name) + 1)) {
+#else
+        if (strcmp(path, name) == 0) {
+#endif
+            return true;
+        }
+    }
+    return false;
 }
 
 static void add_to(List *list, const char *text)
 {
-    if (*text != '\0' && list->count < MAX_LISTED && !list_has(list, text)) {
+    if (*text != '\0' && list->count < MAX_LISTED && !has_short_path(list, text)) {
         list_add(list, text);
     }
+}
+
+void reply_read(Reply *reply, const char *path, ToolState state)
+{
+    Buffer name = {0};
+    add_short_path(&name, reply->folder, path);
+    reply_status(reply, T("正在讀取", "reading"), buffer_string(&name), state);
+    if (state == TOOL_DONE) {
+        add_to(&reply->read, buffer_string(&name));
+    }
+    buffer_free(&name);
 }
 
 void reply_changed(Reply *reply, const char *path, ToolState state)
 {
     Buffer name = {0};
     add_short_path(&name, reply->folder, path);
-    if (state == TOOL_STARTED) {
-        set_status(reply, T("正在修改", "changing"), buffer_string(&name));
-    } else if (state == TOOL_DONE) {
+    reply_status(reply, T("正在修改", "changing"), buffer_string(&name), state);
+    reply->acted = true;
+    if (state == TOOL_DONE) {
         add_to(&reply->changed, buffer_string(&name));
     }
     buffer_free(&name);
+}
+
+static const char *const failed_marks[] = {"（沒有成功）", " (failed)"};
+
+size_t ran_failed(const char *command)
+{
+    size_t length = strlen(command);
+    for (size_t i = 0; i < 2; i++) {
+        size_t size = strlen(failed_marks[i]);
+        if (length >= size && strcmp(command + length - size, failed_marks[i]) == 0) {
+            return size;
+        }
+    }
+    return 0;
+}
+
+/* The last one in the list is what people see, so it has to be the newest command. */
+static void add_newest(List *list, const char *text)
+{
+    if (!list_remove(list, text) && list->count == MAX_LISTED) {
+        free(list->items[0]);
+        list->count--;
+        memmove(list->items, list->items + 1, list->count * sizeof(*list->items));
+    }
+    list_add(list, text);
 }
 
 void reply_ran(Reply *reply, const char *command, ToolState state)
@@ -311,27 +508,31 @@ void reply_ran(Reply *reply, const char *command, ToolState state)
     Buffer line = {0};
     text_clean(&clean, command, strlen(command));
     text_fit(&line, buffer_string(&clean), MAX_COMMAND);
-    if (state == TOOL_STARTED) {
-        set_status(reply, T("正在執行", "running"), buffer_string(&line));
-    } else if (line.size != 0) {
-        if (state == TOOL_FAILED) {
-            buffer_text(&line, T("（沒有成功）", " (failed)"));
+    reply_status(reply, T("正在執行", "running"), buffer_string(&line), state);
+    reply->acted = true;
+    reply->command_started = !reply->no_commands;
+    if (state == TOOL_FAILED) {
+        if (line.size == 0) {
+            buffer_text(&line, T("（沒有名稱的指令）", "(unnamed command)"));
         }
-        add_to(&reply->ran, line.data);
+        buffer_text(&line, T(failed_marks[0], failed_marks[1]));
+    }
+    if (state != TOOL_STARTED && line.size != 0) {
+        add_newest(&reply->ran, line.data);
     }
     buffer_free(&clean);
     buffer_free(&line);
 }
 
-typedef enum { ACT_READ, ACT_SEARCH, ACT_CHANGE, ACT_RUN } Act;
+typedef enum { ACT_READ, ACT_LIST, ACT_SEARCH, ACT_CHANGE, ACT_RUN } Act;
 
 /* The same work has a different name in every AI. */
 static const struct {
     const char *name;
     Act act;
 } tools[] = {
-    {"read", ACT_READ}, {"read_file", ACT_READ}, {"view_file", ACT_READ}, {"list", ACT_READ},
-    {"list_dir", ACT_READ}, {"glob", ACT_SEARCH}, {"grep", ACT_SEARCH},
+    {"read", ACT_READ}, {"read_file", ACT_READ}, {"view_file", ACT_READ},
+    {"list", ACT_LIST}, {"list_dir", ACT_LIST}, {"glob", ACT_SEARCH}, {"grep", ACT_SEARCH},
     {"grep_search", ACT_SEARCH}, {"find_by_name", ACT_SEARCH}, {"search_web", ACT_SEARCH},
     {"websearch", ACT_SEARCH}, {"web_search", ACT_SEARCH},
     {"edit", ACT_CHANGE}, {"write", ACT_CHANGE}, {"notebookedit", ACT_CHANGE},
@@ -346,7 +547,9 @@ static char *tool_target(Json input, Act act)
 {
     static const char *const names[][9] = {
         [ACT_READ] = {"file_path", "path", "Path", "AbsolutePath", "TargetFile", "filePath",
-                      "target_file", "target_directory", "DirectoryPath"},
+                      "target_file"},
+        [ACT_LIST] = {"path", "Path", "DirectoryPath", "target_directory", "file_path",
+                      "AbsolutePath"},
         [ACT_SEARCH] = {"pattern", "query", "Query", "Pattern"},
         [ACT_CHANGE] = {"file_path", "path", "Path", "TargetFile", "AbsolutePath", "filePath",
                         "target_file", "notebook_path"},
@@ -370,10 +573,10 @@ void reply_tool(Reply *reply, Json name, Json input, ToolState state)
         i++;
     }
     if (tool == NULL || i == count) {
-        if (tool != NULL && state == TOOL_STARTED) {
+        if (tool != NULL) {
             Buffer clean = {0};
             text_clean(&clean, tool, strlen(tool));
-            set_status(reply, T("正在使用工具", "using"), buffer_string(&clean));
+            reply_status(reply, T("正在使用工具", "using"), buffer_string(&clean), state);
             buffer_free(&clean);
         }
         free(tool);
@@ -384,15 +587,17 @@ void reply_tool(Reply *reply, Json name, Json input, ToolState state)
         reply_changed(reply, target, state);
     } else if (tools[i].act == ACT_RUN) {
         reply_ran(reply, target, state);
+    } else if (tools[i].act == ACT_READ) {
+        reply_read(reply, target, state);
     } else {
         Buffer shown = {0};
-        if (tools[i].act == ACT_READ) {
+        if (tools[i].act == ACT_LIST) {
             add_short_path(&shown, reply->folder, target);
         } else {
             text_clean(&shown, target, strlen(target));
         }
-        set_status(reply, tools[i].act == ACT_READ ? T("正在讀取", "reading")
-                   : T("正在搜尋", "searching for"), buffer_string(&shown));
+        reply_status(reply, tools[i].act == ACT_LIST ? T("正在讀取", "reading")
+                     : T("正在搜尋", "searching for"), buffer_string(&shown), state);
         buffer_free(&shown);
     }
     free(target);
@@ -492,6 +697,8 @@ void reply_free(Reply *reply)
     buffer_free(&reply->text);
     buffer_free(&reply->status);
     buffer_free(&reply->error);
+    list_free(&reply->doing);
+    list_free(&reply->read);
     list_free(&reply->changed);
     list_free(&reply->ran);
     list_free(&reply->waiting);

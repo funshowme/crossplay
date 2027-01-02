@@ -85,6 +85,20 @@ void process_setenv(const char *name, const char *value)
     free(wide_value);
 }
 
+char *process_user(void)
+{
+    char *name = process_getenv("USERNAME");
+    if (name != NULL) {
+        return name;
+    }
+    wchar_t wide[257];
+    DWORD size = (DWORD)(sizeof(wide) / sizeof(*wide));
+    if (!GetUserNameW(wide, &size) || *wide == L'\0') {
+        return NULL;
+    }
+    return win_to_utf8(wide);
+}
+
 static bool ends_with(const wchar_t *text, const wchar_t *ending)
 {
     size_t length = wcslen(text);
@@ -92,23 +106,41 @@ static bool ends_with(const wchar_t *text, const wchar_t *ending)
     return length > size && _wcsicmp(text + length - size, ending) == 0;
 }
 
-/* Tries name.exe and name.cmd. The folder may be empty when name already is a path. */
-static wchar_t *find_in(const wchar_t *folder, size_t length, const wchar_t *name)
+static bool is_file(const wchar_t *path)
 {
-    static const wchar_t *const endings[] = {L"", L".exe", L".cmd"};
+    DWORD attributes = GetFileAttributesW(path);
+    return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+static wchar_t *shim_application(const wchar_t *path, char **script);
+
+/* Tries name.exe and name.cmd. The folder may be empty when name already is a path. */
+static wchar_t *find_in(const wchar_t *folder, size_t length, const wchar_t *name, char **script)
+{
+    static const wchar_t *const endings[] = {L".exe", L".cmd"};
+    bool exact = ends_with(name, L".exe") || ends_with(name, L".cmd");
     size_t size = length + wcslen(name) + 6;
     wchar_t *path = must_realloc(NULL, size * sizeof(*path));
-    for (size_t i = 0; i < 3; i++) {
-        if (i == 0 && !ends_with(name, L".exe") && !ends_with(name, L".cmd")) {
+    for (size_t i = 0; i < (exact ? 1 : 2); i++) {
+        swprintf(path, size, L"%.*ls%ls%ls%ls", (int)length, folder,
+                 length == 0 ? L"" : L"\\", name, exact ? L"" : endings[i]);
+        if (!is_file(path)) {
             continue;
         }
-        swprintf(path, size, L"%.*ls%ls%ls%ls", (int)length, folder,
-                 length == 0 ? L"" : L"\\", name, endings[i]);
-        DWORD attributes = GetFileAttributesW(path);
-        if (attributes != INVALID_FILE_ATTRIBUTES
-            && (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+        if (ends_with(path, L".exe")) {
             return path;
         }
+        wchar_t *application = shim_application(path, script);
+        if (application == NULL) {
+            continue;
+        }
+        /* Show the .cmd on the consent screen, but start its target directly. */
+        if (script == NULL) {
+            free(application);
+            return path;
+        }
+        free(path);
+        return application;
     }
     free(path);
     return NULL;
@@ -116,10 +148,10 @@ static wchar_t *find_in(const wchar_t *folder, size_t length, const wchar_t *nam
 
 /* Windows would also look in the current folder, where a downloaded project could
    hide a fake program. Only full paths listed in PATH are searched here. */
-static wchar_t *find_program(const wchar_t *name)
+static wchar_t *find_program(const wchar_t *name, char **script)
 {
     if (wcspbrk(name, L"\\/:") != NULL) {
-        return find_in(L"", 0, name);
+        return find_in(L"", 0, name, script);
     }
     wchar_t *list = get_variable(L"PATH");
     wchar_t *found = NULL;
@@ -135,7 +167,7 @@ static wchar_t *find_program(const wchar_t *name)
             length--;
         }
         if (length >= 2 && (folder[1] == L':' || (folder[0] == L'\\' && folder[1] == L'\\'))) {
-            found = find_in(folder, length, name);
+            found = find_in(folder, length, name, script);
         }
         folder = next;
     }
@@ -143,18 +175,34 @@ static wchar_t *find_program(const wchar_t *name)
     return found;
 }
 
-char *process_find(const char *program)
+static wchar_t *find_application(const char *program, char **script)
 {
     wchar_t *name = win_to_wide(program);
-    wchar_t *path = name == NULL ? NULL : find_program(name);
-    char *result = path == NULL ? NULL : win_to_utf8(path);
+    wchar_t *path = name == NULL ? NULL : find_program(name, script);
     free(name);
+    return path;
+}
+
+char *process_find(const char *program)
+{
+    wchar_t *path = find_application(program, NULL);
+    char *result = path == NULL ? NULL : win_to_utf8(path);
     free(path);
     return result;
 }
 
-/* npm installs programs as .cmd files. cmd.exe would interpret our arguments a second
-   time, so find the real program that the file starts: the last "%dp0%\..." in it. */
+/* npm puts %* after the target. A path in an IF EXIST check is not a command. */
+static size_t target_length(const char *target)
+{
+    size_t length = strcspn(target, "\"\r\n");
+    if (target[length] != '"') {
+        return 0;
+    }
+    const char *args = target + length + 1;
+    return strncmp(args + strspn(args, " \t"), "%*", 2) == 0 ? length : 0;
+}
+
+/* Read npm's .cmd file instead of letting cmd.exe interpret our arguments again. */
 static char *read_shim(const char *shim)
 {
     static const char *const markers[] = {"\"%dp0%\\", "\"%~dp0\\"};
@@ -170,37 +218,42 @@ static char *read_shim(const char *shim)
         }
     }
     char *path = NULL;
-    if (target != NULL) {
+    size_t length = target == NULL ? 0 : target_length(target);
+    if (length != 0) {
         const char *slash = strrchr(shim, '\\');
         const char *other = strrchr(shim, '/');
         slash = slash == NULL || (other != NULL && other > slash) ? other : slash;
         Buffer full = {0};
         buffer_add(&full, shim, slash == NULL ? 0 : (size_t)(slash - shim) + 1);
-        buffer_add(&full, target, strcspn(target, "\"\r\n"));
+        buffer_add(&full, target, length);
         path = full.data;
     }
     buffer_free(&text);
     return path;
 }
 
-/* Finds what to start. script is set when the program is JavaScript that node has to run. */
-static wchar_t *find_application(const char *program, char **script)
+/* A broken npm installation must not hide a working one later in PATH. */
+static wchar_t *shim_application(const wchar_t *path, char **script)
 {
-    *script = NULL;
-    char *path = process_find(program);
-    size_t length = path == NULL ? 0 : strlen(path);
-    if (length > 4 && _stricmp(path + length - 4, ".cmd") == 0) {
-        char *target = read_shim(path);
-        free(path);
-        path = target;
-        length = path == NULL ? 0 : strlen(path);
-        if (length > 4 && _stricmp(path + length - 4, ".exe") != 0) {
-            *script = path;
-            path = process_find("node");
+    char *shim = win_to_utf8(path);
+    char *target = shim == NULL ? NULL : read_shim(shim);
+    free(shim);
+    wchar_t *application = target == NULL ? NULL : win_to_wide(target);
+    if (application == NULL || !is_file(application) || ends_with(application, L".cmd")
+        || ends_with(application, L".bat") || ends_with(application, L".ps1")) {
+        free(application);
+        free(target);
+        return NULL;
+    }
+    if (!ends_with(application, L".exe")) {
+        free(application);
+        application = find_program(L"node.exe", NULL);
+        if (application != NULL && script != NULL) {
+            *script = target;
+            return application;
         }
     }
-    wchar_t *application = path == NULL ? NULL : win_to_wide(path);
-    free(path);
+    free(target);
     return application;
 }
 
@@ -296,11 +349,11 @@ static HANDLE open_input(SECURITY_ATTRIBUTES *inherit, const char *input, size_t
     return result;
 }
 
-bool process_start(Process *process, const char *folder, char *const args[],
-                   const char *input, size_t size)
+static bool start(Process *process, const char *folder, char *const args[],
+                  const char *input, size_t size, bool talk)
 {
     *process = (Process){0};
-    char *script;
+    char *script = NULL;
     wchar_t *application = find_application(args[0], &script);
     wchar_t *command = make_command_line(args, script);
     wchar_t *directory = win_to_wide(folder);
@@ -321,9 +374,18 @@ bool process_start(Process *process, const char *folder, char *const args[],
             goto done;
         }
     }
-    handles[2] = open_input(&inherit, input, size);
-    if (handles[2] == INVALID_HANDLE_VALUE) {
-        goto done;
+    if (talk) {
+        DWORD mode = PIPE_NOWAIT;
+        if (!CreatePipe(&handles[2], &process->input, &inherit, 0)
+            || !SetHandleInformation(process->input, HANDLE_FLAG_INHERIT, 0)
+            || !SetNamedPipeHandleState(process->input, &mode, NULL, NULL)) {
+            goto done;
+        }
+    } else {
+        handles[2] = open_input(&inherit, input, size);
+        if (handles[2] == INVALID_HANDLE_VALUE) {
+            goto done;
+        }
     }
     /* The child may inherit these three handles and nothing else. */
     SIZE_T attribute_size = 0;
@@ -379,11 +441,39 @@ done:
     free(application);
     free(script);
     if (!ok) {
+        process_end_input(process);
         close_handle(process->job);
         close_handle(process->output[0]);
         close_handle(process->output[1]);
     }
     return ok;
+}
+
+bool process_start(Process *process, const char *folder, char *const args[],
+                   const char *input, size_t size)
+{
+    return start(process, folder, args, input, size, false);
+}
+
+bool process_talk(Process *process, const char *folder, char *const args[])
+{
+    return start(process, folder, args, NULL, 0, true);
+}
+
+int process_write(Process *process, const char *bytes, size_t length)
+{
+    DWORD written;
+    DWORD amount = length > 65536 ? 65536 : (DWORD)length;
+    if (process->input == NULL || !WriteFile(process->input, bytes, amount, &written, NULL)) {
+        return PROCESS_READ_ERROR;
+    }
+    return (int)written;
+}
+
+void process_end_input(Process *process)
+{
+    close_handle(process->input);
+    process->input = NULL;
 }
 
 int process_read(Process *process, int stream, char *buffer, size_t capacity)
@@ -425,6 +515,7 @@ void process_cancel(Process *process)
 
 void process_close(Process *process)
 {
+    process_end_input(process);
     /* Closing the job ends whatever is still running in it. */
     close_handle(process->job);
     WaitForSingleObject(process->child, INFINITE);
@@ -435,7 +526,14 @@ void process_close(Process *process)
 
 uint64_t process_now_ms(void)
 {
-    return GetTickCount64();
+    /* One tick of GetTickCount64 can take most of a 20 ms walk through the project. */
+    LARGE_INTEGER ticks, frequency;
+    if (!QueryPerformanceFrequency(&frequency) || !QueryPerformanceCounter(&ticks)) {
+        return GetTickCount64();
+    }
+    uint64_t value = (uint64_t)ticks.QuadPart;
+    uint64_t rate = (uint64_t)frequency.QuadPart;
+    return value / rate * 1000 + value % rate * 1000 / rate;
 }
 
 void process_sleep(unsigned milliseconds)

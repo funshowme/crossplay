@@ -3,6 +3,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <pwd.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,17 +38,12 @@ static void launch_child(int pipes[3][2], const char *folder, const char *path,
     _exit(125);
 }
 
-bool process_start(Process *process, const char *folder, char *const args[],
-                   const char *input, size_t size)
+static bool start(Process *process, const char *folder, char *const args[], int input)
 {
     int pipes[3][2] = {{-1, -1}, {-1, -1}, {-1, -1}};
     bool ok = false;
     char *path = process_find(args[0]);
-    /* A file never blocks us when the program does not read all of its input. */
-    FILE *file = tmpfile();
-    if (path == NULL || file == NULL || fwrite(input, 1, size, file) != size
-        || fseek(file, 0, SEEK_SET) != 0
-        || !open_pipe(pipes[0], O_NONBLOCK) || !open_pipe(pipes[1], O_NONBLOCK)
+    if (path == NULL || !open_pipe(pipes[0], O_NONBLOCK) || !open_pipe(pipes[1], O_NONBLOCK)
         || !open_pipe(pipes[2], 0)) {
         goto done;
     }
@@ -57,7 +53,7 @@ bool process_start(Process *process, const char *folder, char *const args[],
         goto done;
     }
     if (child == 0) {
-        launch_child(pipes, folder, path, args, fileno(file));
+        launch_child(pipes, folder, path, args, input);
     }
     close(pipes[2][1]);
     pipes[2][1] = -1;
@@ -73,6 +69,7 @@ bool process_start(Process *process, const char *folder, char *const args[],
         goto done;
     }
     process->child = child;
+    process->input = -1;
     process->output[0] = pipes[0][0];
     process->output[1] = pipes[1][0];
     pipes[0][0] = pipes[1][0] = -1;
@@ -80,9 +77,6 @@ bool process_start(Process *process, const char *folder, char *const args[],
 
 done:
     free(path);
-    if (file != NULL) {
-        fclose(file);
-    }
     for (int i = 0; i < 3; i++) {
         for (int j = 0; j < 2; j++) {
             if (pipes[i][j] != -1) {
@@ -91,6 +85,64 @@ done:
         }
     }
     return ok;
+}
+
+bool process_start(Process *process, const char *folder, char *const args[],
+                   const char *input, size_t size)
+{
+    /* A file never blocks us when the program does not read all of its input. */
+    FILE *file = tmpfile();
+    if (file == NULL) {
+        return false;
+    }
+    bool ok = fwrite(input, 1, size, file) == size && fseek(file, 0, SEEK_SET) == 0
+        && start(process, folder, args, fileno(file));
+    fclose(file);
+    return ok;
+}
+
+bool process_talk(Process *process, const char *folder, char *const args[])
+{
+    int ends[2] = {-1, -1};
+    bool ok = open_pipe(ends, 0) && fcntl(ends[1], F_SETFL, O_NONBLOCK) != -1
+        && start(process, folder, args, ends[0]);
+    if (ends[0] != -1) {
+        close(ends[0]);
+    }
+    if (ok) {
+        process->input = ends[1];
+    } else if (ends[1] != -1) {
+        close(ends[1]);
+    }
+    return ok;
+}
+
+int process_write(Process *process, const char *bytes, size_t length)
+{
+    if (process->input == -1) {
+        return PROCESS_READ_ERROR;
+    }
+    /* The reader may have left. Ignore SIGPIPE for this write only. */
+    struct sigaction ignore = {.sa_handler = SIG_IGN}, before;
+    sigemptyset(&ignore.sa_mask);
+    if (sigaction(SIGPIPE, &ignore, &before) == -1) {
+        return PROCESS_READ_ERROR;
+    }
+    ssize_t count = write(process->input, bytes, length > 65536 ? 65536 : length);
+    int error = errno;
+    sigaction(SIGPIPE, &before, NULL);
+    if (count < 0) {
+        return error == EINTR || error == EAGAIN || error == EWOULDBLOCK ? 0 : PROCESS_READ_ERROR;
+    }
+    return (int)count;
+}
+
+void process_end_input(Process *process)
+{
+    if (process->input != -1) {
+        close(process->input);
+        process->input = -1;
+    }
 }
 
 int process_read(Process *process, int stream, char *buffer, size_t capacity)
@@ -125,6 +177,7 @@ void process_cancel(Process *process)
 
 void process_close(Process *process)
 {
+    process_end_input(process);
     process_cancel(process);
     close(process->output[0]);
     close(process->output[1]);
@@ -183,6 +236,21 @@ void process_setenv(const char *name, const char *value)
     } else {
         setenv(name, value, 1);
     }
+}
+
+char *process_user(void)
+{
+    char *name = process_getenv("USER");
+    if (name != NULL) {
+        return name;
+    }
+    name = process_getenv("LOGNAME");
+    if (name != NULL) {
+        return name;
+    }
+    struct passwd *pw = getpwuid(getuid());
+    return pw != NULL && pw->pw_name != NULL && *pw->pw_name != '\0'
+        ? copy_text(pw->pw_name) : NULL;
 }
 
 uint64_t process_now_ms(void)

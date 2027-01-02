@@ -5,6 +5,10 @@
 
 #include <stdlib.h>
 #ifndef _WIN32
+#include <dirent.h>
+#include <signal.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -78,7 +82,77 @@ static void test_move(void)
     free(nowhere);
 }
 
+static void test_replace(void)
+{
+    char *path = path_of("換 檔.ini");
+    CHECK(!file_replace(path, "new", 3));
+    CHECK(is_missing(path));
+    CHECK(file_create(path, "old", 3) == FILE_OK);
 #ifndef _WIN32
+    CHECK(chmod(path, 0640) == 0);
+#endif
+    CHECK(file_replace(path, "newer", 5));
+    check_file(path, "newer");
+#ifndef _WIN32
+    struct stat info;
+    CHECK(stat(path, &info) == 0 && (info.st_mode & 0777) == 0640);
+#else
+    /* A reader that does not share deletes keeps the temporary file from taking the name. */
+    FileLock lock;
+    if (file_lock(path, &lock) == FILE_OK) {
+        CHECK(!file_replace(path, "other", 5));
+        file_unlock(lock);
+        check_file(path, "newer");
+    } else {
+        CHECK(false);
+    }
+#endif
+    CHECK(file_replace(path, "", 0));
+    check_file(path, "");
+    CHECK(!file_replace(work, "other", 5));
+    free(path);
+}
+
+#ifndef _WIN32
+/* Allow the first four bytes to reach the disk and make the next write fail. */
+static void test_short_write(void)
+{
+    char *folder = path_of("short");
+    char *path = path_of("short/team.ini");
+    CHECK(folder_create(folder) && file_create(path, "keep", 4) == FILE_OK);
+    struct rlimit previous;
+    if (getrlimit(RLIMIT_FSIZE, &previous) == 0) {
+        struct rlimit small = previous;
+        small.rlim_cur = 4;
+        void (*handler)(int) = signal(SIGXFSZ, SIG_IGN);
+        CHECK(handler != SIG_ERR);
+        if (handler != SIG_ERR && setrlimit(RLIMIT_FSIZE, &small) == 0) {
+            bool replaced = file_replace(path, "too long", 8);
+            CHECK(setrlimit(RLIMIT_FSIZE, &previous) == 0);
+            CHECK(!replaced);
+        } else {
+            CHECK(false);
+        }
+        if (handler != SIG_ERR) {
+            signal(SIGXFSZ, handler);
+        }
+    } else {
+        CHECK(false);
+    }
+    check_file(path, "keep");
+    DIR *dir = opendir(folder);
+    CHECK(dir != NULL);
+    if (dir != NULL) {
+        for (struct dirent *entry; (entry = readdir(dir)) != NULL;) {
+            CHECK(strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0
+                  || strcmp(entry->d_name, "team.ini") == 0);
+        }
+        closedir(dir);
+    }
+    free(folder);
+    free(path);
+}
+
 /* A link would lead the text to a file somewhere else. */
 static void test_links(void)
 {
@@ -96,6 +170,15 @@ static void test_links(void)
     CHECK(file_move(from, broken) == FILE_EXISTS);
     CHECK(!file_write(link, "bad", 3));
     CHECK(!file_write(broken, "bad", 3));
+    CHECK(!file_append(link, "bad", 3));
+    CHECK(!file_replace(link, "bad", 3));
+    CHECK(!file_replace(broken, "bad", 3));
+    char *alias = path_of("alias");
+    char *through = path_of("alias/target.txt");
+    CHECK(symlink(".", alias) == 0);
+    CHECK(!file_replace(through, "bad", 3));
+    free(through);
+    free(alias);
     CHECK(file_is_link(link) && file_is_link(broken) && !file_is_link(target));
     FileLock lock;
     CHECK(file_lock(broken, &lock) == FILE_ERROR);
@@ -129,7 +212,9 @@ int main(int argc, char **argv)
     CHECK(folder_create(work));
     test_create();
     test_move();
+    test_replace();
 #ifndef _WIN32
+    test_short_write();
     test_links();
 #endif
     return check_failures != 0;

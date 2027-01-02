@@ -25,7 +25,7 @@ char *copy_bytes(const char *data, size_t length)
 
 char *copy_text(const char *text)
 {
-    return copy_bytes(text, strlen(text));
+    return text == NULL ? NULL : copy_bytes(text, strlen(text));
 }
 
 static void reserve(Buffer *buffer, size_t extra)
@@ -104,6 +104,22 @@ bool list_has(const List *list, const char *text)
 {
     for (size_t i = 0; i < list->count; i++) {
         if (strcmp(list->items[i], text) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool list_remove(List *list, const char *text)
+{
+    for (size_t i = list->count; i-- > 0;) {
+        if (strcmp(list->items[i], text) == 0) {
+            free(list->items[i]);
+            list->count--;
+            if (i < list->count) {
+                memmove(list->items + i, list->items + i + 1,
+                        (list->count - i) * sizeof(*list->items));
+            }
             return true;
         }
     }

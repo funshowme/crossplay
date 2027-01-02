@@ -171,6 +171,10 @@ static void add_character(Buffer *out, const Team *team, size_t index)
                                  " Nobody may change files now. If that is needed, tell %s."),
                           team->me);
         }
+    } else if (member->can == CAN_RUN) {
+        buffer_text(out, T("有指令被你的工具擋下時，先把其他做得到的事做完，再說哪個指令沒有執行。",
+                           " When your tool refuses a command, first finish everything else that "
+                           "you can do, and then say which command did not run."));
     }
     buffer_text(out, "\n");
 }
@@ -178,14 +182,14 @@ static void add_character(Buffer *out, const Team *team, size_t index)
 void prompt_first(Buffer *out, const Team *team, size_t index, const Chat *chat)
 {
     const Member *member = &team->members[index];
-    bool has_files = member->ai->program != NULL;
+    bool has_files = ai_can_work(member->ai);
     buffer_text(out,
         T("這裡是終端機裡的一間聊天室。一位真人和幾個 AI 角色在同一個專案資料夾裡一起工作、互相聊天，"
-          "每個角色背後是不同公司的 AI。你扮演其中一個角色，請全程用這個角色的身分說話。\n\n"
+          "每個角色各自有獨立的對話和記憶。你扮演其中一個角色，請全程用這個角色的身分說話。\n\n"
           "# 你的角色\n",
           "This is a chat room in a terminal. One human and some AI characters work and talk "
-          "together in the same project folder. AIs from different companies play the characters. You play "
-          "one of them, so please always speak as this character.\n\n"
+          "together in the same project folder. Each character has its own conversation and "
+          "memory. You play one of them, so please always speak as this character.\n\n"
           "# Your character\n"));
     add_character(out, team, index);
     buffer_format(out, T("\n# 聊天室裡的其他人\n%s：真人，是這個專案的主人，事情由%s決定",

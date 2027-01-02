@@ -36,6 +36,8 @@ expect_link(README.md README.en.md)
 expect_link(README.en.md README.md)
 expect_link(README.md LICENSE)
 expect_link(README.en.md LICENSE)
+expect_link(README.md docs/chat-zh.png)
+expect_link(README.en.md docs/chat-en.png)
 
 # What the READMEs offer for download has to be what the release workflow makes.
 file(READ "${SOURCE}/.github/workflows/release.yml" release)
@@ -51,6 +53,29 @@ foreach(system IN LISTS systems)
         string(FIND "${text}" "${file}" position)
         if(position EQUAL -1)
             message(SEND_ERROR "${readme} does not mention ${file}")
+        endif()
+    endforeach()
+endforeach()
+
+# Every AI in ai.c that starts a program over ACP has to be in both README tables.
+file(STRINGS "${SOURCE}/src/ai.c" listed REGEX "\\.program = .*\\.acp = ")
+list(LENGTH listed count)
+if(count LESS 30)
+    message(SEND_ERROR "src/ai.c has only ${count} AIs with .program and .acp; "
+                       "README.md and README.en.md need at least 30")
+endif()
+foreach(row IN LISTS listed)
+    string(REGEX REPLACE ".*\\.id = \"([^\"]*)\".*" "\\1" id "${row}")
+    string(REGEX REPLACE ".*\\.name = \"([^\"]*)\".*" "\\1" name "${row}")
+    string(REGEX REPLACE ".*\\.program = \"([^\"]*)\".*" "\\1" program "${row}")
+    foreach(readme README.md README.en.md)
+        file(READ "${SOURCE}/${readme}" text)
+        string(REGEX MATCH
+            "\\[${name}\\]\\(https:[^)]*\\) \\| \`${id}\` \\| \`${program}\` \\|"
+            found "${text}")
+        if(found STREQUAL "")
+            message(SEND_ERROR "${readme} is missing or has a wrong row for "
+                               "${name} (${id}, ${program})")
         endif()
     endforeach()
 endforeach()

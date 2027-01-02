@@ -27,7 +27,7 @@ static const char usage_chinese[] =
     "Crossplay：讓不同公司的 AI 扮演角色，在終端機裡一起聊天、一起工作。\n"
     "\n"
     "用法：\n"
-    "  crossplay             打開目前資料夾的聊天室，第一次會請你先創一個角色\n"
+    "  crossplay             打開目前資料夾的聊天室，第一次會先幫你配好一隊\n"
     "  crossplay say 訊息    說一句話，等大家回答完就結束，適合寫在腳本裡\n"
     "  crossplay check       請每個 AI 回一句話，確認都能使用\n"
     "  crossplay log         印出全部的對話\n"
@@ -44,7 +44,7 @@ static const char usage_english[] =
     "\n"
     "Usage:\n"
     "  crossplay                open the chat room of this folder. The first time\n"
-    "                           you make a character\n"
+    "                           it puts a team together for you\n"
     "  crossplay say MESSAGE    say one thing and leave when everybody has\n"
     "                           answered. Made for scripts\n"
     "  crossplay check          ask every AI for a word, to see that it works\n"
@@ -64,6 +64,7 @@ static BOOL WINAPI on_event(DWORD event)
 {
     (void)event;
     was_interrupted = 1;
+    terminal_wake();
     return TRUE;
 }
 
@@ -76,6 +77,7 @@ static void on_signal(int number)
 {
     (void)number;
     was_interrupted = 1;
+    terminal_wake();
 }
 
 static void catch_signals(void)
@@ -127,7 +129,7 @@ static int say(Room *room, const char *text)
             stopped = true;
             room_stop(room);
         }
-        if (!room_step(room)) {
+        if (!room_step(room) && !watch_busy(&room->watch)) {
             process_sleep(20);
         }
         if (room->speaker >= 0 && room->speaker != speaker) {
@@ -211,13 +213,16 @@ static int check(Room *room)
             done[i] = true;
             left--;
             Buffer line = {0};
-            bool ok = turn->reply.failure == FAIL_NONE;
+            bool silent = turn->reply.failure == FAIL_NONE && turn->reply.text.size == 0;
+            bool ok = turn->reply.failure == FAIL_NONE && !silent;
             failed += !ok;
             buffer_format(&line, "  %s %s%s%s", ok ? T("可以用", "works ")
                           : T("不能用", "failed"), ai_name(tests[i].ai),
                           tests[i].model == NULL ? "" : " ",
                           tests[i].model == NULL ? "" : tests[i].model);
-            if (!ok) {
+            if (silent) {
+                buffer_text(&line, T("：已連線，但沒有收到回答", ": connected, but got no answer"));
+            } else if (!ok) {
                 buffer_text(&line, T("：", ": "));
                 room_explain(&line, tests[i].ai, tests[i].member, turn->reply.failure);
                 if (turn->reply.error.size != 0) {
@@ -270,6 +275,29 @@ static bool is_too_big(const char *folder)
     return result;
 }
 
+/* The window is gone, and this is the only line that stays. */
+static void say_goodbye(const Room *room, const char *cwd)
+{
+    Buffer again = {0};
+    buffer_text(&again, cwd == NULL ? T("在這個資料夾再執行一次 crossplay", "Run crossplay here again")
+                : T("再執行一次 crossplay --cwd ", "Run crossplay --cwd "));
+    if (cwd != NULL) {
+        buffer_format(&again, T("%s", "%s again"), cwd);
+    }
+    if (!room->chat.saved) {
+        terminal_print(TO_ERROR, T("對話沒辦法寫進 .crossplay/chat.jsonl，所以沒有存起來。\n",
+                                   "The conversation was not saved, because .crossplay/chat.jsonl "
+                                   "cannot be written.\n"));
+    } else if (room->chat.count == 0) {
+        terminal_print(TO_OUTPUT, T("角色都留著。%s，就能開始聊。\n",
+                                    "The characters are saved. %s to start.\n"), again.data);
+    } else {
+        terminal_print(TO_OUTPUT, T("對話留著了。%s，就能接著聊。\n",
+                                    "The conversation is saved. %s to go on.\n"), again.data);
+    }
+    buffer_free(&again);
+}
+
 /* Says why the chat screen is gone, if that needs an explanation. Returns the exit code. */
 static int explain_end(TuiResult result)
 {
@@ -278,35 +306,54 @@ static int explain_end(TuiResult result)
         return EXIT_STOPPED;
     }
     if (result == TUI_UNUSABLE) {
-        terminal_print(TO_ERROR, T("這個終端機沒辦法顯示聊天室，請改用 Windows Terminal。"
-                                   "已經有角色的話，也可以用 crossplay say。\n",
-                                   "This terminal cannot show the chat room. Please use Windows "
-                                   "Terminal. If you already have characters, crossplay say "
-                                   "works too.\n"));
+#ifdef _WIN32
+        const char *other = "Windows Terminal";
+#else
+        const char *other = T("一般的終端機視窗", "a normal terminal window");
+#endif
+        Buffer text = {0};
+        buffer_format(&text, T("這裡沒辦法顯示聊天室，請改用%s。已經有角色的話，也可以用 "
+                               "crossplay say。\n",
+                               "The chat room cannot be shown here. Please use %s. If you already "
+                               "have characters, crossplay say works too.\n"), other);
+        terminal_print(TO_ERROR, "%s", text.data);
+        buffer_free(&text);
         return EXIT_USAGE;
     }
     return 0;
 }
 
 /* Makes sure that there is somebody to talk to, and that the human agreed to what they may do.
+   The chat room uses exactly the team that they have seen, also when the file changes later.
    Returns 0 when the chat room can open, and otherwise the exit code. */
 static int prepare(const char *folder, bool chat, Team *team)
 {
-    Setup setup = setup_project(folder, chat, team);
-    if (setup == SETUP_EMPTY) {
-        TuiResult result = tui_create(folder, team, interrupted);
-        team_free(team);
-        if (result != TUI_DONE) {
-            return explain_end(result);
+    int code = 0;
+    TuiResult result = TUI_DONE;
+    switch (setup_project(folder, chat, team)) {
+    case SETUP_EMPTY:
+        result = tui_start(folder, team, interrupted);
+        break;
+    case SETUP_UNKNOWN:
+        result = tui_agree(folder, team, interrupted);
+        if (result == TUI_DONE) {
+            setup_agree(folder, team);
         }
-        /* The questions take a while. Look again, in case somebody else changed the file. */
-        setup = setup_project(folder, chat, team);
+        break;
+    case SETUP_REFUSED:
+        code = EXIT_USAGE;
+        break;
+    case SETUP_READY:
+        break;
     }
-    if (setup != SETUP_READY) {
+    if (result != TUI_DONE) {
+        tui_close();
+        code = explain_end(result);
+    }
+    if (code != 0) {
         team_free(team);
-        return EXIT_USAGE;
     }
-    return 0;
+    return code;
 }
 
 static int run(const char *command, const char *text, const char *cwd)
@@ -344,6 +391,7 @@ static int run(const char *command, const char *text, const char *cwd)
         return result;
     }
     if (!room_open(&room, folder, &team, &problem)) {
+        tui_close();
         team_free(&team);
         terminal_print(TO_ERROR, "%s\n", problem.data);
         buffer_free(&problem);
@@ -353,7 +401,12 @@ static int run(const char *command, const char *text, const char *cwd)
     buffer_free(&problem);
     free(folder);
     if (chat) {
-        result = explain_end(tui_run(&room, interrupted));
+        TuiResult end = tui_run(&room, interrupted);
+        tui_close();
+        result = explain_end(end);
+        if (end == TUI_DONE) {
+            say_goodbye(&room, cwd);
+        }
     } else if (strcmp(command, "say") == 0) {
         result = say(&room, text);
     } else if (strcmp(command, "check") == 0) {

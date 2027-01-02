@@ -18,6 +18,9 @@ typedef struct {
 /* Broken UTF-8 is returned as the one-byte character U+FFFD. The text must not be empty. */
 Glyph text_glyph(const char *text);
 int text_width(const char *text, size_t length);
+/* Characters that look like nothing, or that change how the ones next to them look. Terminals do
+   not agree about them, so they take no room and the screen leaves them out. */
+bool text_hidden(uint32_t code);
 /* Old Windows consoles with a Chinese font draw symbols such as "─" two columns wide. */
 void text_wide_symbols(bool wide);
 
@@ -32,6 +35,8 @@ void text_space(Buffer *out, const char *text);
 const char *text_trim(const char *text, size_t *length);
 /* Compares two parts of text. Capital and small ASCII letters are the same. */
 bool text_same(const char *a, const char *b, size_t length);
+/* Whether this is an ASCII letter, a digit or "_". */
+bool text_is_letter(char c);
 
 /* A code block closes with the same mark repeated at least as many times. */
 typedef struct {

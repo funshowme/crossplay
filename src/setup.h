@@ -5,23 +5,25 @@
 
 typedef enum {
     SETUP_READY,
-    SETUP_EMPTY,        /* the human still has to make the first character */
+    SETUP_EMPTY,        /* the human still has to choose the first characters */
+    SETUP_UNKNOWN,      /* the human has to agree to the programs and rights first */
     SETUP_REFUSED       /* the project cannot be used, and the human was told why */
 } Setup;
 
-/* Looks who is in the team.ini of a project, and makes sure that the human agreed to what
-   they may do. Without "ask" there is nobody who can answer, so then a project without
-   characters is refused too. The caller frees the team. */
-Setup setup_project(const char *folder, bool ask, Team *team);
+/* Looks who is in the team.ini of a project, and whether the human agreed to what they may do.
+   Without "chat" there is nobody who can answer, so a project is refused when it has no
+   characters, or some that the human does not know. The caller frees the team. */
+Setup setup_project(const char *folder, bool chat, Team *team);
 
-/* Whether the project already has a team.ini file. */
-bool setup_has_roster(const char *folder);
+/* The functions below also remember that the human agreed to this team. It has to be the one
+   that they have seen, because somebody else may have changed the file in the meantime. */
 
-/* Saves a character that the human just made, and everything that is still missing around it.
-   Making a character also means agreeing to what it may do. "team" is who was there before.
-   "new_name" says that the human just typed their own name, so that it is remembered.
-   On failure it adds an explanation. */
-bool setup_add(const char *folder, const Team *team, const Member *member, bool new_name,
-               Buffer *problem);
+/* Only remembers it. */
+void setup_agree(const char *folder, const Team *team);
+/* Starts a project with these characters. A file with settings but without characters can be
+   there already. On failure it adds an explanation. */
+bool setup_begin(const char *folder, const Team *team, Buffer *problem);
+/* Saves what the human changed. "before" is what they agreed to the last time. */
+bool setup_save(const char *folder, const Team *before, const Team *after, Buffer *problem);
 
 #endif

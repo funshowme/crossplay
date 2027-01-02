@@ -36,11 +36,14 @@ typedef struct {
 
 void list_add(List *list, const char *text);
 bool list_has(const List *list, const char *text);
+/* Removes one matching item (the newest one), keeping the order of the rest. */
+bool list_remove(List *list, const char *text);
 void list_free(List *list);
 
 /* The program stops when memory runs out, so these never return NULL. */
 void *must_realloc(void *block, size_t size);
 char *copy_bytes(const char *data, size_t length);
+/* A copy of NULL is NULL. */
 char *copy_text(const char *text);
 
 #endif

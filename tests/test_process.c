@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <io.h>
 #else
+#include <signal.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -57,6 +58,21 @@ static void start_grandchild(void)
 static int play_child(int argc, char **argv)
 {
     const char *role = argv[2];
+    if (strcmp(role, "ignore") == 0) {
+        process_sleep(5000);
+        return 0;
+    }
+    if (strcmp(role, "talk") == 0) {
+        int byte;
+        while ((byte = getchar()) != EOF) {
+            putchar(byte);
+            if (byte == '\n') {
+                fflush(stdout);
+            }
+        }
+        fputs("done", stderr);
+        return 0;
+    }
     if (strcmp(role, "echo") == 0) {
         for (int i = 3; i < argc; i++) {
             printf("[%s]", argv[i]);
@@ -134,6 +150,7 @@ static void test_arguments(const char *folder)
         buffer_text(&input, "測試0123456789");
     }
     CHECK(process_start(&process, folder, args, input.data, input.size));
+    CHECK(process_write(&process, "more", 4) == PROCESS_READ_ERROR);
     int code = read_all(&process, &output, &problems, NULL);
     process_close(&process);
     CHECK(code == 7);
@@ -146,6 +163,87 @@ static void test_arguments(const char *folder)
     buffer_free(&input);
     buffer_free(&output);
     buffer_free(&problems);
+}
+
+/* Neither side can finish a large write before the other has started reading. */
+static void test_talk(const char *folder)
+{
+    char *args[] = {self, "child", "talk", NULL};
+    Process process;
+    if (!process_talk(&process, folder, args)) {
+        CHECK(false);
+        return;
+    }
+    Buffer input = {0}, output = {0}, problems = {0};
+    CHECK(process_write(&process, "hello\n", 6) == 6);
+    read_all(&process, &output, &problems, "hello\n");
+    CHECK_TEXT(buffer_string(&output), "hello\n");
+    buffer_clear(&output);
+    while (input.size < 500000) {
+        buffer_text(&input, "測試 0123456789");
+    }
+    size_t sent = 0;
+    uint64_t start = process_now_ms();
+    while (sent < input.size && process_now_ms() - start < 10000) {
+        int count = process_write(&process, input.data + sent, input.size - sent);
+        if (count < 0) {
+            break;
+        }
+        sent += (size_t)count;
+        char bytes[8192];
+        int got = process_read(&process, 0, bytes, sizeof(bytes));
+        if (got > 0) {
+            buffer_add(&output, bytes, (size_t)got);
+        } else if (count == 0) {
+            process_sleep(1);
+        }
+    }
+    CHECK(sent == input.size);
+    process_end_input(&process);
+    process_end_input(&process);
+    CHECK(process_write(&process, "x", 1) == PROCESS_READ_ERROR);
+    CHECK(read_all(&process, &output, &problems, NULL) == 0);
+    CHECK(output.size == input.size && memcmp(input.data, output.data, input.size) == 0);
+    CHECK_TEXT(buffer_string(&problems), "done");
+    process_close(&process);
+    buffer_free(&input);
+    buffer_free(&output);
+    buffer_free(&problems);
+}
+
+static void test_no_reader(const char *folder)
+{
+    char *args[] = {self, "child", "ignore", NULL};
+    Process process;
+    if (!process_talk(&process, folder, args)) {
+        CHECK(false);
+        return;
+    }
+    char bytes[65536] = {0};
+    uint64_t start = process_now_ms();
+    int count;
+    do {
+        count = process_write(&process, bytes, sizeof(bytes));
+    } while (count > 0 && process_now_ms() - start < 2000);
+    CHECK(count == 0 && process_now_ms() - start < 2000);
+    process_close(&process);
+
+    args[2] = "env";
+    if (!process_talk(&process, folder, args)) {
+        CHECK(false);
+        return;
+    }
+    Buffer output = {0};
+    CHECK(read_all(&process, &output, &output, NULL) == 0);
+#ifndef _WIN32
+    void (*previous)(int) = signal(SIGPIPE, SIG_DFL);
+#endif
+    CHECK(process_write(&process, "x", 1) == PROCESS_READ_ERROR);
+#ifndef _WIN32
+    CHECK(signal(SIGPIPE, previous) == SIG_DFL);
+#endif
+    process_close(&process);
+    buffer_free(&output);
 }
 
 /* Output has to arrive while the program is still running. */
@@ -199,6 +297,7 @@ static void test_find(const char *folder)
     char *args[] = {"crossplay-no-such-program", NULL};
     Process process;
     CHECK(!process_start(&process, folder, args, "", 0));
+    CHECK(!process_talk(&process, folder, args));
 
     process_setenv("CROSSPLAY_TEST_VALUE", "值 1");
     char *value = process_getenv("CROSSPLAY_TEST_VALUE");
@@ -284,17 +383,32 @@ static void test_npm_program(const char *folder)
     buffer_format(&path, "%s/bin/real.exe", folder);
     CHECK(file_read(self, &text) == FILE_OK && file_write(path.data, text.data, text.size));
     buffer_clear(&path);
-    buffer_format(&path, "%s/bin/npm-tool.cmd", folder);
+    buffer_format(&path, "%s\\bin\\npm-tool.cmd", folder);
     buffer_text(&script, "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n"
                 ":start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\"%dp0%\\real.exe\"   %*\r\n");
     CHECK(file_write(path.data, script.data, script.size));
 
+    /* A .cmd that does not tell us what to start is not an installed program. */
+    Buffer other = {0};
+    buffer_format(&other, "%s\\npm-tool.cmd", folder);
+    const char bad[] = "@echo off\r\nif exist \"%~dp0\\bin\\real.exe\" echo wrong\r\n";
+    CHECK(file_write(other.data, bad, sizeof(bad) - 1));
     char *old = process_getenv("PATH");
-    Buffer list = {0};
-    buffer_format(&list, "%s\\bin;%s", folder, old);
-    process_setenv("PATH", list.data);
+    process_setenv("PATH", folder);
     char *args[] = {"npm-tool", "child", "echo", "100% \"sure\" & ok", NULL};
     Process process;
+    CHECK(process_find("npm-tool") == NULL);
+    CHECK(!process_start(&process, folder, args, "", 0));
+    CHECK(!process_talk(&process, folder, args));
+
+    /* Both the path we show and the program we run must come from the second folder. */
+    Buffer list = {0};
+    buffer_format(&list, "%s;%s\\bin", folder, folder);
+    process_setenv("PATH", list.data);
+    char *found = process_find("npm-tool");
+    CHECK_TEXT(found, path.data);
+    free(found);
+    CHECK(process_find(other.data) == NULL);
     Buffer output = {0};
     CHECK(process_start(&process, folder, args, "", 0));
     Buffer problems = {0};
@@ -302,15 +416,23 @@ static void test_npm_program(const char *folder)
     CHECK_TEXT(buffer_string(&output), "[100% \"sure\" & ok]here:");
     process_close(&process);
 
+    /* An old launcher can outlive the program it used to start. */
+    const char missing[] = "\"%~dp0\\gone.exe\" %*\r\n";
+    CHECK(file_write(other.data, missing, sizeof(missing) - 1));
+    found = process_find("npm-tool.cmd");
+    CHECK_TEXT(found, path.data);
+    free(found);
+
     /* Some installers put quotes around a folder with spaces. */
     buffer_clear(&list);
-    buffer_format(&list, "\"%s\\bin\\\";%s", folder, old);
+    buffer_format(&list, "\"%s\\bin\\\"", folder);
     process_setenv("PATH", list.data);
-    char *found = process_find("npm-tool");
-    CHECK(found != NULL && strstr(found, "npm-tool.cmd") != NULL);
+    found = process_find("npm-tool");
+    CHECK_TEXT(found, path.data);
     free(found);
     process_setenv("PATH", old);
     free(old);
+    buffer_free(&other);
     buffer_free(&list);
     buffer_free(&output);
     buffer_free(&problems);
@@ -340,6 +462,8 @@ static int run(int argc, char **argv)
     file_write(path.data, "", 0);
     buffer_free(&path);
     test_arguments(folder);
+    test_talk(folder);
+    test_no_reader(folder);
     test_stream(folder);
     test_cancel(folder);
     test_find(folder);

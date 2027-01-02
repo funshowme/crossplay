@@ -6,7 +6,17 @@ Let AIs from different companies play characters who chat with each other in one
 
 Claude can be your product manager, Codex your engineer, Antigravity your tester and OpenCode your designer. They all see what the others say, hand over work with `@name`, and tell each other why when they disagree. You can join in at any time, choose who answers, or ask everybody to stop.
 
-This is part of a real conversation (shortened, and translated from Chinese). AIs from three companies play the three characters:
+## Start in three steps
+
+1. Choose an AI, install its [command-line tool](#1-what-you-need) and sign in.
+2. [Build and install Crossplay](#2-installation), then run `crossplay` in your project folder.
+3. If you agree to let the team edit files and run commands, press Enter to start chatting.
+
+## What it looks like
+
+![The chat room: three characters and the files they changed on the left, the conversation on the right, and the place to type at the bottom](docs/chat-en.png)
+
+The conversation in the picture is only an example. This is part of a real one (shortened, and translated from Chinese). AIs from three companies play the three characters:
 
 ```text
 Ama · Designer (OpenCode)
@@ -45,6 +55,8 @@ A command-line tool is a program that you use by typing in a terminal. `crosspla
 | Antigravity | `agy` | [Documentation](https://antigravity.google/docs/getting-started/?tab=cli) | Run `agy` once and follow the steps |
 | OpenCode | `opencode` | [Documentation](https://opencode.ai/docs/) | Run `opencode auth login` |
 | Grok | `grok` | [Documentation](https://docs.grok.com/build/overview) | Run `grok login` |
+
+Besides these five, Crossplay knows more than 30 other programs, such as Gemini CLI, Cursor and GitHub Copilot. They are listed in "11. More AIs".
 
 Whenever a character speaks, it uses your account and your quota at that company.
 
@@ -156,29 +168,49 @@ cd your-project-folder
 crossplay
 ```
 
-A new folder has no characters yet. So `crossplay` first asks for your own name and then helps you make the first AI character, one question at a time:
+`crossplay` looks at which AIs your computer has and puts a team together for you:
 
-| Question | How to answer | If you only press Enter |
-| --- | --- | --- |
-| First, about you: what is your name? | Type **your own** name, not the name of a character. You are asked only once, and other folders remember it too | Cannot be skipped |
-| What is the name of this AI character? | Not the same as your own name, no spaces, up to 48 letters | Cannot be skipped |
-| Which AI plays it? | Type a number. Only the ones on your computer are listed | Cannot be skipped |
-| What is its job? | For example: Engineer | Teammate |
-| What are its personality and way of speaking? | For example: gets things done, direct, likes to joke | It speaks the way that AI usually does |
-| What may it do? | Type a number: only read files, change files, or change files and run commands | Only read files |
+- Three or more AIs of section 1: a product manager, an engineer and a tester, each played by another AI.
+- Two: a product manager and an engineer, each played by another AI.
+- Fewer than two: AIs of section 11 join until there are two. If there is still only one AI, it plays both the product manager and the engineer.
 
-If an answer does not work, you see why and get the same question again. After the last answer the character is saved in `.crossplay/team.ini` and the chat room opens. Type something and press Enter to start. Ctrl+C leaves at any time without saving anything.
+When it finds no AI at all, it asks you to make the first character yourself, with another AI or a program of your own.
 
-If you mistyped your own name, press Esc at the question for the name of the character to go back. If you already have a character, change `me` in `.crossplay/team.ini` and start `crossplay` again.
+Just press Enter for "Use this team" and start to chat. Choose "Change it" to adjust something first, or "Make my own" to start with a character of your own. Esc leaves without saving anything.
 
-### More characters
+**This team can change the files in this folder and run commands**, as every card says. With "Use this team" you agree to that. If you want to be more careful, choose "Change it" first, or type `/permission` later.
 
-Type `/add` in the chat room to make another character with the same questions. It joins the conversation at once, and you do not need to open the chat room again.
+Everybody calls you by your user name on this computer at first. Type `/name` in the chat room to change it.
 
+### What you see
+
+- On the left are all characters: who is answering, what they are doing and for how long. Below are the files changed in this chat, including those created or changed by commands. In a window with less than 90 columns, the characters move into the first line.
+- In the middle is the conversation. Your own messages have a background, and every character has a color. Below an answer you see which files it changed and which commands it ran.
+- At the bottom is the input, and above it stands who will get your message. Below it are the keys that you can use right now.
+
+You can click on names, buttons and menus, but everything also works without a mouse. The window needs at least 40 columns and 12 lines.
+
+### Which changed files are listed
+
+When a character runs a command, Crossplay compares the files before and after the reply to find changes that the editing tools missed.
+
+- Crossplay checks file sizes and modification times. If both stay the same, the change goes unnoticed. Changes other people make at the same time count too. Deleted files are left out.
+- If more than 10 files change in one subfolder, you see only the folder name. This also applies to any number of changes in `build`, `dist`, `out`, `obj`, `coverage` and folders whose names start with `build-` or `cmake-build-`.
+- If the list has more than 20 items, each top-level folder gets a single entry. If the list is still too long, `./` stands for the project folder itself.
+- For `node_modules`, `.venv`, `venv`, `target`, `.next`, `.nuxt`, `.gradle` and `Pods`, Crossplay checks only whether the folder itself is new or has changed. It skips the files inside.
+- Crossplay leaves out `.git`, `.crossplay`, `.DS_Store`, cache folders (`__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache` and `.cache`) and folders it has no permission to read.
+- If there are more than 100,000 files and folders in all, or if looking through them takes over 2 seconds, you see only the files changed with editing tools.
+
+### More characters, and changes
+
+Type `/add`, or click on "+ New character", to open a table. Name, job and personality are already filled in, so change only what you like. Enter lets the character join at once.
+
+- ↑ ↓ go to another line, ← → switch between choices. In the line for the AI, the space bar lists all of them, and you can type to search.
+- The table looks for the AIs on this computer every time it opens. A new one is there without restarting `crossplay` and without any setting.
 - There can be up to 8 characters, and one AI can play several of them.
-- You can already write the name after it, for example `/add Gigi`, and press Enter again to confirm.
-- This also works while somebody is answering.
-- Esc cancels and takes you back to the chat room.
+- `/edit name` opens the same table to change a character, or to let it leave.
+- `/permission` changes what everybody may do in one place.
+- This also works while somebody is answering. Whoever speaks finishes that answer first.
 
 ### Check that all AIs work
 
@@ -186,7 +218,7 @@ Type `/add` in the chat room to make another character with the same questions. 
 crossplay check
 ```
 
-This asks every AI in your team for a quick reply, including the backups. If one does not work, you see why: for example because you are not signed in, the quota is used up, or your account cannot use that model.
+`crossplay check` asks each AI for a short reply, including the backups. If a check fails, it tells you why. You might need to sign in, or your account might be out of quota or lack access to the model. A blank reply also fails the check. Crossplay tells you it connected but received no answer.
 
 ## 4. How to chat
 
@@ -196,7 +228,7 @@ This asks every AI in your team for a quick reply, including the backups. If one
 - `@everyone` asks all of them.
 - The name of an AI works too, for example `@codex`.
 - Without an `@`, your message goes to the character you were just talking to. If the last one who spoke asked you something, it goes there. Otherwise it goes to the first one in your team, who leads it.
-- The line below the input says who will get your message, so you can check before you send it.
+- Above the input it says who will get your message, so you can check before you send it. Press Tab or click on a name to choose somebody else.
 
 Characters also use `@name` to call each other, and whoever is called goes on by itself. Only one speaks at a time, so two AIs never change the same file at once.
 
@@ -212,25 +244,34 @@ Characters also use `@name` to call each other, and whoever is called goes on by
 | --- | --- |
 | Enter | Send |
 | Alt+Enter or Ctrl+J | New line |
-| Tab | Complete an `@name` or a command. Press it again for the next one |
+| Tab, Shift+Tab | Choose somebody else to answer |
+| `@` or `/` | Open the menu with names or commands. ↑ ↓ choose, Enter takes one, Esc closes it |
 | ↑ ↓ | Look for something you said before |
+| PgUp, PgDn or the mouse wheel | Look back at the conversation |
 | Esc | Ask everybody to stop |
+| F1 | See the help |
 | Ctrl+C | Clear the input. When it is empty: stop, and leave if you press it again within 3 seconds |
 | Ctrl+D | Leave, when the input is empty |
 | Ctrl+L | Draw the screen again |
 
-While you make a character with `/add`, both Esc and Ctrl+C cancel.
+To select text with the mouse, hold Shift while you drag (Fn in the Terminal of macOS, Option in iTerm2).
 
 ### Commands in the chat room
 
 | Command | What it does |
 | --- | --- |
-| `/help` | Show the help |
-| `/who` | See who is in the chat room, how often each one answered in this chat and how many tokens that took |
 | `/add` | Make another character, also as `/add name` |
+| `/edit` | Change a character or let it leave, also as `/edit name` |
+| `/permission` | Choose what everybody may do, also as `/permission name` |
+| `/who` | See who is in the chat room, how often each one answered in this chat and how many tokens that took |
+| `/copy` | Copy the last answer |
+| `/name` | Change what everybody calls you, also as `/name name` |
+| `/help` | See the help |
 | `/new` | Put this conversation away and start a new one |
 | `/stop` | The same as Esc |
 | `/quit` | Leave. The conversation stays and goes on next time |
+
+A message that starts with `/` and English letters, such as `/edit` or `/edit Ade`, is a command. It never goes to an AI, even when it is misspelled. When a digit or a sign follows the letters, as in `/src/main.c`, it is not a command and is sent as usual. To send a message that looks like a command, put a space in front of it.
 
 ### Usage
 
@@ -248,7 +289,7 @@ On some Linux systems no language is set (`LANG` is missing, `C` or `C.UTF-8`). 
 
 ## 5. The team file
 
-Your characters are saved in `.crossplay/team.ini`. Change this file to give somebody another personality or model, or to remove a character. It is a plain text file, so any editor works, and the top of the file explains every setting. Save it and start `crossplay` again.
+Your characters are saved in `.crossplay/team.ini`. You can change the usual settings in the chat room without opening this file. You only need it for `max_turns`, `timeout_minutes` and `effort`, or to change many things at once. It is a plain text file, so any editor works, and the top of the file explains every setting. Save it and start `crossplay` again.
 
 ```ini
 me = Sam
@@ -283,24 +324,36 @@ Every `[name]` is a character. There can be up to 8, and the first one leads the
 
 | Setting | Meaning |
 | --- | --- |
-| `ai` | Who plays it. This one is required. A model can follow, for example `claude sonnet`. Without one the default model is used |
+| `ai` | Who plays it. This one is required, and the words are in the tables of sections 1 and 11. A model can follow, for example `claude sonnet`. Without one the default model is used |
 | `role` | The job |
 | `persona` | Personality and way of speaking. The more clearly you write it, the more life the character has |
 | `can` | What it may do: `read`, `edit` or `run`, explained in the next section. Without it: `read` |
-| `effort` | How long to think: `low`, `medium` or `high`. OpenCode has no such option and ignores it |
-| `backup` | Which AI steps in when the first one does not work, written like `ai` |
+| `effort` | How long to think: `low`, `medium` or `high`. Some AIs, for example OpenCode, have no such option and ignore it |
+| `backup` | Pick another listed AI. You can add a model name. You can't use `acp` or `custom` |
 
 One AI can play several characters, and each of them has its own memory.
 
 ### Backups
 
-If there is another AI on your computer when you make a character, `crossplay` picks one and writes it into `backup`. Change or remove this line if you want another one or none.
+When you create a character, Crossplay picks a backup if another AI from section 1 is installed. For "other AI" or "other", choose a backup yourself if you want one. You also need to choose manually if you want a backup from section 11. Use `/edit` to change or remove the backup.
 
-If an AI is not installed, not signed in, out of quota or cannot use the model, the `backup` answers as the same character, and the chat room says why. If the character has already changed files or run commands, nothing is tried again by itself, so that nothing is done twice.
+The backup answers as the same character if the first AI is missing, needs you to sign in, runs out of quota or cannot use the model. The chat tells you why. If something goes wrong after the AI has started to change files or run commands, Crossplay does not try again by itself and calls no backup. It asks you to check what was done. After that, just say "go on".
 
 ### Other programs
 
-Any program can join if it reads text from standard input (the channel a program reads text from) and prints its answer. One example is a model that runs on your own computer with [Ollama](https://ollama.com/):
+The last two choices in the line for the AI are for programs that are not in the list. You write the command that runs them. A path like `./bot` starts at the project folder.
+
+**"other AI"** is a program that speaks ACP, a common standard between editors and AIs. Such a character can read and change files and run commands. The command is often the name of the program with `acp` or `--acp` after it, but please look it up in its documentation. In the team file it looks like this:
+
+```ini
+[Bo]
+ai = acp
+command = mybot --acp
+role = Engineer
+can = edit
+```
+
+**"other"** is for programs that read the conversation from standard input and print a reply. Crossplay sends only the text of the conversation. The program runs in your project folder. It can still read and write files or run commands with your account's permissions. Only use programs you trust. This example runs a model on your computer with [Ollama](https://ollama.com/).
 
 ```ini
 [Olly]
@@ -308,8 +361,6 @@ ai = custom
 command = ollama run gemma3:4b
 role = Comedian
 ```
-
-Such a character can only chat and does not see any files. A path like `./bot` starts at the project folder.
 
 ## 6. What a character may do
 
@@ -321,6 +372,8 @@ Such a character can only chat and does not see any files. A path like `./bot` s
 | `edit`: change files | Also has tools to change files | A sandbox that can only write to the project and temporary folders. **It can run commands in there too** | Running commands is blocked | Running commands is blocked | Has no tool to run commands |
 | `run`: change files and run commands | Claude checks commands first | The same as `edit` | Commands run in a sandbox and are checked before they may leave it | **Runs them directly, without a sandbox or checks** | Grok checks commands first |
 
+The AIs in section 11 and "other AI" use ACP. **Crossplay can't guarantee they follow these limits.** You'll see a reminder when you pick one. Each AI decides whether to ask before changing files or running commands. If it asks, Crossplay answers according to `can`. For files outside the project folder it only agrees with `run`. After you change what such a character may do, Crossplay starts a new conversation for its next answer and sends it the recent chat.
+
 Please know before you start:
 
 - Save your work in Git first (commit), so that you can go back if something breaks.
@@ -328,8 +381,9 @@ Please know before you start:
 - `read` means that files cannot be changed. It does not mean that only this folder can be seen. Some AIs can still read files in other places.
 - `run` with OpenCode has no checks at all, so be careful. You see a reminder when you make such a character.
 - Commands in the sandbox of Codex have no network, so work such as downloading packages fails.
-- Characters cannot use the MCP servers that you set up in the tools. MCP is a kind of add-on that lets an AI use outside services such as your mail or GitHub. The limits above do not cover it, so all of it is blocked.
-- You do not need to confirm characters that you made in the chat room. If the AIs, rights or programs in `team.ini` change, `crossplay` asks you again. So neither somebody else's project nor an AI can secretly give a character more rights.
+- Ubuntu 24.04 and later do not let Antigravity make a sandbox by default. Then it can only change files and not run commands, and the chat room says so. To allow it, follow the [official steps](https://antigravity.google/docs/sandbox/#ubuntu-apparmor-user-namespace-restriction), which add an AppArmor profile for `agy` only.
+- MCP lets an AI use services such as email or GitHub. The limits above don't cover these services, so Crossplay blocks MCP tools for the five AIs in the table. With ACP, Crossplay may not recognize an MCP tool even if the AI asks first. In the AI's settings, turn off any MCP servers you don't want it to use.
+- You do not need to confirm characters that you made or changed in the chat room. If the AIs, rights or programs in `team.ini` change, `crossplay` lists what every character may do and asks you to agree once. So neither somebody else's project nor an AI can secretly give a character more rights.
 - The tools still read your personal settings, such as `CLAUDE.md` and `AGENTS.md`.
 
 ## 7. In scripts
@@ -358,9 +412,9 @@ Exit codes:
 | --- | --- |
 | 0 | Everything went well |
 | 1 | A character could not answer, or the conversation could not be saved |
-| 2 | The command is wrong, there are no characters yet, the team file has a problem, or there is no AI to use |
+| 2 | The command is wrong, there are no characters yet, or the team file has a problem |
 | 3 | `max_turns` was reached and somebody is still waiting to speak |
-| 130 | Stopped with Ctrl+C, also when you leave while making the first character |
+| 130 | Stopped with Ctrl+C, or left before the chat started |
 
 ## 8. Where things are saved
 
@@ -379,17 +433,21 @@ Apart from the tools of the companies, `crossplay` does not send anything anywhe
 
 **The model I chose in Codex is not used.** `crossplay` does not read `config.toml`, your personal settings of Codex, so that no outside services are turned on. Write the model into the team file, for example `ai = codex gpt-6-astra`.
 
-**It says "cannot use this model".** Some models are not open to your account or plan. Choose another one in the team file, or remove the name to use the default model.
+**It says "cannot use this model".** Some models are not open to your account or plan. Choose another one with `/edit`, or remove the name to use the default model.
 
-**It says "has reached its usage limit".** Wait until your quota resets, or add a `backup` in the team file. To use less, set `effort` to `low`, use `@everyone` less often, or make `max_turns` smaller.
+**It says "has reached its usage limit".** Wait until your quota resets, or choose a backup with `/edit`. To use less, set `effort` to `low` or make `max_turns` smaller in the team file, or use `@everyone` less often.
 
 **The characters keep talking and do not stop.** Press Esc. They also stop by themselves after `max_turns`.
 
-**`crossplay say` stopped working after I changed the team file.** New rights have to be confirmed. Run `crossplay` once, look at the team, and type `y`.
+**`crossplay say` stopped working after I changed the team file.** New rights have to be confirmed. Run `crossplay` once, look at the team, and choose "Agree and start".
 
-**There are strange symbols on the screen.** Please use Windows Terminal or another terminal that supports UTF-8.
+**There are strange symbols on the screen, or the mouse does nothing.** Please use Windows Terminal or another terminal that supports UTF-8.
 
-**A tool is not in PATH.** Say where it is with an environment variable: `CROSSPLAY_CLAUDE`, `CROSSPLAY_CODEX`, `CROSSPLAY_AGY`, `CROSSPLAY_OPENCODE` or `CROSSPLAY_GROK`.
+**Nothing can be pasted after `/copy`.** Some terminals do not let programs use the clipboard, and some need a setting for it. Hold Shift, select the text with the mouse, and copy it the way your terminal does.
+
+**A tool is missing from PATH.** Set its path with the environment variable `CROSSPLAY_CLAUDE`, `CROSSPLAY_CODEX`, `CROSSPLAY_AGY`, `CROSSPLAY_OPENCODE` or `CROSSPLAY_GROK`. For other tools, choose "other AI" and enter the full path followed by the required arguments.
+
+**Crossplay can't find or start an installed tool on Windows.** Crossplay supports `.exe` files and programs installed with npm. It reads npm's `.cmd` launcher to find the program to run. It skips `.cmd` files it can't interpret and doesn't run `.bat` or `.ps1` files. If you choose "other AI" and the path contains spaces, put double quotes around just the path. Then add the arguments the tool needs, as in `"C:\Program Files\MyBot\bot.exe" --acp`.
 
 ## 10. For people who want to change the program
 
@@ -397,16 +455,18 @@ All code is in `src`. It has four layers, and the lower ones never use the upper
 
 | Layer | Files | What it does |
 | --- | --- | --- |
-| Screen | `main.c` `tui.c` `create.c` `setup.c` `view.c` `editor.c` `keys.c` `terminal*.c` | Commands, the chat screen, the questions about a new character, saving the team and confirming rights |
-| Chat room | `room.c` `prompt.c` `chat.c` `team.c` `home.c` | Who speaks next, what the AIs are told, the conversation, the team |
-| AI | `turn.c` `ai.c` `ai_*.c` | Runs the tools and turns their output into one format |
+| Screen | `main.c` `tui.c` `start.c` `form.c` `allow.c` `talk.c` `side.c` `menu.c` `view.c` `draw.c` `screen.c` `editor.c` `keys.c` `terminal*.c` | Commands, the first page, the chat room, the tables for characters and rights, menus, keys and the terminal |
+| Chat room | `room.c` `prompt.c` `chat.c` `team.c` `lineup.c` `setup.c` `home.c` | Who speaks next, what the AIs are told, the conversation, making and saving the team, and remembering what you agreed to |
+| AI | `turn.c` `ai.c` `ai_*.c` `acp.c` | Runs the tools and turns their output into one format |
 | Base | `process*.c` `files*.c` `json.c` `text.c` `buffer.c` `lang.c` | Running programs, files, JSON, text, language |
 
-To add another AI, write an `ai_name.c` with two functions: one chooses the arguments to run it with, and one reads the events it prints. Then add it to the table at the top of `ai.c`.
+To add another AI, first find out whether it speaks ACP. If it does, one more line in the table at the top of `ai.c` is enough. Add it to the tables of both READMEs too, because a test checks that. If it does not, write an `ai_name.c` with two functions: one chooses the arguments to run it with, and one reads the events it prints. Then add it to the same table.
 
 All texts on the screen look like `T("中文", "English")`. Both languages are in one place, so please change them together.
 
-The tests use a pretend AI (`tests/mock_ai.c`). They need no account and no quota:
+The window is first drawn into a grid (`screen.c`), and only the cells that changed are sent to the terminal.
+
+The tests use a pretend AI (`tests/mock_ai.c`). They need no account and no quota. The tests of the window use a pretend terminal (`tests/fake_terminal.c`) and check what can really be seen:
 
 ```shell
 # macOS, Linux and WSL
@@ -425,15 +485,75 @@ ctest --test-dir build-windows --output-on-failure
 
 In December 2026, on Windows 11 with real accounts: Claude Code 2.1.331, Codex 0.153.4, Antigravity CLI 1.5.25 and OpenCode 2.6.6, and also a local model with Ollama.
 
-In January 2027, on Linux with real accounts: Claude Code 2.1.358, Codex 0.180.0, Antigravity CLI 1.6.7 and OpenCode 2.4.2. This covered making characters, chatting, going on with a conversation and the token counts. The first three also changed files.
+In January 2027, on Linux with real accounts: Claude Code 2.1.358, Codex 0.180.0, Antigravity CLI 1.6.7 and OpenCode 2.4.2. This covered making characters, chatting, going on with a conversation and the token counts. The first three also changed files. The new window was tried there with Claude Code, Codex, Antigravity and OpenCode 2.7.0, also inside herdr. Section 11 says which programs were tried with ACP.
 
 Not tested yet:
 
 - Grok 1.0.34: only its options and the message "not signed in" were checked. Nobody has chatted with a real account.
 - WSL: only with the pretend AI.
 - macOS and Visual Studio: no real conversations yet.
+- The new window has not been tried on a real Windows or macOS yet.
 
 The output of these tools may change later. If something does not work, please run `crossplay check` first.
+
+## 11. More AIs
+
+Many AI tools speak [ACP](https://agentclientprotocol.com/) (Agent Client Protocol), a common standard between editors and AIs. Crossplay uses it to talk to the programs below.
+
+- When you open "New character", Crossplay looks for these programs in PATH. It doesn't run or download them. Crossplay can't use Cursor's current Windows launcher, so it doesn't list Cursor on Windows.
+- If Crossplay detects that you need to sign in, the chat tells you how. Where the table says "See its documentation", click the AI's name for instructions. Crossplay never asks for your password or key.
+- What they may do cannot be guaranteed. Section 6 explains why.
+- For a program that is not in the table, choose "other AI" and write the command yourself, as in "Other programs" in section 5.
+- Some of these programs have a name that other tools also use, for example `goose` and `duo`. They never join a team by themselves, so you have to choose them.
+
+### Really tried
+
+In January 2027, on Linux with real accounts, these two programs were used as "other AI":
+
+| Command | What was tried |
+| --- | --- |
+| `agy acp` (Antigravity CLI 1.6.7) | Chatting, going on with a conversation, reading and changing files, running commands, and stopping in the middle of one. When it could only read files, it did not change any. It asks before it runs commands, but **not before it changes files**, not even behind a link that leads out of the project |
+| `opencode acp` (OpenCode 2.7.0) | Chatting, reading files, running commands, and stopping in the middle of one. When it could only read files, it did not change any, but it **ran a command without asking first** |
+
+Usually, please choose Antigravity and OpenCode directly. Crossplay has a part that was written just for each of them, with better limits and more complete token counts.
+
+### Added from public information, not tried yet
+
+| AI | In the team file | Program | Signing in |
+| --- | --- | --- | --- |
+| [Amp](https://github.com/tao12345666333/amp-acp) | `amp-acp` | `amp-acp` | Run `amp login` |
+| [Auggie CLI](https://www.augmentcode.com/) | `auggie` | `auggie` | Run `auggie login` |
+| [Autohand Code](https://github.com/autohandai/code-cli/blob/main/docs/guides/ACP.md) | `autohand` | `autohand` | Run `autohand --login` |
+| [Bob](https://bob.ibm.com) | `bob` | `bob` | Run `bob` |
+| [Cline](https://cline.bot/cli) | `cline` | `cline` | Run `cline auth` |
+| [Codebuddy Code](https://www.codebuddy.cn/cli/) | `codebuddy-code` | `codebuddy` | Run `codebuddy` |
+| [Cortex Code](https://docs.snowflake.com/en/user-guide/cortex-code/cortex-code) | `cortex-code` | `cortex` | Run `cortex auth login` |
+| [crow-cli](https://crow-ai.dev) | `crow-cli` | `crow-cli` | Run `crow-cli init` |
+| [Cursor](https://cursor.com/cli) | `cursor` | `cursor-agent` | Run `cursor-agent login` |
+| [DeepAgents](https://docs.langchain.com/oss/javascript/deepagents/overview) | `deepagents` | `deepagents-acp` | See its documentation |
+| [Devin](https://docs.devin.ai/cli) | `devin` | `devin` | Run `devin auth login` |
+| [DimCode](https://dimagent.cn/) | `dimcode` | `dimcode` | See its documentation |
+| [Dirac](https://dirac.run) | `dirac` | `dirac` | Run `dirac auth` |
+| [Gemini CLI](https://geminicli.com) | `gemini` | `gemini` | Run `gemini` |
+| [GitHub Copilot](https://github.com/features/copilot/cli/) | `github-copilot-cli` | `copilot` | Run `copilot login` |
+| [GitLab Duo](https://docs.gitlab.com/user/gitlab_duo_cli/use/#use-the-gitlab-duo-cli-in-an-acp-client) | `gitlab-duo` | `duo` | Run `glab auth login` |
+| [GLM Agent](https://github.com/stefandevo/glm-acp-agent) | `glm-acp-agent` | `glm-acp-agent` | Run `glm-acp-agent --setup` |
+| [goose](https://block.github.io/goose/) | `goose` | `goose` | Run `goose configure` |
+| [Harn](https://harnlang.com) | `harn` | `harn` | See its documentation |
+| [Junie](https://junie.jetbrains.com) | `junie` | `junie` | Run `junie` |
+| [Kilo](https://kilo.ai/) | `kilo` | `kilo` | Run `kilo auth` |
+| [Kimchi](https://kimchi.dev) | `kimchi` | `kimchi` | Run `kimchi login` |
+| [Kimi Code](https://moonshotai.github.io/kimi-code/) | `kimi-code` | `kimi` | Run `kimi` |
+| [Kiro CLI](https://kiro.dev/docs/cli/acp/) | `kiro` | `kiro-cli` | Run `kiro-cli login` |
+| [MiniMax Code](https://agent.minimax.io) | `minimax-code` | `mcode` | Run `mcode login` |
+| [Minion Code](https://github.com/femto/minion-code) | `minion-code` | `minion-code` | See its documentation |
+| [Mistral Vibe](https://mistral.ai/products/vibe) | `mistral-vibe` | `vibe-acp` | Run `vibe` |
+| [Muse Code](https://dev.meta.ai/docs/muse-code) | `muse-code` | `muse` | Run `muse` |
+| [Nova](https://www.compassap.ai/portfolio/nova.html) | `nova` | `nova` | Run `nova setup` |
+| [pi ACP](https://github.com/svkozak/pi-acp) | `pi-acp` | `pi-acp` | See its documentation |
+| [Poolside](https://poolside.ai) | `poolside` | `pool` | Run `pool login` |
+| [Qwen Code](https://qwenlm.github.io/qwen-code-docs/en/users/overview) | `qwen-code` | `qwen` | Run `qwen` |
+| [Stakpak](https://stakpak.dev) | `stakpak` | `stakpak` | Run `stakpak auth login` |
 
 ## References
 

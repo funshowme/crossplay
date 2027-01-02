@@ -26,13 +26,22 @@ typedef enum {
     KEY_HOME,
     KEY_END,
     KEY_PASTE,          /* pasted text starts or ends here */
-    KEY_PASTE_END
+    KEY_PASTE_END,
+    KEY_BACKTAB,        /* Shift+Tab */
+    KEY_PAGE_UP,
+    KEY_PAGE_DOWN,
+    KEY_HELP,           /* F1 */
+    KEY_CLICK,          /* left mouse button pressed */
+    KEY_WHEEL_UP,
+    KEY_WHEEL_DOWN
 } KeyKind;
 
 typedef struct {
     KeyKind kind;
     const char *text;   /* only for KEY_TEXT: one character */
     size_t length;
+    int x;              /* mouse column and row, starting at 0 */
+    int y;
 } Key;
 
 /* Reads one key from what the terminal sent and returns how many bytes it took. Returns 0

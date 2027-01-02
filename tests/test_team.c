@@ -36,7 +36,7 @@ static void test_parse(void)
     CHECK(member->can == CAN_RUN);
     CHECK_TEXT(team.members[1].command, "ollama run gemma3:4b");
     CHECK_TEXT(team.members[1].role, "隊員");
-    CHECK_TEXT(team_can(&team.members[1]), "只能聊天，看不到檔案");
+    CHECK_TEXT(team_can(&team.members[1]), "只能聊天，不會拿到檔案");
     team_free(&team);
 
     /* Without members it is still a good file. The human makes the first one in the program. */
@@ -51,7 +51,7 @@ static void test_parse(void)
     check_problem("max_turns = 0\n", "第 1 行：這裡要寫一個大於 0 的數字，而且不能太大。");
     check_problem("max_turns = 99999999999\n", "第 1 行：這裡要寫一個數字，而且不能太大。");
     check_problem("[甲]\nai = gpt\n",
-                  "第 2 行：不認識這個 AI，只能寫 claude、codex、agy、opencode、grok 或 custom。");
+                  "第 2 行：不認識這個 AI。可以寫 claude、codex、agy、opencode、grok，其他家的寫法在 README。");
     check_problem("[甲]\nrole = x\n", "第 1 行：這個角色還沒有寫 ai = …。");
     check_problem("[甲]\nrole = x\n[乙]\nai = codex\n", "第 1 行：這個角色還沒有寫 ai = …。");
     check_problem("[甲]\nai = codex\n[甲]\nai = agy\n", "第 3 行：這個名字已經有人用了。");
@@ -60,11 +60,11 @@ static void test_parse(void)
     check_problem("[甲]\nai = codex\ncan = all\n", "第 3 行：can 只能寫 read、edit 或 run。");
     check_problem("[甲]\nai = codex -x\n", "第 2 行：模型名稱不能用 - 開頭。");
     check_problem("[甲]\nai = codex\nbackup = codex\n",
-                  "第 1 行：backup 要寫另一個 AI，而且不能是 custom。");
-    check_problem("[甲]\nai = custom\n", "第 1 行：ai = custom 要再寫一行 command = 要執行的程式。");
+                  "第 1 行：backup 要寫另一個 AI，而且不能是 custom 或 acp。");
+    check_problem("[甲]\nai = custom\n", "第 1 行：ai = custom 和 ai = acp 要再寫一行 command = 要執行的程式。");
     check_problem("[甲]\nai = custom\ncommand = x\ncan = read\n",
                   "第 1 行：custom 只能聊天，不能設定 can。");
-    check_problem("[甲]\nai = codex\ncommand = x\n", "第 1 行：command 只能和 ai = custom 一起用。");
+    check_problem("[甲]\nai = codex\ncommand = x\n", "第 1 行：command 只能和 ai = custom 或 ai = acp 一起用。");
     check_problem("me = 甲\n[甲]\nai = codex\n", "第 2 行：這是你自己的名字（上面的 me），角色要取別的名字。");
     check_problem("[使用者]\nai = codex\n", "第 2 行：me 不能和角色同名。");
     check_problem("[甲]\nai = codex\nhello\n", "第 3 行：看不懂這一行，設定要寫成 名稱 = 內容。");
@@ -74,6 +74,8 @@ static void test_parse(void)
 static void test_names(void)
 {
     CHECK(team_name_problem("小艾") == NULL);
+    CHECK(team_name_problem("Zo\xc3\xab") == NULL);
+    CHECK(team_name_problem("阿德2") == NULL);
     CHECK(team_name_problem("Mary-Ann_2.0") == NULL);
     CHECK(team_name_problem("一二三四五六七八九十一二三四五六") == NULL);
     CHECK_TEXT(team_name_problem("一二三四五六七八九十一二三四五六七"), "名字太長了，最多 16 個中文字");
@@ -84,6 +86,16 @@ static void test_names(void)
     for (size_t i = 0; i < sizeof(unusable) / sizeof(*unusable); i++) {
         CHECK_TEXT(team_name_problem(unusable[i]),
                    "名字裡不能有空格或換行，也不能有 @ [ ] / \" ` 這些符號");
+    }
+    static const char *const invisible[] = {
+        "小\xe2\x80\x8b" "艾",
+        "小\xe2\x80\xae" "艾",
+        "\xef\xbb\xbf" "小艾",
+        "小\xc2\x85" "艾"
+    };
+    for (size_t i = 0; i < sizeof(invisible) / sizeof(*invisible); i++) {
+        CHECK_TEXT(team_name_problem(invisible[i]),
+                   "名字裡有看不見的字，請重新打一次");
     }
 
     Team team;
@@ -132,6 +144,122 @@ static void test_write(void)
     CHECK_TEXT(team.members[2].command, "ollama run gemma3:4b");
     team_free(&team);
     buffer_free(&text);
+}
+
+static void check_patch(const char *ini, const Team *before, const Team *after, const char *expected)
+{
+    Buffer old = {0}, result = {0}, problem = {0};
+    buffer_text(&old, ini);
+    CHECK(team_patch(&result, &old, before, after, &problem));
+    CHECK_TEXT(buffer_string(&problem), "");
+    CHECK_TEXT(buffer_string(&result), expected);
+    CHECK(result.size == strlen(expected) && memcmp(result.data, expected, result.size) == 0);
+    CHECK_TEXT(old.data, ini);
+    buffer_free(&old);
+    buffer_free(&result);
+    buffer_free(&problem);
+}
+
+/* Check the bytes, including the blank lines, trailing spaces and missing final newline. */
+static void test_patch(void)
+{
+    static const char ini[] =
+        "\xef\xbb\xbf# team\r\n\tme = Me \t\r\n# future = abc\r\n\r\n"
+        "  [ 甲 ] \r\n  ai = Claude   old \t\r\ncan=run\r\n# can=run\r\n"
+        "can \t= READ  \r\n; for the next one\r\n\r\n"
+        "[乙]\rai=agy\rrole = 乙的工作\r"
+        "\n# next\n[丙]\nai = codex\nrole = C";
+    Team before;
+    Buffer problem = {0};
+    CHECK(team_parse(&before, ini, &problem));
+    CHECK(before.count == 3 && before.members[0].can == CAN_READ);
+    Team after = before;
+    check_patch(ini, &before, &after, ini);
+    after.members[0].name = "新";
+    check_patch(ini, &before, &after,
+        "\xef\xbb\xbf# team\r\n\tme = Me \t\r\n# future = abc\r\n\r\n"
+        "  [ 新 ] \r\n  ai = Claude   old \t\r\ncan=run\r\n# can=run\r\n"
+        "can \t= READ  \r\n; for the next one\r\n\r\n"
+        "[乙]\rai=agy\rrole = 乙的工作\r"
+        "\n# next\n[丙]\nai = codex\nrole = C");
+    after = before;
+    after.me = "New";
+    after.members[0].model = "new";
+    after.members[0].can = CAN_EDIT;
+    after.members[0].persona = "a = b # c";
+    after.members[0].backup = ai_find("codex");
+    after.members[0].backup_model = "other";
+    after.members[1].role = "設計師";
+    after.members[2].effort = "high";
+    check_patch(ini, &before, &after,
+        "\xef\xbb\xbf# team\r\n\tme = New \t\r\n# future = abc\r\n\r\n"
+        "  [ 甲 ] \r\n  ai = claude new \t\r\ncan=run\r\n# can=run\r\n"
+        "can \t= edit  \r\npersona = a = b # c\r\nbackup = codex other\r\n"
+        "; for the next one\r\n\r\n[乙]\rai=agy\rrole = 設計師\r\n"
+        "# next\n[丙]\nai = codex\nrole = C\neffort = high");
+    after = before;
+    after.members[0] = before.members[1];
+    after.members[1] = before.members[2];
+    after.count--;
+    check_patch(ini, &before, &after,
+        "\xef\xbb\xbf# team\r\n\tme = Me \t\r\n# future = abc\r\n\r\n"
+        "; for the next one\r\n\r\n[乙]\rai=agy\rrole = 乙的工作\r\n"
+        "# next\n[丙]\nai = codex\nrole = C");
+    after = before;
+    after.members[0] = (Member){.name = "甲", .ai = ai_find("custom"), .role = USUAL_ROLE,
+                                .command = "echo hi"};
+    check_patch(ini, &before, &after,
+        "\xef\xbb\xbf# team\r\n\tme = Me \t\r\n# future = abc\r\n\r\n"
+        "  [ 甲 ] \r\n  ai = custom \t\r\n# can=run\r\ncommand = echo hi\r\n"
+        "; for the next one\r\n\r\n[乙]\rai=agy\rrole = 乙的工作\r\n"
+        "# next\n[丙]\nai = codex\nrole = C");
+    team_free(&before);
+
+    const char *lone = "# start\rmax_turns=9\r[One]\rai=claude\rpersona = short\r"
+        "backup = agy m\reffort=low\r# keep\r[Two]\rai=codex\r";
+    CHECK(team_parse(&before, lone, &problem));
+    after = before;
+    after.me = "Me";
+    after.members[0].persona = NULL;
+    after.members[0].backup = NULL;
+    after.members[0].backup_model = NULL;
+    after.members[0].effort = NULL;
+    after.members[0].can = CAN_RUN;
+    after.members[1].can = CAN_EDIT;
+    check_patch(lone, &before, &after,
+        "# start\rmax_turns=9\rme = Me\r[One]\rai=claude\rcan = run\r"
+        "# keep\r[Two]\rai=codex\rcan = edit\r");
+    team_free(&before);
+    buffer_free(&problem);
+}
+
+static void test_rejected_patch(void)
+{
+    Buffer ini = {0}, out = {0}, problem = {0};
+    Team team;
+    buffer_text(&ini, "me=Me\n[One]\nai=claude\n");
+    CHECK(team_parse(&team, ini.data, &problem));
+    Team after = team;
+    buffer_text(&out, "unchanged");
+    after.members[0].role = "job\rcan = run";
+    CHECK(!team_patch(&out, &ini, &team, &after, &problem) && problem.size != 0);
+    buffer_clear(&problem);
+    after = team;
+    after.members[0].can = (Can)99;
+    CHECK(!team_patch(&out, &ini, &team, &after, &problem) && problem.size != 0);
+    buffer_clear(&problem);
+    after = team;
+    after.members[0].model = "-x";
+    CHECK(!team_patch(&out, &ini, &team, &after, &problem) && problem.size != 0);
+    buffer_clear(&problem);
+    buffer_text(&ini, "can=run\n");
+    CHECK(!team_patch(&out, &ini, &team, &team, &problem));
+    CHECK_TEXT(problem.data, ".crossplay/team.ini 剛剛被改過，請重新打開 crossplay。");
+    CHECK_TEXT(out.data, "unchanged");
+    team_free(&team);
+    buffer_free(&ini);
+    buffer_free(&out);
+    buffer_free(&problem);
 }
 
 /* Writes down the found members as numbers. */
@@ -189,6 +317,8 @@ int main(void)
     test_parse();
     test_names();
     test_write();
+    test_patch();
+    test_rejected_patch();
     test_mentions();
     return check_failures != 0;
 }

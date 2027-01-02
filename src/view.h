@@ -2,6 +2,7 @@
 #define CROSSPLAY_VIEW_H
 
 #include "chat.h"
+#include "screen.h"
 #include "team.h"
 
 /* How to show the chat. Without a width nothing is wrapped and Markdown stays as it is. */
@@ -20,6 +21,18 @@ void view_text(Buffer *out, const char *text, View view);
 void view_members(Buffer *out, const Team *team, View view);
 /* The same list with reply counts and reported token use in this chat. */
 void view_who(Buffer *out, const Team *team, const Chat *chat, View view);
+/* Who plays this member, and what they may do. */
+void view_player(Buffer *out, const Member *member);
+/* How often they answered in this chat, and the tokens for that. */
+void view_usage(Buffer *out, const Team *team, const Chat *chat, size_t index);
+/* These draw into the window and return how many rows they take. Without a screen they only
+   count. The first one is for plain text like view_text, the second one understands the
+   Markdown and the names in a message, and the last one is about the files and commands.
+   "read" has the files that were looked at, or is NULL. */
+int view_draw_text(Screen *screen, int x, int y, int width, const char *text, int look);
+int view_draw_words(Screen *screen, int x, int y, int width, const Team *team, const char *text);
+int view_draw_work(Screen *screen, int x, int y, int width, const List *read,
+                   const Message *message);
 /* Turns on the color of a member. */
 void view_color(Buffer *out, size_t member, bool color);
 

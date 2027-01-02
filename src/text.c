@@ -44,8 +44,14 @@ static bool symbols_are_wide;
 static const Range joining[] = {
     {0x300, 0x36f}, {0x483, 0x489}, {0x591, 0x5bd}, {0x610, 0x61a}, {0x64b, 0x65f},
     {0xe31, 0xe31}, {0xe34, 0xe3a}, {0xe47, 0xe4e}, {0x1ab0, 0x1aff}, {0x1dc0, 0x1dff},
-    {0x200b, 0x200d}, {0x2060, 0x2064}, {0x20d0, 0x20ff}, {0xfe00, 0xfe0f},
-    {0xfe20, 0xfe2f}, {0xfeff, 0xfeff}, {0x1f3fb, 0x1f3ff}, {0xe0100, 0xe01ef}
+    {0x20d0, 0x20ff}, {0xfe20, 0xfe2f}
+};
+
+/* Empty letters, marks for the direction, parts of emoji, and letters that only an AI can read. */
+static const Range hidden[] = {
+    {0xad, 0xad}, {0x34f, 0x34f}, {0x61c, 0x61c}, {0x115f, 0x1160}, {0x180b, 0x180f},
+    {0x200b, 0x200f}, {0x2028, 0x202e}, {0x2060, 0x206f}, {0x3164, 0x3164}, {0xfe00, 0xfe0f},
+    {0xfeff, 0xfeff}, {0xffa0, 0xffa0}, {0xfff9, 0xfffb}, {0x1f3fb, 0x1f3ff}, {0xe0000, 0xe0fff}
 };
 
 static bool in_ranges(uint32_t code, const Range *ranges, size_t count)
@@ -63,10 +69,15 @@ void text_wide_symbols(bool are_wide)
     symbols_are_wide = are_wide;
 }
 
+bool text_hidden(uint32_t code)
+{
+    return in_ranges(code, hidden, sizeof(hidden) / sizeof(*hidden));
+}
+
 static Glyph make_glyph(uint32_t code, int bytes)
 {
     int width = 1;
-    if (in_ranges(code, joining, sizeof(joining) / sizeof(*joining))) {
+    if (in_ranges(code, joining, sizeof(joining) / sizeof(*joining)) || text_hidden(code)) {
         width = 0;
     } else if (in_ranges(code, wide, sizeof(wide) / sizeof(*wide))
                || (symbols_are_wide
@@ -327,6 +338,11 @@ size_t text_code(const char *text, const char *end, size_t *ticks)
         p += close;
     }
     return 0;
+}
+
+bool text_is_letter(char c)
+{
+    return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_';
 }
 
 bool text_same(const char *a, const char *b, size_t length)
