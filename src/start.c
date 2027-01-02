@@ -449,10 +449,11 @@ static int draw_start_body(Start *start, Screen *screen, int x0, int y0, int blo
         return draw_empty_body(screen, x0, y0, block_w, team, folder, compact);
     }
     int y = y0;
-    y += draw_start_header(screen, x0, y, block_w,
-                           T("想做什麼？選一隊，馬上開始聊",
-                             "What would you like to do? Pick a team and start"),
-                           compact);
+    const char *title = start->switching
+        ? T("換成哪一隊？", "Which team would you like?")
+        : T("想做什麼？選一隊，馬上開始聊",
+            "What would you like to do? Pick a team and start");
+    y += draw_start_header(screen, x0, y, block_w, title, compact);
     Buffer summary = {0};
     add_ai_summary(&summary, team);
     y += draw_wrapped(screen, x0, y, block_w, buffer_string(&summary), COLOR_DIM, false);
@@ -477,9 +478,10 @@ static int draw_start_body(Start *start, Screen *screen, int x0, int y0, int blo
             }
             if (screen != NULL) {
                 int cx = x0 + (int)i * (CARD_WIDTH + CARD_GAP);
-                bool picked = start->on_cards && start->member == i;
+                bool picked = !start->switching && start->on_cards && start->member == i;
+                int what = start->switching ? -1 : DO_ITEM + 4 + (int)i;
                 draw_wide_card(screen, (Area){cx, cards_y, CARD_WIDTH, card_h},
-                               &team->members[i], i, picked, DO_ITEM + 4 + (int)i);
+                               &team->members[i], i, picked, what);
             }
         }
         y += card_h;
@@ -502,15 +504,17 @@ static int draw_start_body(Start *start, Screen *screen, int x0, int y0, int blo
         Area box = {x0, box_top, block_w, total_inner + 2};
         if (screen != NULL) {
             screen_fill(screen, box, COLOR_BASE);
-            screen_box(screen, box, start->on_cards ? COLOR_ACCENT : COLOR_LINE);
+            screen_box(screen, box, !start->switching && start->on_cards
+                       ? COLOR_ACCENT : COLOR_LINE);
             int cy = box_top + 1;
             for (size_t i = 0; i < team->count; i++) {
                 if (i != 0) {
                     cy += gap_rows;
                 }
-                bool picked = start->on_cards && start->member == i;
+                bool picked = !start->switching && start->on_cards && start->member == i;
+                int what = start->switching ? -1 : DO_ITEM + 4 + (int)i;
                 cy += draw_narrow_member(screen, x0 + 2, cy, inner_w, &team->members[i], i,
-                                         picked, DO_ITEM + 4 + (int)i);
+                                         picked, what);
             }
         }
         y += box.height;
@@ -525,6 +529,12 @@ static int draw_start_body(Start *start, Screen *screen, int x0, int y0, int blo
                            "Once you start, they can do what is on the cards in %s."),
                   buffer_string(&path));
     y += draw_wrapped(screen, x0, y, block_w, note.data, COLOR_WARN, false);
+    if (start->switching) {
+        y += draw_wrapped(screen, x0, y, block_w,
+                          T("現在的對話會收起來，原本的隊伍也會留一份在 .crossplay/old。",
+                            "This chat is put away, and a copy of the old team stays in "
+                            ".crossplay/old."), COLOR_SOFT, false);
+    }
     bool warned = false;
     for (size_t i = 0; i < team->count; i++) {
         Buffer warn = {0};
@@ -536,12 +546,16 @@ static int draw_start_body(Start *start, Screen *screen, int x0, int y0, int blo
         buffer_free(&warn);
     }
     if (warned) {
-        y += draw_wrapped(screen, x0, y, block_w,
-                          T("不放心的話，選「改一下」，進去之後也能打 /permission 改。",
-                            "If you do not want that, choose \"Change it\", or type /permission "
-                            "later."), COLOR_DIM, false);
+        y += draw_wrapped(screen, x0, y, block_w, start->switching
+                          ? T("不放心的話，換完後可以打 /permission 改。",
+                              "If you do not want that, type /permission after switching.")
+                          : T("不放心的話，選「改一下」，進去之後也能打 /permission 改。",
+                              "If you do not want that, choose \"Change it\", or type /permission "
+                              "later."), COLOR_DIM, false);
     }
-    y += draw_me_hint(screen, x0, y, block_w, team);
+    if (!start->switching) {
+        y += draw_me_hint(screen, x0, y, block_w, team);
+    }
 
     buffer_free(&path);
     buffer_free(&note);
@@ -592,7 +606,12 @@ void start_draw(Start *start, Screen *screen, const Team *team, const char *fold
     } else if (start->member >= start->count) {
         start->member = start->count - 1;
     }
-    if (start->button < 0 || start->button > 2) {
+    if (start->switching) {
+        start->on_cards = false;
+        if (start->button < 0 || start->button > 1) {
+            start->button = 1;
+        }
+    } else if (start->button < 0 || start->button > 2) {
         start->button = 0;
     }
     bool wide = team->count >= 1 && team->count <= 3 && screen->width >= MAX_BLOCK + 4;
@@ -671,6 +690,33 @@ void start_draw(Start *start, Screen *screen, const Team *team, const char *fold
                           : T("離開", "leave"), DO_ITEM + 3}
         };
         draw_keys(screen, x0, y, x0 + block_w, hints, sizeof(hints) / sizeof(*hints));
+        return;
+    }
+    if (start->switching) {
+        int bx = x0;
+        bx = draw_button(screen, bx, y, T("換成這一隊", "Use this team"),
+                         COLOR_SOFT, start->button == 0, DO_ITEM + 0);
+        draw_button(screen, bx + 2, y, T("取消", "Cancel"),
+                    COLOR_SOFT, start->button == 1, DO_ITEM + 3);
+        y += 1 + hint_gap;
+        const KeyHint wide_hints[] = {
+            {"Tab", T("換一隊", "next team"), -1},
+            {"← →", T("換按鈕", "buttons"), -1},
+            {"Enter", T("選這個", "choose"), -1},
+            {"Esc", T("取消", "cancel"), DO_ITEM + 3}
+        };
+        const KeyHint narrow_hints[] = {
+            {"Tab", T("換一隊", "next team"), -1},
+            {"Enter", T("選這個", "choose"), -1},
+            {"Esc", T("取消", "cancel"), DO_ITEM + 3}
+        };
+        if (hints_fit(wide_hints, sizeof(wide_hints) / sizeof(*wide_hints), block_w)) {
+            draw_keys(screen, x0, y, x0 + block_w, wide_hints,
+                      sizeof(wide_hints) / sizeof(*wide_hints));
+        } else {
+            draw_keys(screen, x0, y, x0 + block_w, narrow_hints,
+                      sizeof(narrow_hints) / sizeof(*narrow_hints));
+        }
         return;
     }
     int bx = x0;
@@ -775,6 +821,27 @@ StartChoice start_key(Start *start, const Key *key)
         return show_team(start, ((int)start->which + step_team) % LINEUP_COUNT);
     }
 
+    if (start->switching) {
+        switch (key->kind) {
+        case KEY_LEFT:
+        case KEY_RIGHT:
+            start->button = start->button == 0 ? 1 : 0;
+            return START_NOTHING;
+        case KEY_UP:
+            start_scroll(start, -1);
+            return START_NOTHING;
+        case KEY_DOWN:
+            start_scroll(start, 1);
+            return START_NOTHING;
+        case KEY_ENTER:
+            return start->button == 0 ? START_BEGIN : START_LEAVE;
+        case KEY_ESCAPE:
+            return START_LEAVE;
+        default:
+            return START_NOTHING;
+        }
+    }
+
     if (!start->on_cards) {
         switch (key->kind) {
         case KEY_LEFT:
@@ -861,6 +928,17 @@ StartChoice start_click(Start *start, int what)
     }
     if (what >= TEAM_ZONE && what < TEAM_ZONE + LINEUP_COUNT) {
         return show_team(start, what - TEAM_ZONE);
+    }
+    if (start->switching) {
+        if (what == DO_ITEM + 0) {
+            start->button = 0;
+            return START_BEGIN;
+        }
+        if (what == DO_ITEM + 3) {
+            start->button = 1;
+            return START_LEAVE;
+        }
+        return START_NOTHING;
     }
     if (what == DO_ITEM + 0) {
         start->on_cards = false;

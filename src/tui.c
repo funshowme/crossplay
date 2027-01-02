@@ -83,7 +83,7 @@ static const char help_english[] =
 typedef enum { PAGE_CHAT, PAGE_START, PAGE_AGREE } Page;
 
 /* What covers the chat until it is closed. */
-typedef enum { POPUP_NONE, POPUP_HELP, POPUP_WHO, POPUP_FORM, POPUP_ALLOW } Popup;
+typedef enum { POPUP_NONE, POPUP_HELP, POPUP_WHO, POPUP_FORM, POPUP_ALLOW, POPUP_TEAM } Popup;
 
 typedef struct {
     Page page;
@@ -502,6 +502,9 @@ static void draw(Tui *tui)
                    tui->problem.size == 0 ? NULL : tui->problem.data);
     } else if (tui->page == PAGE_AGREE) {
         agree_draw(&tui->agree, screen, &tui->room->team, tui->room->folder);
+    } else if (tui->popup == POPUP_TEAM) {
+        start_draw(&tui->start, screen, &tui->ready[tui->start.which], tui->room->folder,
+                   tui->problem.size == 0 ? NULL : tui->problem.data);
     } else {
         draw_chat(tui);
     }
@@ -509,7 +512,7 @@ static void draw(Tui *tui)
         form_draw(&tui->form, screen, tui->room->folder);
     } else if (usable && tui->popup == POPUP_ALLOW) {
         allow_draw(&tui->allow, screen, tui->room);
-    } else if (usable && tui->popup != POPUP_NONE) {
+    } else if (usable && tui->popup != POPUP_NONE && tui->popup != POPUP_TEAM) {
         draw_open_popup(tui);
     }
     Buffer out = {0};
@@ -757,6 +760,86 @@ static bool change_rights(Tui *tui, const char *name)
     return true;
 }
 
+static void free_ready(Tui *tui)
+{
+    for (int i = 0; i < LINEUP_COUNT; i++) {
+        team_free(&tui->ready[i]);
+        tui->made[i] = false;
+    }
+}
+
+static bool prepare_ready(Tui *tui, Lineup which)
+{
+    if (tui->made[which]) {
+        return tui->ready[which].count != 0;
+    }
+    Team *team = &tui->ready[which];
+    *team = (Team){
+        .me = copy_text(tui->room->team.me),
+        .max_turns = tui->room->team.max_turns,
+        .timeout_minutes = tui->room->team.timeout_minutes
+    };
+    bool ok = lineup_make_ready(team, which);
+    tui->made[which] = true;
+    return ok;
+}
+
+static void close_team(Tui *tui)
+{
+    free_ready(tui);
+    buffer_clear(&tui->problem);
+    tui->popup = POPUP_NONE;
+}
+
+static int find_lineup(const char *name)
+{
+    bool saved = lang_english;
+    size_t length = strlen(name);
+    int found = -1;
+    for (int en = 0; en < 2 && found < 0; en++) {
+        lang_english = en != 0;
+        for (int i = 0; i < LINEUP_COUNT; i++) {
+            const char *label = lineup_name((Lineup)i);
+            if (strlen(label) == length && text_same(label, name, length)) {
+                found = i;
+                break;
+            }
+        }
+    }
+    lang_english = saved;
+    return found;
+}
+
+static bool open_team(Tui *tui, const char *name)
+{
+    if (tui->room->speaker >= 0) {
+        set_hint(tui, T("還有人在回答，請先按 Esc 停止",
+                        "Somebody is still answering. Press Esc first"));
+        return true;
+    }
+    Lineup which = lineup_of(&tui->room->team);
+    if (*name != '\0') {
+        int found = find_lineup(name);
+        if (found < 0) {
+            set_hint(tui, T("沒有這一隊。打 /team 看看有哪些",
+                            "There is no such team. Type /team to see them"));
+            return false;
+        }
+        which = (Lineup)found;
+    }
+    free_ready(tui);
+    buffer_clear(&tui->problem);
+    if (!prepare_ready(tui, which)) {
+        free_ready(tui);
+        set_hint(tui, T("這台電腦找不到 AI，沒辦法配一隊",
+                        "No AI was found on this computer, so there is no team to choose"));
+        return true;
+    }
+    tui->start = (Start){.which = which, .switching = true, .button = 1};
+    open_popup(tui, POPUP_TEAM);
+    return true;
+}
+
 /* "rest" is what stands behind the command. Returns false when it does not work like this, and
    the human can correct it. */
 static bool run_command(Tui *tui, const char *command, const char *rest)
@@ -773,6 +856,8 @@ static bool run_command(Tui *tui, const char *command, const char *rest)
         return change_member(tui, rest);
     } else if (strcmp(command, "/permission") == 0) {
         return change_rights(tui, rest);
+    } else if (strcmp(command, "/team") == 0) {
+        return open_team(tui, rest);
     } else if (strcmp(command, "/name") == 0) {
         open_name(tui);
         if (*rest != '\0') {
@@ -1102,6 +1187,40 @@ static void page_key(Tui *tui, const Key *key, bool pasted)
     }
 }
 
+static void use_team(Tui *tui, const Key *key, int what, bool pasted)
+{
+    if (key->kind == KEY_INTERRUPT || key->kind == KEY_CLOSE) {
+        close_team(tui);
+        return;
+    }
+    if (pasted) {
+        return;
+    }
+    StartChoice choice = key->kind == KEY_CLICK ? start_click(&tui->start, what)
+        : start_key(&tui->start, key);
+    if (choice == START_TEAM) {
+        buffer_clear(&tui->problem);
+        prepare_ready(tui, tui->start.which);
+    } else if (choice == START_BEGIN) {
+        buffer_clear(&tui->problem);
+        if (room_change_team(tui->room, &tui->ready[tui->start.which], &tui->problem)) {
+            close_team(tui);
+            talk_restart(&tui->talk);
+            side_free(&tui->side);
+            tui->target = -1;
+            tui->chosen = false;
+            tui->idea = 0;
+            tui->history = SIZE_MAX;
+            free(tui->draft);
+            tui->draft = NULL;
+            set_hint(tui, T("換成新的隊伍了。之前的對話收在 .crossplay/old",
+                            "This is the new team. The old conversation is in .crossplay/old"));
+        }
+    } else if (choice == START_LEAVE) {
+        close_team(tui);
+    }
+}
+
 /* Returns whether this key is for a table that is open. */
 static bool table_key(Tui *tui, const Key *key, bool pasted)
 {
@@ -1114,6 +1233,10 @@ static bool table_key(Tui *tui, const Key *key, bool pasted)
     if (tui->popup == POPUP_ALLOW) {
         use_allow(tui, key->kind == KEY_CLICK ? allow_click(&tui->allow, tui->room, what)
                   : pasted ? ALLOW_NOTHING : allow_key(&tui->allow, tui->room, key->kind));
+        return true;
+    }
+    if (tui->popup == POPUP_TEAM) {
+        use_team(tui, key, what, pasted);
         return true;
     }
     return false;
@@ -1316,6 +1439,7 @@ static void free_window(Tui *tui)
     editor_free(&tui->editor);
     form_free(&tui->form);
     allow_free(&tui->allow);
+    free_ready(tui);
     buffer_free(&tui->problem);
     buffer_free(&tui->hint);
     free(tui->draft);
@@ -1393,9 +1517,6 @@ TuiResult tui_start(const char *folder, Team *team, bool (*interrupted)(void))
     Room room = {.folder = copy_text(folder), .team = *team, .speaker = -1};
     Tui tui = {.page = PAGE_START, .room = &room};
     TuiResult result = run_page(&tui, interrupted);
-    for (int i = 0; i < LINEUP_COUNT; i++) {
-        team_free(&tui.ready[i]);
-    }
     *team = room.team;      /* the human may have changed it */
     free(room.folder);
     return result;

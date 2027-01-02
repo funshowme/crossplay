@@ -15,11 +15,12 @@ typedef enum {
     START_TEAM
 } StartChoice;
 
-/* First-run screen. Zero-initialized starts on the coding team. */
+/* First-run screen, and the /team screen when switching is true. */
 typedef struct {
     Lineup which;       /* the ready-made team on the page */
+    bool switching;     /* changing teams in an open chat room */
     bool on_cards;
-    int button;         /* 0: begin, 1: change, 2: own */
+    int button;         /* 0: begin, 1: change (or cancel when switching), 2: own */
     size_t member;      /* chosen card when on_cards is true */
     int top;            /* scroll offset when the window is short */
     /* Layout facts from the last draw so keys know how to move and scroll. */

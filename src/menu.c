@@ -14,6 +14,7 @@ static const struct {
     {"/add", "加一個角色", "Add a character"},
     {"/edit", "改角色的設定，或讓角色離開", "Change or remove a character"},
     {"/permission", "調整每個角色能做什麼", "Choose what everybody may do"},
+    {"/team", "換成另一隊", "Change to another team"},
     {"/who", "看誰在這裡，用了多少 token", "See who is here and the tokens used"},
     {"/new", "收起對話，重新開始", "Put this chat away and start again"},
     {"/copy", "複製上一則回答", "Copy the last answer"},

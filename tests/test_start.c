@@ -725,6 +725,87 @@ static void test_start_can_color(void)
     team_free(&mixed);
 }
 
+/* Switching teams inside a chat: four sizes, two languages, five teams, focus and clicks. */
+static void test_start_switching(void)
+{
+    install_three();
+    static const int sizes[][2] = {{173, 48}, {120, 34}, {78, 24}, {44, 20}};
+    for (int en = 0; en < 2; en++) {
+        lang_english = en != 0;
+        for (size_t s = 0; s < sizeof(sizes) / sizeof(*sizes); s++) {
+            int w = sizes[s][0];
+            int h = sizes[s][1];
+            for (int k = 0; k < LINEUP_COUNT; k++) {
+                Team team = ready_team((Lineup)k);
+                Screen screen;
+                FakeTerminal t;
+                Start start = {.which = (Lineup)k, .switching = true, .button = 1};
+                screen_start(&screen, COLORS_NONE);
+                fake_start(&t, w, h);
+                render_start(&start, &screen, &t, w, h, &team, "/tmp/demo-project", NULL);
+                CHECK(fake_find(&t, en ? "Which team would you like?" : "換成哪一隊？",
+                                NULL, NULL));
+                CHECK(fake_find(&t, en ? "Use this team" : "換成這一隊", NULL, NULL));
+                CHECK(fake_find(&t, en ? "Cancel" : "取消", NULL, NULL));
+                CHECK(!fake_find(&t, en ? "Everybody will call you" : "大家會叫你", NULL, NULL));
+                CHECK(!fake_find(&t, en ? "Change it" : "改一下", NULL, NULL));
+                CHECK(!fake_find(&t, en ? "Make my own" : "自己從頭創", NULL, NULL));
+                int x = 0;
+                int y = 0;
+                CHECK(fake_find(&t, en ? "Cancel" : "取消", &x, &y) && fake_look(&t, x, y).reverse);
+                CHECK(fake_find(&t, team.members[0].name, &x, &y)
+                      && screen_touched(&screen, x, y) == -1);
+                if (en) {
+                    check_no_chinese(&t);
+                }
+                fake_free(&t);
+                screen_free(&screen);
+                team_free(&team);
+            }
+        }
+    }
+    lang_english = false;
+
+    /* Keys, clicks, card clicks and problem display in switching mode. */
+    Team team = ready_team(LINEUP_CODE);
+    Screen screen;
+    FakeTerminal t;
+    Start start = {.which = LINEUP_CODE, .switching = true, .button = 1};
+    screen_start(&screen, COLORS_RGB);
+    fake_start(&t, 120, 34);
+    render_start(&start, &screen, &t, 120, 34, &team, "/tmp/demo", "還有人在回答，請先按 Esc 停止。");
+    int x = 0;
+    int y = 0;
+    CHECK(fake_find(&t, "現在的對話會收起來", &x, &y) && fake_look(&t, x, y).fg == 0xa6adc8);
+    CHECK(fake_find(&t, "還有人在回答，請先按 Esc 停止。", NULL, NULL));
+
+    Key enter = {.kind = KEY_ENTER};
+    Key tab = {.kind = KEY_TAB};
+    Key esc = {.kind = KEY_ESCAPE};
+    Key left = {.kind = KEY_LEFT};
+    Key up = {.kind = KEY_UP};
+    CHECK(start_key(&start, &enter) == START_LEAVE);
+    CHECK(start_key(&start, &up) == START_NOTHING && !start.on_cards);
+    CHECK(start_key(&start, &tab) == START_TEAM && start.which == LINEUP_REPORT
+          && start.button == 0 && !start.on_cards);
+    CHECK(start_key(&start, &enter) == START_BEGIN);
+    CHECK(start_key(&start, &left) == START_NOTHING && start.button == 1);
+    CHECK(start_key(&start, &esc) == START_LEAVE);
+
+    int use_btn = fake_button(&t, &screen, "換成這一隊");
+    int cancel_btn = fake_button(&t, &screen, "取消");
+    CHECK(use_btn == DO_ITEM + 0 && cancel_btn == DO_ITEM + 3);
+    CHECK(start_click(&start, use_btn) == START_BEGIN);
+    CHECK(start_click(&start, cancel_btn) == START_LEAVE);
+    CHECK(start_click(&start, DO_ITEM + 4) == START_NOTHING && !start.on_cards);
+    CHECK(fake_find(&t, "說故事", &x, &y));
+    CHECK(start_click(&start, screen_touched(&screen, x, y)) == START_TEAM
+          && start.which == LINEUP_STORY && start.button == 0);
+    fake_free(&t);
+    screen_free(&screen);
+    team_free(&team);
+}
+
 static void test_agree_scroll_resize_and_languages(void)
 {
     static const int sizes[][2] = {{173, 48}, {120, 34}, {78, 24}, {60, 14}};
@@ -1351,6 +1432,7 @@ int main(int argc, char **argv)
     test_start_team_keys();
     test_start_team_clicks();
     test_start_can_color();
+    test_start_switching();
     test_start_no_ai_teams();
     test_start_empty();
     test_agree_scroll_resize_and_languages();

@@ -1625,6 +1625,67 @@ static void test_team_paste_tab(void)
     CHECK(play(steps) == EXIT_STOPPED);
 }
 
+/* /team in an open chat: cancel, Tab+Enter, click, card ignored, arguments, Story rights,
+   busy refusal and no-AI hint. */
+static void test_chat_team_command(void)
+{
+    begin("chat-team", "claude codex agy");
+    write_text("mock/claude-1.txt", "!wait go-1\n好的");
+    static const Step steps[] = {
+        {"想做什麼？選一隊", ENTER, NULL},
+        {"大家到齊了\n傳給 小艾", "先聊一句" ENTER, NULL},
+        {"正在想…", "/team" ENTER, NULL},
+        {"還有人在回答，請先按 Esc 停止\n!換成哪一隊？", "", let_go},
+        {"    好的\n!正在想…", TAB, NULL},
+        {"傳給 阿德", "/team abc" ENTER, NULL},
+        {"沒有這一隊。打 /team 看看有哪些\n│ /team abc", CTRL_U "/team" ENTER, NULL},
+        /* Opens on Coding with focus on Cancel, so Enter leaves without switching. */
+        {"換成哪一隊？\n產品經理\n現在的對話會收起來\n!大家會叫你", ENTER, NULL},
+        {"!換成哪一隊？\n    好的", "/team" ENTER, NULL},
+        {"換成哪一隊？", CLICK "阿德", NULL},
+        {"換成哪一隊？", ESCAPE, NULL},
+        {"!換成哪一隊？\n    好的", "/team 做報告" ENTER, NULL},
+        {"換成哪一隊？\n企劃\n撰稿人\n審稿人", ESCAPE, NULL},
+        {"!換成哪一隊？\n    好的", "/team REPORT" ENTER, NULL},
+        {"換成哪一隊？\n企劃", CLICK "換成這一隊", NULL},
+        {"!換成哪一隊？\n換成新的隊伍了。之前的對話收在 .crossplay/old\n"
+         "大家到齊了\n我要交一份報告，先幫我訂大綱\n傳給 小艾", "/team" ENTER, NULL},
+        /* Opens on Report (lineup_of); three Tabs land on Story and focus moves to Use. */
+        {"換成哪一隊？\n企劃", TAB TAB TAB, NULL},
+        {"說書人\n主角\n搗蛋鬼", ENTER, NULL},
+        {"!換成哪一隊？\n換成新的隊伍了。之前的對話收在 .crossplay/old\n"
+         "說一個在海底城市的冒險故事", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(steps) == 0);
+    Buffer roster = read_text(".crossplay/team.ini");
+    CHECK(strstr(roster.data, "role = 說書人\n") != NULL
+          && strstr(roster.data, "role = 主角\n") != NULL
+          && strstr(roster.data, "role = 搗蛋鬼\n") != NULL);
+    CHECK(strstr(roster.data, "can = read\n") != NULL
+          && strstr(roster.data, "can = edit\n") == NULL
+          && strstr(roster.data, "can = run\n") == NULL);
+    buffer_free(&roster);
+
+    /* Reopening the project needs no consent screen again. */
+    static const Step again[] = {
+        {"大家到齊了\n說一個在海底城市的冒險故事\n!你還沒有同意過", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(again) == 0);
+
+    /* Without any installed AI, /team refuses instead of opening an empty screen. */
+    begin("chat-team-no-ai", "");
+    use_roster("me = Sam\n[小艾]\nai = custom\ncommand = echo hi\n");
+    home_allow(folder, "小艾 custom read command=echo hi\n");
+    static const Step no_ai[] = {
+        {"傳給 小艾", "/team" ENTER, NULL},
+        {"這台電腦找不到 AI，沒辦法配一隊\n!換成哪一隊？", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    CHECK(play(no_ai) == 0);
+}
+
 static void nothing_copied(void)
 {
     CHECK(window.clipboard.size == 0);
@@ -2101,6 +2162,7 @@ int main(int argc, char **argv)
     test_team_ideas_after_reopen();
     test_team_user_name();
     test_team_paste_tab();
+    test_chat_team_command();
     test_looking_back();
     test_long_work();
     test_failed_command();
