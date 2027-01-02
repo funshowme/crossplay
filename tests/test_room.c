@@ -2049,19 +2049,27 @@ static void test_change_team(void)
     check_file(".crossplay/team.ini", first_story.data);
     buffer_free(&first_story);
 
-    /* CRLF files also avoid piling up blank lines across repeated switches. */
-    const char *crlf =
-        "\xef\xbb\xbf# notes\r\nme = Alex\r\nmax_turns = 5\r\ntimeout_minutes = 30\r\n\r\n"
-        "[小艾]\r\nai = claude\r\nrole = 產品經理\r\ncan = run\r\n"
-        "[阿德]\r\nai = codex\r\nrole = 工程師\r\ncan = edit\r\n";
-    begin("change-crlf", crlf);
-    end();
-    CHECK(setup_change(folder, &before, &story, NULL, &problem));
-    Buffer crlf_story = read_text(".crossplay/team.ini");
-    CHECK(setup_change(folder, &story, &report, NULL, &problem));
-    CHECK(setup_change(folder, &report, &story, NULL, &problem));
-    check_file(".crossplay/team.ini", crlf_story.data);
-    buffer_free(&crlf_story);
+    /* The same with the other kinds of line ends. */
+    static const char usual[] =
+        "\xef\xbb\xbf# notes\nme = Alex\nmax_turns = 5\ntimeout_minutes = 30\n\n"
+        "[小艾]\nai = claude\nrole = 產品經理\ncan = run\n"
+        "[阿德]\nai = codex\nrole = 工程師\ncan = edit\n";
+    static const char *const ends[][2] = {{"change-crlf", "\r\n"}, {"change-cr", "\r"}};
+    for (size_t i = 0; i < 2; i++) {
+        Buffer text = {0};
+        for (const char *p = usual; *p != '\0'; p++) {
+            buffer_add(&text, *p == '\n' ? ends[i][1] : p, *p == '\n' ? strlen(ends[i][1]) : 1);
+        }
+        begin(ends[i][0], text.data);
+        end();
+        buffer_free(&text);
+        CHECK(setup_change(folder, &before, &story, NULL, &problem));
+        Buffer first = read_text(".crossplay/team.ini");
+        CHECK(setup_change(folder, &story, &report, NULL, &problem));
+        CHECK(setup_change(folder, &report, &story, NULL, &problem));
+        check_file(".crossplay/team.ini", first.data);
+        buffer_free(&first);
+    }
 
     /* Failure cases must leave team.ini untouched. */
     Buffer keep = read_text(".crossplay/team.ini");

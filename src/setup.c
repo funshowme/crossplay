@@ -182,8 +182,11 @@ static void trim_blank_lines(Buffer *text)
     while (end > 0 && strchr(" \t\r\n", text->data[end - 1]) != NULL) {
         end--;
     }
-    while (end > 0 && end < text->size && text->data[end++] != '\n') {
+    if (end > 0) {
         /* The last line that says something keeps its own end. */
+        end += strcspn(text->data + end, "\r\n");
+        end += text->data[end] == '\r';
+        end += text->data[end] == '\n';
     }
     text->size = end;
     buffer_text(text, "");
