@@ -128,6 +128,9 @@ void reply_tool(Reply *reply, Json name, Json input, ToolState state);
 void reply_read(Reply *reply, const char *path, ToolState state);
 void reply_changed(Reply *reply, const char *path, ToolState state);
 void reply_ran(Reply *reply, const char *command, ToolState state);
+/* A command in "ran" ends with a mark when it failed, in the language of that time. Returns
+   the size of this mark, or 0. */
+size_t ran_failed(const char *command);
 void reply_error(Reply *reply, const char *message);
 void reply_error_json(Reply *reply, Json message);
 void reply_free(Reply *reply);

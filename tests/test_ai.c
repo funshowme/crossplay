@@ -397,6 +397,37 @@ static void test_list(void)
     CHECK(acp_count >= 30);
 }
 
+/* The last command in the list is the one that people see. */
+static void test_newest_command(void)
+{
+    Reply reply = {0};
+    reply_ran(&reply, "make test", TOOL_FAILED);
+    reply_ran(&reply, "cat a.c", TOOL_DONE);
+    reply_ran(&reply, "make test", TOOL_STARTED);
+    CHECK(reply.ran.count == 2 && strcmp(reply.ran.items[1], "cat a.c") == 0);
+    reply_ran(&reply, "make test", TOOL_FAILED);
+    CHECK(reply.ran.count == 2);
+    CHECK_TEXT(reply.ran.items[0], "cat a.c");
+    CHECK_TEXT(reply.ran.items[1], "make test（沒有成功）");
+    reply_ran(&reply, "make test", TOOL_DONE);
+    reply_ran(&reply, "make test", TOOL_FAILED);
+    CHECK(reply.ran.count == 3 && ran_failed(reply.ran.items[2]) != 0);
+    CHECK_TEXT(reply.ran.items[1], "make test");
+    CHECK(ran_failed(reply.ran.items[1]) == 0);
+
+    /* There is room for 100 of them. The oldest ones have to go. */
+    for (int i = 0; i < 150; i++) {
+        Buffer command = {0};
+        buffer_format(&command, "echo %d", i);
+        reply_ran(&reply, command.data, i == 149 ? TOOL_FAILED : TOOL_DONE);
+        buffer_free(&command);
+    }
+    CHECK(reply.ran.count == 100);
+    CHECK_TEXT(reply.ran.items[0], "echo 50");
+    CHECK_TEXT(reply.ran.items[99], "echo 149（沒有成功）");
+    reply_free(&reply);
+}
+
 #define CLAUDE_STARTS(id, command) "{\"type\":\"assistant\",\"message\":{\"content\":[{" \
     "\"type\":\"tool_use\",\"id\":\"" id "\",\"name\":\"Bash\"," \
     "\"input\":{\"command\":\"" command "\"}}]}}\n"
@@ -476,6 +507,7 @@ int main(int argc, char **argv)
     test_recordings(argc > 1 ? argv[1] : "tests/events");
     test_tokens();
     test_details();
+    test_newest_command();
     test_status_ends();
     test_failures();
     return check_failures != 0;

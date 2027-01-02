@@ -3,6 +3,7 @@
 #include "check.h"
 #include "editor.h"
 #include "json.h"
+#include "lang.h"
 #include "text.h"
 #include "view.h"
 
@@ -287,6 +288,81 @@ static void test_view(void)
     team_free(&team);
 }
 
+static size_t count_of(const char *text, const char *part)
+{
+    size_t count = 0;
+    for (; (text = strstr(text, part)) != NULL; text += strlen(part)) {
+        count++;
+    }
+    return count;
+}
+
+/* How often it says that the last command failed, no matter where the lines are broken. */
+static size_t failures_shown(const Team *team, const char *command, const char *mark, int width)
+{
+    Buffer last = {0};
+    Buffer line = {0};
+    buffer_format(&last, "%s%s", command, mark);
+    char *ran[] = {"true", last.data};
+    char *text = render(team, (Message){.name = "小吉", .ai = "agy", .text = "好", .ran = {ran, 2}},
+                        (View){.width = width});
+    for (const char *p = text; *p != '\0'; p++) {
+        if (*p != '\n' && *p != ' ') {
+            buffer_add(&line, p, 1);
+        }
+    }
+    size_t count = count_of(line.data, lang_english ? "(failed)" : "（沒有成功）");
+    size_t wrong = count_of(line.data, lang_english ? "（沒有成功）" : "(failed)");
+    free(text);
+    buffer_free(&last);
+    buffer_free(&line);
+    return wrong == 0 ? count : 99;
+}
+
+/* This is visible in every width and in both languages, even when crossplay spoke the other
+   language at the time of the command. */
+static void test_failed_command(void)
+{
+    static const char *const commands[] = {
+        "make",
+        "ls -la; which node python3 chromium google-chrome firefox playwright 2>&1; python3 -c 1",
+        "echo 一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十"
+    };
+    static const int widths[] = {0, 20, 40, 60, 80, 200};
+    Team team;
+    Buffer problem = {0};
+    CHECK(team_parse(&team, "me = Sam\n[小吉]\nai = agy\n", &problem));
+    for (size_t i = 0; i < 3; i++) {
+        for (size_t j = 0; j < 6; j++) {
+            for (int english = 0; english < 2; english++) {
+                lang_english = english != 0;
+                CHECK(failures_shown(&team, commands[i], "", widths[j]) == 0);
+                CHECK(failures_shown(&team, commands[i], "（沒有成功）", widths[j]) == 1);
+                CHECK(failures_shown(&team, commands[i], " (failed)", widths[j]) == 1);
+            }
+        }
+    }
+    lang_english = false;
+
+    char *commands_ran[] = {"make（沒有成功）", "ls -la; which node python3 chromium google-chrome "
+                            "firefox playwright 2>&1; python3 -c 1（沒有成功）"};
+    Message message = {.name = "小吉", .ai = "agy", .text = "看完了", .ran = {commands_ran, 2}};
+    check_view(&team, message, (View){0}, "小吉：看完了\n（執行了 2 個指令，最後是 ls -la; which "
+               "node python3 chromium google-chrome firefox p…（沒有成功））\n\n");
+    check_view(&team, message, (View){.width = 40}, "小吉 · 隊員（Antigravity）\n  看完了\n"
+               "  ↳ 執行了 2 個指令，最後是 ls -la;\n    which node python3 chromium "
+               "google-\n    chrome firefox p…（沒有成功）\n\n");
+    /* Only the one that is shown matters, and the same words inside a command mean nothing. */
+    commands_ran[1] = "echo （沒有成功）嗎";
+    check_view(&team, message, (View){0}, "小吉：看完了\n（執行了 2 個指令，最後是 "
+               "echo （沒有成功）嗎）\n\n");
+    lang_english = true;
+    message.ran.count = 1;
+    check_view(&team, message, (View){0}, "小吉: 看完了\n(ran make (failed))\n\n");
+    lang_english = false;
+    team_free(&team);
+}
+
 static void test_list(void)
 {
     List list = {0};
@@ -322,5 +398,6 @@ int main(void)
     test_keys();
     test_view();
     test_view_text();
+    test_failed_command();
     return check_failures != 0;
 }

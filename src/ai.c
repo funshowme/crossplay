@@ -436,6 +436,31 @@ void reply_changed(Reply *reply, const char *path, ToolState state)
     buffer_free(&name);
 }
 
+static const char *const failed_marks[] = {"（沒有成功）", " (failed)"};
+
+size_t ran_failed(const char *command)
+{
+    size_t length = strlen(command);
+    for (size_t i = 0; i < 2; i++) {
+        size_t size = strlen(failed_marks[i]);
+        if (length >= size && strcmp(command + length - size, failed_marks[i]) == 0) {
+            return size;
+        }
+    }
+    return 0;
+}
+
+/* The last one in the list is what people see, so it has to be the newest command. */
+static void add_newest(List *list, const char *text)
+{
+    if (!list_remove(list, text) && list->count == MAX_LISTED) {
+        free(list->items[0]);
+        list->count--;
+        memmove(list->items, list->items + 1, list->count * sizeof(*list->items));
+    }
+    list_add(list, text);
+}
+
 void reply_ran(Reply *reply, const char *command, ToolState state)
 {
     Buffer clean = {0};
@@ -446,9 +471,9 @@ void reply_ran(Reply *reply, const char *command, ToolState state)
     reply->acted = true;
     if (state != TOOL_STARTED && line.size != 0) {
         if (state == TOOL_FAILED) {
-            buffer_text(&line, T("（沒有成功）", " (failed)"));
+            buffer_text(&line, T(failed_marks[0], failed_marks[1]));
         }
-        add_to(&reply->ran, line.data);
+        add_newest(&reply->ran, line.data);
     }
     buffer_free(&clean);
     buffer_free(&line);

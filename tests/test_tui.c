@@ -1369,6 +1369,37 @@ static void test_long_work(void)
     make_usual();
 }
 
+/* A chat from before, with a last command that did not work and is too long for its line. */
+static void test_failed_command(void)
+{
+    begin("failed", "claude");
+    use_roster("me = Sam\n[小吉]\nai = claude\n");
+    home_allow(folder, "小吉 claude read\n");
+    write_text(".crossplay/chat.jsonl",
+               "{\"time\":\"2027-01-02 15:32:56\",\"from\":\"小吉\",\"ai\":\"claude\",\"seen\":0,"
+               "\"ran\":[\"ls -la; which node python3 chromium google-chrome firefox playwright "
+               "2>&1; python3 -c 1（沒有成功）\"],\"text\":\"看完了\"}\n");
+    static const Step steps[] = {
+        {"↳ 執行了 ls -la; which node\n（沒有成功）", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    static const Step english[] = {
+        {"↳ ran ls -la; which node\n(failed)", "/quit" ENTER, NULL},
+        {NULL, NULL, NULL}
+    };
+    static const int widths[] = {100, 78, 44};
+    for (size_t i = 0; i < 3; i++) {
+        columns = widths[i];
+        CHECK(play(steps) == 0);
+        lang_english = true;        /* the record stays as it is */
+        CHECK(play(english) == 0);
+        lang_english = false;
+    }
+    columns = 100;
+    CHECK(command("log", NULL) == 0);
+    CHECK(shown("執行了 ls -la; which node") && shown("…（沒有成功）"));
+}
+
 /* The menu is above the input. It gets shorter with every letter. */
 static void test_menu(void)
 {
@@ -1910,6 +1941,7 @@ int main(int argc, char **argv)
     test_ideas();
     test_looking_back();
     test_long_work();
+    test_failed_command();
     test_copy();
     test_leaving();
     test_colors();

@@ -306,6 +306,17 @@ static void put_text(Target *target, const Team *team, const char *text, int ind
     free(letters.items);
 }
 
+/* A long command is cut, but never the words that it failed. They are in the language of now,
+   even when somebody else ran the command in another one. */
+static void add_command(Buffer *out, const char *command)
+{
+    size_t mark = ran_failed(command);
+    char *text = copy_bytes(command, strlen(command) - mark);
+    text_fit(out, text, 60);
+    buffer_text(out, mark == 0 ? "" : T("（沒有成功）", " (failed)"));
+    free(text);
+}
+
 /* Adds what the AI really did, which is not always what it says it did. */
 static void add_work(Buffer *out, const List *read, const Message *message)
 {
@@ -335,7 +346,7 @@ static void add_work(Buffer *out, const List *read, const Message *message)
             buffer_format(out, T("執行了 %u 個指令，最後是 ",
                                  "ran %u commands, the last one: "), (unsigned)count);
         }
-        text_fit(out, message->ran.items[count - 1], 60);
+        add_command(out, message->ran.items[count - 1]);
     }
 }
 
