@@ -188,7 +188,14 @@ Everybody calls you by your user name on this computer at first. Type `/name` in
 - In the middle is the conversation. Your own messages have a background, and every character has a color. Below an answer you see which files it changed and which commands it ran.
 - At the bottom is the input, and above it stands who will get your message. Below it are the keys that you can use right now.
 
-When a character runs a command, Crossplay compares the files before and after the reply. This includes changes other people make at the same time and leaves out deleted files. If many files change at once, you see just the folder names. If the project is too large, you see only the files changed with editing tools.
+When a character runs a command, Crossplay compares the files before and after the reply to find changes that the editing tools missed.
+
+- Crossplay checks file sizes and modification times. If both stay the same, the change goes unnoticed. Changes other people make at the same time count too. Deleted files are left out.
+- If more than 10 files change in one subfolder, you see only the folder name. This also applies to any number of changes in `build`, `dist`, `out`, `obj`, `coverage` and folders whose names start with `build-` or `cmake-build-`.
+- If the list has more than 20 items, each top-level folder gets a single entry. If the list is still too long, `./` stands for the project folder itself.
+- For `node_modules`, `.venv`, `venv`, `target`, `.next`, `.nuxt`, `.gradle` and `Pods`, Crossplay checks only whether the folder itself is new or has changed. It skips the files inside.
+- Crossplay leaves out `.git`, `.crossplay`, `.DS_Store`, cache folders (`__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache` and `.cache`) and folders it has no permission to read.
+- If there are more than 100,000 files and folders in all, or if either check takes over 2 seconds, you see only the files changed with editing tools.
 
 You can click on names, buttons and menus, but everything also works without a mouse. The window needs at least 40 columns and 12 lines.
 
