@@ -17,8 +17,13 @@ static bool try_again(int *tries)
     return true;
 }
 
-/* Both junctions and symbolic links point to another name. Cloud files can have a
-   reparse point of their own without leading to another file. */
+/* Cloud files have their own tags. If the system reports a reparse point without
+   its tag, as Wine does for directory links, do not follow it. */
+static bool link_tag(DWORD tag)
+{
+    return tag == 0 || IsReparseTagNameSurrogate(tag) != 0;
+}
+
 static bool link_name(const wchar_t *path)
 {
     DWORD attributes = GetFileAttributesW(path);
@@ -31,7 +36,7 @@ static bool link_name(const wchar_t *path)
         return true;
     }
     FindClose(search);
-    return IsReparseTagNameSurrogate(info.dwReserved0) != 0;
+    return link_tag(info.dwReserved0);
 }
 
 static HANDLE open_file(const char *path, DWORD access, DWORD share, DWORD disposition, int tries)
@@ -362,8 +367,7 @@ FileResult folder_next(FolderReader *reader, FolderEntry *entry)
     *entry = (FolderEntry){0};
     DWORD attributes = info->dwFileAttributes;
     if (!(attributes & FILE_ATTRIBUTE_DEVICE)) {
-        bool link = (attributes & FILE_ATTRIBUTE_REPARSE_POINT)
-            && IsReparseTagNameSurrogate(info->dwReserved0);
+        bool link = (attributes & FILE_ATTRIBUTE_REPARSE_POINT) && link_tag(info->dwReserved0);
         free(reader->name);
         reader->name = win_to_utf8(info->cFileName);
         entry->name = reader->name;
