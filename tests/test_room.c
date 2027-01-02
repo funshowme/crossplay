@@ -1699,6 +1699,13 @@ static void test_other_files(const char *mock)
     write_text("mock/agy.txt", "!run ls\n!stderr --mode auto is not available\n無法執行");
     during_reply("mine.txt");
     CHECK(room.chat.count == 3 && room.chat.messages[2].changed.count == 0);
+
+    /* The next reply reports a command without repeating the sandbox warning. */
+    CHECK(room.no_commands[ai_find("agy") - ais]);
+    write_text("mock/agy-2.txt", "!run ls\n看完了");
+    during_reply("also-mine.txt");
+    CHECK(room.chat.count == 5 && room.chat.messages[4].ran.count == 1
+          && room.chat.messages[4].changed.count == 0);
     end();
 
     Buffer roster = {0};
