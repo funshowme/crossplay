@@ -1683,7 +1683,7 @@ static void wait_briefly(void)
 }
 
 /* Without any installed AI, /team refuses instead of opening an empty screen. */
-static void test_chat_team_extras(void)
+static void test_chat_team_no_ai(void)
 {
     begin("chat-team-no-ai", "");
     use_roster("me = Sam\n[小艾]\nai = custom\ncommand = echo hi\n");
@@ -1694,8 +1694,11 @@ static void test_chat_team_extras(void)
         {NULL, NULL, NULL}
     };
     CHECK(play(no_ai) == 0);
+}
 
-    /* Enter does not agree to a team when the window shrinks below the minimum size. */
+/* Enter agrees to nothing while the window is too small to show it. */
+static void test_too_small(void)
+{
     begin("first-tiny", "claude codex agy");
     static const Step tiny_later[] = {
         {"想做什麼？選一隊", "", make_tiny},
@@ -1707,7 +1710,7 @@ static void test_chat_team_extras(void)
     CHECK(!exists(".crossplay/team.ini"));
     make_usual();
 
-    /* Starting tiny also blocks repeated Enters from saving a hidden form. */
+    /* The first Enter would open a table that nobody can see, and the second one would save it. */
     begin("first-always-tiny", "claude codex agy");
     columns = 30;
     screen_rows = 8;
@@ -2201,7 +2204,8 @@ int main(int argc, char **argv)
     test_team_user_name();
     test_team_paste_tab();
     test_chat_team_command();
-    test_chat_team_extras();
+    test_chat_team_no_ai();
+    test_too_small();
     test_looking_back();
     test_long_work();
     test_failed_command();

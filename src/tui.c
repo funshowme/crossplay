@@ -1256,6 +1256,7 @@ static void handle_key(Tui *tui, const Key *key, bool more)
         screen_forget(&tui->screen);
         return;
     }
+    /* Nobody can agree to what the window is too small to show. */
     if (!is_usable(tui) && key->kind == KEY_ENTER
         && (tui->page != PAGE_CHAT || tui->popup != POPUP_NONE)) {
         return;

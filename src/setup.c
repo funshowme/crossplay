@@ -175,32 +175,18 @@ static bool archive_roster(const char *folder, const Buffer *old, Buffer *saved)
     return result == FILE_OK;
 }
 
-/* Keeps at most one line break at the end so repeated switches do not pile up blank lines. */
+/* Takes away the empty lines at the end, which would become more with every change. */
 static void trim_blank_lines(Buffer *text)
 {
     size_t end = text->size;
-    while (end > 0) {
-        size_t line = end;
-        if (line > 0 && text->data[line - 1] == '\n') {
-            line--;
-        }
-        if (line > 0 && text->data[line - 1] == '\r') {
-            line--;
-        }
-        size_t start = line;
-        while (start > 0 && (text->data[start - 1] == ' ' || text->data[start - 1] == '\t')) {
-            start--;
-        }
-        bool blank = start == 0 || text->data[start - 1] == '\n' || text->data[start - 1] == '\r';
-        if (!blank || line == end) {
-            break;
-        }
-        end = start;
+    while (end > 0 && strchr(" \t\r\n", text->data[end - 1]) != NULL) {
+        end--;
+    }
+    while (end > 0 && end < text->size && text->data[end++] != '\n') {
+        /* The last line that says something keeps its own end. */
     }
     text->size = end;
-    if (text->data != NULL) {
-        text->data[end] = '\0';
-    }
+    buffer_text(text, "");
 }
 
 bool setup_change(const char *folder, const Team *before, const Team *after, Buffer *copy,
