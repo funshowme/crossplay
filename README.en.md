@@ -184,7 +184,7 @@ Everybody calls you by your user name on this computer at first. Type `/name` in
 
 ### What you see
 
-- On the left you can see who is answering, what each character is doing and for how long. Below are the files changed in this chat, including those created or changed by commands. In a window with less than 90 columns, the characters move into the first line.
+- On the left are all characters: who is answering, what they are doing and for how long. Below are the files changed in this chat, including those created or changed by commands. In a window with less than 90 columns, the characters move into the first line.
 - In the middle is the conversation. Your own messages have a background, and every character has a color. Below an answer you see which files it changed and which commands it ran.
 - At the bottom is the input, and above it stands who will get your message. Below it are the keys that you can use right now.
 
