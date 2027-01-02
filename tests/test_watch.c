@@ -195,6 +195,15 @@ static void test_names(void)
     watch = before();
     put(" \n ", "new");
     after(&watch, "\xef\xbf\xbd");
+
+    /* A folder with such a name must not look like the root of the disk. */
+    choose("odd-folders");
+    watch = before();
+    folder("\x1b[31m");
+    make_files("\x1b[31m/", 11);
+    folder("  ");
+    put("  /file", "new");
+    after(&watch, "\xef\xbf\xbd/|\xef\xbf\xbd/file");
 #endif
 }
 

@@ -403,18 +403,31 @@ void add_short_path(Buffer *out, const char *folder, const char *path)
     }
     bool inside = length != 0 && i == length && (path[i] == '/' || path[i] == '\\');
     path += inside ? i + 1 : 0;
-    Buffer clean = {0};
-    text_clean(&clean, path, strlen(path));
 #ifdef _WIN32
-    for (size_t j = 0; j < clean.size; j++) {
-        clean.data[j] = clean.data[j] == '\\' ? '/' : clean.data[j];
-    }
+    static const char slashes[] = "/\\";
+#else
+    static const char slashes[] = "/";
 #endif
-    size_t before = out->size;
-    text_fit(out, without_dot(buffer_string(&clean)), MAX_COMMAND);
-    if (*path != '\0' && out->size == before) {
-        buffer_text(out, "\xef\xbf\xbd");    /* a name made only of spaces or control characters */
+    Buffer clean = {0};
+    buffer_text(&clean, "");
+    while (*path != '\0') {
+        size_t size = strcspn(path, slashes);
+        size_t start = clean.size;
+        text_clean(&clean, path, size);
+        size_t left = clean.size - start;
+        text_trim(clean.data + start, &left);
+        if (size != 0 && left == 0) {
+            /* Even a name made only of spaces must be visible. */
+            clean.size = start;
+            buffer_text(&clean, "\xef\xbf\xbd");
+        }
+        path += size;
+        if (*path != '\0') {
+            buffer_text(&clean, "/");
+            path++;
+        }
     }
+    text_fit(out, without_dot(clean.data), MAX_COMMAND);
     buffer_free(&clean);
 }
 
